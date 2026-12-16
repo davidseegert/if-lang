@@ -620,10 +620,10 @@ func (e *Engine) executeAIResolvedCommand(cmdLine string, cat *aiTurnCatalog, ro
 		e.SetScriptContext(room.Name, "")
 		e.SetCommandVariables(bestVars)
 		e.pushParseFile(bestCmd.path, bestCmd.line+1)
-		e.executeCallback("before_known_command")
+		e.executeCallback("_before_known_command")
 		e.interpret(bestCmd.section)
 		e.flowSignal = flowNone
-		e.executeCallback("after_known_command")
+		e.executeCallback("_after_known_command")
 		e.popParseFile()
 		e.ClearCommandVariables()
 		return true
@@ -657,11 +657,11 @@ func (e *Engine) executeAIResolvedCommand(cmdLine string, cat *aiTurnCatalog, ro
 			}
 			e.announceAIResolved(cmdLine)
 			e.rememberFocus(match{objectName: objEntry.canonicalName})
-			e.executeCallback("before_known_command")
+			e.executeCallback("_before_known_command")
 			e.SetScriptContext(objEntry.roomCtx, objEntry.canonicalName)
 			e.interpret(objEntry.bareSection)
 			e.flowSignal = flowNone
-			e.executeCallback("after_known_command")
+			e.executeCallback("_after_known_command")
 			return true
 		}
 

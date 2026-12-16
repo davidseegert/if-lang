@@ -288,7 +288,7 @@ func (idx *Index) Rebuild() error {
 		}
 	}
 
-	// 3. Index Custom Words (words.if and words/*.if — ^ name headers required)
+	// 3. Index Custom Words & Lifecycle Callbacks (words.if and words/*.if — ^ name headers required)
 	if wordsFile := filepath.Join(idx.GameDir, "words.if"); fileExists(wordsFile) {
 		if content, err := idx.ReadFile(wordsFile); err == nil {
 			idx.indexFileSymbols(wordsFile, content, "global")
@@ -303,25 +303,6 @@ func (idx *Index) Rebuild() error {
 			fullPath := filepath.Join(wordsDir, entry.Name())
 			if content, err := idx.ReadFile(fullPath); err == nil {
 				idx.indexFileSymbols(fullPath, content, "global")
-			}
-		}
-	}
-
-	// 3.5 Index Callbacks (callbacks.if and callbacks/*.if — ^ hook_name headers required)
-	if cbFile := filepath.Join(idx.GameDir, "callbacks.if"); fileExists(cbFile) {
-		if content, err := idx.ReadFile(cbFile); err == nil {
-			idx.indexFileSymbols(cbFile, content, "callbacks")
-		}
-	}
-	cbDir := filepath.Join(idx.GameDir, "callbacks")
-	if entries, err := os.ReadDir(cbDir); err == nil {
-		for _, entry := range entries {
-			if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || !strings.HasSuffix(entry.Name(), ".if") {
-				continue
-			}
-			fullPath := filepath.Join(cbDir, entry.Name())
-			if content, err := idx.ReadFile(fullPath); err == nil {
-				idx.indexFileSymbols(fullPath, content, "callbacks")
 			}
 		}
 	}
@@ -579,8 +560,10 @@ func (idx *Index) indexFileSymbols(filePath, content, scope string) {
 			if wordName != "" {
 				norm := NormalizeKey(wordName)
 				wordScope := scope
+				isGlobalCallback := scope == "global" && currentObjName == "" && ir.ValidCallbackNames[norm]
+				isRoomLifecycle := scope != "global" && currentObjName == "" && (norm == "_enter" || norm == "_exit")
 				detail := "Custom Word (" + filepath.Base(filePath) + ")"
-				if scope == "callbacks" {
+				if isGlobalCallback {
 					detail = "Callback (" + filepath.Base(filePath) + ")"
 				} else if currentObjName != "" && indent > currentObjIndent {
 					if scope != "global" {
@@ -600,9 +583,9 @@ func (idx *Index) indexFileSymbols(filePath, content, scope string) {
 					Location:      Location{File: filePath, Line: lineIdx, StartCol: tokStart, EndCol: tokEnd},
 					Scope:         wordScope,
 				}
-				if scope == "callbacks" {
+				if isGlobalCallback {
 					idx.Callbacks[norm] = sym
-				} else {
+				} else if !isRoomLifecycle {
 					if wordScope == "global" {
 						idx.Words[norm] = sym
 					}

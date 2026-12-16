@@ -193,10 +193,10 @@ n
 		"words/greet_all.if": `^ greet_all
     Custom word: $$coins
 `,
-		"callbacks/on_load.if": `^ on_load
+		"words/_load.if": `^ _load
     ONLOAD_OK
 `,
-		"callbacks/after_input.if": `^ after_input
+		"words/_after_input.if": `^ _after_input
     : set $$flag + 1 $$flag
 `,
 		"commands.if": `! status

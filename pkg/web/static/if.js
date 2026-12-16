@@ -393,7 +393,17 @@
         function scrollToBottom() {
             if (output.scrollHeight > output.clientHeight && output.clientHeight > 0) {
                 output.scrollTop = output.scrollHeight;
-            } else if (typeof window !== 'undefined' && typeof window.scrollTo === 'function' && document.body) {
+                return;
+            }
+            var overflowY = '';
+            try {
+                overflowY = window.getComputedStyle(output).overflowY;
+            } catch (e) { }
+            if (output.clientHeight > 0 && (overflowY === 'auto' || overflowY === 'scroll')) {
+                output.scrollTop = output.scrollHeight;
+                return;
+            }
+            if (typeof window !== 'undefined' && typeof window.scrollTo === 'function' && document.body) {
                 window.scrollTo(0, document.body.scrollHeight);
             }
         }
@@ -557,7 +567,9 @@
             }
             if (formElement) {
                 removeClass(formElement, 'hidden');
-                if (input && typeof input.focus === 'function') {
+                var active = document.activeElement;
+                var focusIsInGame = !active || active === document.body || !gameContainer || gameContainer.contains(active);
+                if (input && typeof input.focus === 'function' && focusIsInGame) {
                     input.focus();
                 }
             }
@@ -740,13 +752,20 @@
             };
         }
 
-        document.addEventListener('click', function () {
+        document.addEventListener('click', function (e) {
+            if (!gameContainer || !e || !e.target || !gameContainer.contains(e.target)) {
+                return;
+            }
             if (typeof input.focus === 'function') {
                 input.focus();
             }
         });
         document.addEventListener('keydown', function (e) {
             if (e.key === 'Tab' || e.keyCode === 9) {
+                var active = document.activeElement;
+                if (!gameContainer || !active || !gameContainer.contains(active)) {
+                    return;
+                }
                 e.preventDefault();
                 if (typeof input.focus === 'function') {
                     input.focus();

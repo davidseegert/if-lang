@@ -1,2 +1,2 @@
-^ after_input
+^ _after_input
     : set $$seen_after $_input

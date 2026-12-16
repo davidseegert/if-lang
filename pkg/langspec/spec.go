@@ -58,17 +58,17 @@ type SystemVarSpec struct {
 	ReadOnly    bool
 }
 
-// Callbacks lists all recognized global lifecycle callback names (snake_case).
+// Callbacks lists all recognized global lifecycle callback names (leading underscore).
 var Callbacks = []string{
-	"on_load",
-	"before_input",
-	"after_input",
-	"before_output",
-	"after_output",
-	"before_known_command",
-	"after_known_command",
-	"before_unknown_command",
-	"after_unknown_command",
+	"_load",
+	"_before_input",
+	"_after_input",
+	"_before_output",
+	"_after_output",
+	"_before_known_command",
+	"_after_known_command",
+	"_before_unknown_command",
+	"_after_unknown_command",
 }
 
 func mudUnsupported() map[Target]string {

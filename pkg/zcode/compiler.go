@@ -1382,7 +1382,7 @@ func (c *compiler) compileGameRoutines() error {
 		c.compileBodyRoutine(c.wordBodySyms[i], rid, oid, wb.Body, true)
 	}
 
-	// 2. Callbacks (callbacks/*.if)
+	// 2. Callbacks (words.if / words/*.if)
 	for cbName, body := range c.proj.Callbacks {
 		sym := fmt.Sprintf("cb_%s", sanitizeSym(cbName))
 		c.callbackSyms[cbName] = sym

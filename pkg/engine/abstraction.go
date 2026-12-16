@@ -588,7 +588,7 @@ func (e *Engine) loadFileAbstractionInternal(fileContent string, roomName string
 					}
 				} else {
 					// Top-level ^ in a room file (roomName != "") checks builtin & same-room duplicates;
-					// standalone words.if / callbacks.if (roomName == "") is validated by loadGlobalWords/loadCallbacks.
+					// standalone words.if / words/*.if (roomName == "") is validated by loadGlobalWords.
 					if roomName != "" {
 						if e.isBuiltinWord(low) {
 							e.reportWordErrorOnce("builtin:"+basePath+":"+low, ErrorBuiltinWordOverride, wordName)

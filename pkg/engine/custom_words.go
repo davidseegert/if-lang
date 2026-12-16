@@ -18,17 +18,17 @@ type wordEntry struct {
 	line    int // 1-based line number of the ^ header
 }
 
-// ValidCallbackNames lists all recognized global lifecycle callback names (snake_case).
+// ValidCallbackNames lists all recognized global lifecycle callback names (leading underscore).
 var ValidCallbackNames = map[string]bool{
-	"on_load":                true,
-	"before_input":           true,
-	"after_input":            true,
-	"before_output":          true,
-	"after_output":           true,
-	"before_known_command":   true,
-	"after_known_command":    true,
-	"before_unknown_command": true,
-	"after_unknown_command":  true,
+	"_load":                   true,
+	"_before_input":           true,
+	"_after_input":            true,
+	"_before_output":          true,
+	"_after_output":           true,
+	"_before_known_command":   true,
+	"_after_known_command":    true,
+	"_before_unknown_command": true,
+	"_after_unknown_command":  true,
 }
 
 // getWordSectionByLine returns the indented body lines following a single ^ header
@@ -216,16 +216,19 @@ func (e *Engine) isBuiltinWord(name string) bool {
 	return ok
 }
 
-// loadGlobalWords parses words.if and words/*.if for top-level ^ definitions.
+// loadGlobalWords parses words.if and words/*.if for top-level ^ definitions,
+// routing recognized lifecycle hooks (ValidCallbackNames) into callbacksCache
+// and all other custom words into globalWordsCache.
 func (e *Engine) loadGlobalWords() {
 	e.mu.RLock()
-	if e.globalWordsCache != nil {
+	if e.globalWordsCache != nil && e.callbacksCache != nil {
 		e.mu.RUnlock()
 		return
 	}
 	e.mu.RUnlock()
 
 	wordsMap := make(map[string]wordEntry)
+	cbMap := make(map[string]wordEntry)
 	gameDir := e.getGameFolderPath()
 
 	consider := func(content, fullPath string) {
@@ -235,6 +238,18 @@ func (e *Engine) loadGlobalWords() {
 		}
 		for _, w := range abs.Words {
 			low := strings.ToLower(w.Name)
+			if ValidCallbackNames[low] {
+				if _, exists := cbMap[low]; exists {
+					e.reportWordErrorOnce("dup:callback:"+low, ErrorDuplicateWord, w.Name)
+					continue
+				}
+				cbMap[low] = wordEntry{
+					section: getWordSectionByLine(content, w.Line),
+					path:    fullPath,
+					line:    w.Line,
+				}
+				continue
+			}
 			if e.isBuiltinWord(low) {
 				e.reportWordErrorOnce("builtin:global:"+low, ErrorBuiltinWordOverride, w.Name)
 				continue
@@ -272,62 +287,13 @@ func (e *Engine) loadGlobalWords() {
 
 	e.mu.Lock()
 	e.globalWordsCache = wordsMap
+	e.callbacksCache = cbMap
 	e.mu.Unlock()
 }
 
-// loadCallbacks parses callbacks.if and callbacks/*.if for top-level ^ hook definitions.
+// loadCallbacks ensures global lifecycle hooks from words.if / words/*.if are loaded.
 func (e *Engine) loadCallbacks() {
-	e.mu.RLock()
-	if e.callbacksCache != nil {
-		e.mu.RUnlock()
-		return
-	}
-	e.mu.RUnlock()
-
-	cbMap := make(map[string]wordEntry)
-	gameDir := e.getGameFolderPath()
-
-	consider := func(content, fullPath string) {
-		abs, ok := e.loadFileAbstraction(content, "", false)
-		if !ok {
-			return
-		}
-		for _, w := range abs.Words {
-			low := strings.ToLower(w.Name)
-			if _, exists := cbMap[low]; exists {
-				e.reportWordErrorOnce("dup:callback:"+low, ErrorDuplicateWord, w.Name)
-				continue
-			}
-			cbMap[low] = wordEntry{
-				section: getWordSectionByLine(content, w.Line),
-				path:    fullPath,
-				line:    w.Line,
-			}
-		}
-	}
-
-	if data, err := e.ReadGameFile(filepath.Join(gameDir, "callbacks.if")); err == nil {
-		consider(string(data), filepath.Join(gameDir, "callbacks.if"))
-	}
-	if entries, err := e.ReadGameDir(filepath.Join(gameDir, "callbacks")); err == nil {
-		var names []string
-		for _, entry := range entries {
-			if !entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") && strings.HasSuffix(entry.Name(), ".if") {
-				names = append(names, entry.Name())
-			}
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			fullPath := filepath.Join(gameDir, "callbacks", name)
-			if data, err := e.ReadGameFile(fullPath); err == nil {
-				consider(string(data), fullPath)
-			}
-		}
-	}
-
-	e.mu.Lock()
-	e.callbacksCache = cbMap
-	e.mu.Unlock()
+	e.loadGlobalWords()
 }
 
 // resolvedCustomWord holds the concrete body and execution context of a resolved ^ word.
@@ -419,6 +385,9 @@ func (e *Engine) findRoomWord(roomRef, wordName string) (resolvedCustomWord, boo
 	}
 	roomPath := e.roomNameToRoomPath(roomRef)
 	low := strings.ToLower(wordName)
+	if low == "_enter" || low == "_exit" {
+		return resolvedCustomWord{}, false
+	}
 	for _, w := range rAbs.Words {
 		if strings.EqualFold(w.Name, low) {
 			return resolvedCustomWord{

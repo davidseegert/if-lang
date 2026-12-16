@@ -25,9 +25,9 @@ $ stored_cb ""
 		"words/math.if": `^ double
 	; * 2
 `,
-		"callbacks.if": `^ on_load
+		"words/_callbacks.if": `^ _load
 	CB_ON_LOAD
-^ after_input
+^ _after_input
 	: set &tk word_of $_room ~on_tick
 	? exists &tk
 		: call &tk
@@ -174,6 +174,17 @@ $ tag 99
 	}
 	if strings.Contains(out, "BAD_EXISTS") {
 		t.Errorf("test_refs should not print BAD_EXISTS:\n%s", out)
+	}
+
+	// Lifecycle callbacks (^ _load, ^ _enter) must NOT be callable from scripts
+	if _, found := e.resolveBubbleWord("_load"); found {
+		t.Errorf("expected _load callback not to be callable as a custom word")
+	}
+	if _, found := e.resolveBubbleWord("_enter"); found {
+		t.Errorf("expected _enter room hook not to be callable as a custom word")
+	}
+	if e.wordRefExists("~_load") {
+		t.Errorf("expected ~_load not to resolve as a callable word ref")
 	}
 }
 

@@ -51,7 +51,7 @@ Write your story once in `.if` files and run or compile it across multiple targe
 ### Language Highlights
 
 - **Indentation-Based World Model**: Rooms (`rooms/*.if`), objects (`@name, optional < parent`), inheritance, bag-of-words `!` commands, and `<word$x>` / `<number$x>` placeholders.
-- **Right-to-Left Stack & Scoping**: Forth-style `:` / `;` stack execution, `?`/`~` conditionals, `%` conditional & `%var` iterator loops, bubble-up persistent `$` variables, per-turn `&` temp variables, and lifecycle callbacks (`onLoad`, `beforeInput`, `afterOutput`, etc.).
+- **Right-to-Left Stack & Scoping**: Forth-style `:` / `;` stack execution, `?`/`~` conditionals, `%` conditional & `%var` iterator loops, bubble-up persistent `$` variables, per-turn `&` temp variables, and lifecycle callbacks (`^ _load`, `^ _before_input`, `^ _after_output`, etc.).
 - **Multimedia Protocol (`[[...]]`)**: Embed `[[SHOW_CANVAS 1024 768]]`, `[[IMAGE path x y]]`, `[[PLAY_MUSIC track.mp3]]`, and `[[PLAY_SOUND sfx.wav]]` on their own lines. Web and WASM clients render them, while CLI, Z-machine, Glulx, and C89 builds ignore them.
 
 ## Quick Start

@@ -527,7 +527,9 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 		}
 	}
 
-	// 7. Custom Words: words.if and words/*.if (requiring ^ name headers)
+	// 7. Custom Words & Lifecycle Callbacks: words.if and words/*.if (requiring ^ name headers).
+	// Recognized lifecycle hooks (^ _load, ^ _before_input, etc.) are routed to proj.Callbacks
+	// and excluded from CustomWords so they cannot be called directly from scripts.
 	seenGlobalWords := make(map[string]bool)
 	loadWordsFile := func(fullPath, relSource string) error {
 		content, err := readNormalizedFile(fullPath)
@@ -538,6 +540,13 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 		_, _, _, _, _, words := p.parseSection(0, false, false, true, nil)
 		for _, wd := range words {
 			low := strings.ToLower(wd.Name)
+			if ValidCallbackNames[low] {
+				if _, exists := proj.Callbacks[low]; exists {
+					return fmt.Errorf("duplicate callback '^ %s' in %s", wd.Name, relSource)
+				}
+				proj.Callbacks[low] = wd.Body
+				continue
+			}
 			if err := validateWordName(wd.Name, relSource, seenGlobalWords); err != nil {
 				return err
 			}
@@ -560,38 +569,7 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 		}
 	}
 
-	// 8. Callbacks: callbacks.if and callbacks/*.if (requiring ^ snake_case_hook headers)
-	loadCallbacksFile := func(fullPath, relSource string) error {
-		content, err := readNormalizedFile(fullPath)
-		if err != nil {
-			return nil
-		}
-		p := newFileParser(content, relSource, opts.KeepProtocol)
-		_, _, _, _, _, words := p.parseSection(0, false, false, true, nil)
-		for _, wd := range words {
-			low := strings.ToLower(wd.Name)
-			if _, exists := proj.Callbacks[low]; exists {
-				return fmt.Errorf("duplicate callback '^ %s' in %s", wd.Name, relSource)
-			}
-			proj.Callbacks[low] = wd.Body
-		}
-		return nil
-	}
-	if err := loadCallbacksFile(filepath.Join(gameDir, "callbacks.if"), "callbacks.if"); err != nil {
-		return nil, err
-	}
-	if entries, err := os.ReadDir(filepath.Join(gameDir, "callbacks")); err == nil {
-		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
-		for _, e := range entries {
-			if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") && strings.HasSuffix(e.Name(), ".if") {
-				if err := loadCallbacksFile(filepath.Join(gameDir, "callbacks", e.Name()), "callbacks/"+e.Name()); err != nil {
-					return nil, err
-				}
-			}
-		}
-	}
-
-	// 9. Object alias registry: stacked-@ alternative primaries -> canonical primary.
+	// 8. Object alias registry: stacked-@ alternative primaries -> canonical primary.
 	proj.ObjectAliases = make(map[string]string)
 	registerAliases := func(obj *ObjectDef) {
 		if obj == nil {

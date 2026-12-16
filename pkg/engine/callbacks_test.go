@@ -18,8 +18,8 @@ func TestOnLoadCallback_InitNewGame(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(tmpDir, "data", "rooms"), 0755); err != nil {
 		t.Fatalf("Failed to create rooms dir: %v", err)
 	}
-	if err := os.MkdirAll(filepath.Join(tmpDir, "data", "callbacks"), 0755); err != nil {
-		t.Fatalf("Failed to create callbacks dir: %v", err)
+	if err := os.MkdirAll(filepath.Join(tmpDir, "data", "words"), 0755); err != nil {
+		t.Fatalf("Failed to create words dir: %v", err)
 	}
 
 	// Create dummy main room
@@ -28,9 +28,9 @@ func TestOnLoadCallback_InitNewGame(t *testing.T) {
 		t.Fatalf("Failed to write main room: %v", err)
 	}
 
-	// Create on_load callback
-	callbackPath := filepath.Join(tmpDir, "data", "callbacks", "on_load.if")
-	callbackContent := "^ on_load\n\t: set $on_load_triggered 1\n"
+	// Create _load callback
+	callbackPath := filepath.Join(tmpDir, "data", "words", "_load.if")
+	callbackContent := "^ _load\n\t: set $on_load_triggered 1\n"
 	if err := os.WriteFile(callbackPath, []byte(callbackContent), 0644); err != nil {
 		t.Fatalf("Failed to write callback: %v", err)
 	}
@@ -70,13 +70,13 @@ func TestOnLoadCallback_LoadGame(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(gameDir, "rooms"), 0755); err != nil {
 		t.Fatalf("Failed to create rooms dir: %v", err)
 	}
-	if err := os.MkdirAll(filepath.Join(gameDir, "callbacks"), 0755); err != nil {
-		t.Fatalf("Failed to create callbacks dir: %v", err)
+	if err := os.MkdirAll(filepath.Join(gameDir, "words"), 0755); err != nil {
+		t.Fatalf("Failed to create words dir: %v", err)
 	}
 
-	// Create on_load callback
-	callbackPath := filepath.Join(gameDir, "callbacks", "on_load.if")
-	callbackContent := "^ on_load\n\t: set $on_load_triggered_load 1\n"
+	// Create _load callback
+	callbackPath := filepath.Join(gameDir, "words", "_load.if")
+	callbackContent := "^ _load\n\t: set $on_load_triggered_load 1\n"
 	if err := os.WriteFile(callbackPath, []byte(callbackContent), 0644); err != nil {
 		t.Fatalf("Failed to write callback: %v", err)
 	}

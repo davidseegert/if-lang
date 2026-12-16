@@ -1,4 +1,4 @@
-^ on_load
+^ _load
     ? = $_input ""
         ONLOAD_EMPTY
     ~

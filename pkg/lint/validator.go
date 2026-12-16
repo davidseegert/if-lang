@@ -114,7 +114,8 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 	localObjects := make(map[string]bool)
 	localVars := make(map[string]bool)
 	localWords := make(map[string]bool)
-	isCallbackFile := baseName == "callbacks.if" || strings.Contains(slashPath, "/callbacks/")
+	isWordsFile := baseName == "words.if" || strings.Contains(slashPath, "/words/")
+	isRoomFile := strings.Contains(slashPath, "/rooms/")
 	for _, line := range lines {
 		tokens := TokenizeLine(line)
 		if len(tokens) == 0 {
@@ -128,7 +129,11 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 				wn = tokens[0].Value[1:]
 			}
 			if wn != "" {
-				localWords[NormalizeKey(wn)] = true
+				wNorm := NormalizeKey(wn)
+				if (isWordsFile && ir.ValidCallbackNames[wNorm]) || (isRoomFile && (wNorm == "_enter" || wNorm == "_exit")) {
+					continue
+				}
+				localWords[wNorm] = true
 			}
 			continue
 		}
@@ -368,7 +373,7 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 			}
 			wTok := tokens[1]
 			wNorm := NormalizeKey(wTok.Value)
-			if isCallbackFile {
+			if isWordsFile && strings.HasPrefix(wNorm, "_") {
 				if !ir.ValidCallbackNames[wNorm] {
 					diags = append(diags, Diagnostic{
 						File:     filePath,
@@ -377,7 +382,7 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 						EndCol:   wTok.EndCol,
 						Severity: SeverityWarning,
 						Code:     "unknown-callback",
-						Message:  fmt.Sprintf("Unknown callback hook '^ %s' (expected snake_case hook such as on_load, before_input, after_input, etc.).", wTok.Value),
+						Message:  fmt.Sprintf("Unknown callback hook '^ %s' (expected lifecycle hook such as _load, _before_input, _after_input, etc.).", wTok.Value),
 					})
 				}
 			} else if _, isBuiltin := BuiltInWords[wNorm]; isBuiltin {
@@ -682,7 +687,9 @@ func (idx *Index) validateScriptTokens(filePath string, lineIdx int, prefix stri
 		// 7. Unknown token/word
 		msg := fmt.Sprintf("Unknown Forth word '%s' (not a built-in word, custom ^ word, or valid reference).", word)
 		normWord := NormalizeKey(word)
-		if localObjects[normWord] || idx.hasObject(word) {
+		if ir.ValidCallbackNames[normWord] || normWord == "_enter" || normWord == "_exit" {
+			msg = fmt.Sprintf("Lifecycle hook '%s' is invoked by the engine and cannot be called directly from scripts.", word)
+		} else if localObjects[normWord] || idx.hasObject(word) {
 			msg = fmt.Sprintf("Unknown word '%s' — did you mean object '@%s'?", word, word)
 		} else if _, ok := idx.Rooms[normWord]; ok {
 			msg = fmt.Sprintf("Unknown word '%s' — did you mean room '#%s'?", word, word)
@@ -843,6 +850,10 @@ func (idx *Index) validateWordTargetToken(filePath string, lineIdx int, tok Toke
 		if isRef {
 			sev = SeverityWarning
 		}
+		msg := fmt.Sprintf("Custom word '%s' in '%s' is not defined.", pt.WordName, tok.Value)
+		if ir.ValidCallbackNames[wNorm] || wNorm == "_enter" || wNorm == "_exit" {
+			msg = fmt.Sprintf("Lifecycle hook '%s' is invoked by the engine and cannot be called directly from scripts.", pt.WordName)
+		}
 		diags = append(diags, Diagnostic{
 			File:     filePath,
 			Line:     lineIdx,
@@ -850,7 +861,7 @@ func (idx *Index) validateWordTargetToken(filePath string, lineIdx int, tok Toke
 			EndCol:   tok.EndCol,
 			Severity: sev,
 			Code:     "unknown-word",
-			Message:  fmt.Sprintf("Custom word '%s' in '%s' is not defined.", pt.WordName, tok.Value),
+			Message:  msg,
 		})
 	}
 	return diags

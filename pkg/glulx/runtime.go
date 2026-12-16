@@ -4453,7 +4453,7 @@ func (c *compiler) emitGlkAndMain() {
 
 	fb.Copy(Zero(), Addr("g_ctx_room"))
 	fb.Copy(Zero(), Addr("g_ctx_obj"))
-	if cbFn, ok := c.callbackFns["on_load"]; ok {
+	if cbFn, ok := c.callbackFns["_load"]; ok {
 		fb.Copy(Zero(), Addr("g_flow_sig"))
 		fb.CallF(cbFn, Discard())
 		fb.Copy(Zero(), Addr("g_flow_sig"))
@@ -4465,7 +4465,7 @@ func (c *compiler) emitGlkAndMain() {
 	fb.Copy(Addr("g_cur_room"), Addr("g_ctx_room"))
 	fb.Copy(Zero(), Addr("g_ctx_obj"))
 
-	if cbFn, ok := c.callbackFns["before_input"]; ok {
+	if cbFn, ok := c.callbackFns["_before_input"]; ok {
 		fb.Copy(Zero(), Addr("g_flow_sig"))
 		fb.CallF(cbFn, Discard())
 		fb.Copy(Zero(), Addr("g_flow_sig"))
@@ -4478,13 +4478,13 @@ func (c *compiler) emitGlkAndMain() {
 	fb.CallF("rt_read_line", Local(0))
 	fb.CallFI("rt_tokenize_input", Local(0), Discard())
 
-	if cbFn, ok := c.callbackFns["after_input"]; ok {
+	if cbFn, ok := c.callbackFns["_after_input"]; ok {
 		fb.Copy(Zero(), Addr("g_flow_sig"))
 		fb.CallF(cbFn, Discard())
 		fb.Copy(Zero(), Addr("g_flow_sig"))
 		fb.JNZ(Addr("g_quit"), mainExit)
 	}
-	if cbFn, ok := c.callbackFns["before_output"]; ok {
+	if cbFn, ok := c.callbackFns["_before_output"]; ok {
 		fb.Copy(Zero(), Addr("g_flow_sig"))
 		fb.CallF(cbFn, Discard())
 		fb.Copy(Zero(), Addr("g_flow_sig"))
@@ -4505,7 +4505,7 @@ func (c *compiler) emitGlkAndMain() {
 	fb.Copy(Zero(), Addr("g_flow_sig"))
 	fb.CallF("rt_dispatch_input", Discard())
 	fb.Copy(Zero(), Addr("g_flow_sig"))
-	if cbFn, ok := c.callbackFns["after_output"]; ok {
+	if cbFn, ok := c.callbackFns["_after_output"]; ok {
 		fb.Copy(Zero(), Addr("g_flow_sig"))
 		fb.CallF(cbFn, Discard())
 		fb.Copy(Zero(), Addr("g_flow_sig"))

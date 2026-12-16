@@ -398,7 +398,7 @@ func (e *Engine) runCommand(input string, object string, words []string) bool {
 	if e.MudMode {
 		// MUD Placeholders for save/load/reset
 		if canonicalInput == "save" || canonicalInput == "load" || canonicalInput == "reset" {
-			e.executeCallback("before_known_command")
+			e.executeCallback("_before_known_command")
 			disabledMsg, ok := e.GetConfigOk("_message_mud_disabled")
 			if ok && strings.TrimSpace(disabledMsg) != "" {
 				if strings.Contains(disabledMsg, "%s") {
@@ -408,15 +408,15 @@ func (e *Engine) runCommand(input string, object string, words []string) bool {
 					e.runConfigMessage("_message_mud_disabled")
 				}
 			}
-			e.executeCallback("after_known_command")
+			e.executeCallback("_after_known_command")
 			return true
 		}
 	}
 
 	if canonicalInput == e.getAlias("room") {
-		e.executeCallback("before_known_command")
+		e.executeCallback("_before_known_command")
 		e.runConfigMessage("_message_current_room")
-		e.executeCallback("after_known_command")
+		e.executeCallback("_after_known_command")
 		return true
 	}
 

@@ -85,11 +85,11 @@ func (e *Engine) loadGame(saveName string) {
 	e.isDirty = false
 	e.mu.Unlock()
 
-	// Execute onLoad callback in global context
+	// Execute _load callback in global context
 	oldRoom := e.CurrentRoomName()
 	oldObj := e.CurrentObjectName
 	e.SetScriptContext("", "")
-	e.executeCallback("on_load")
+	e.executeCallback("_load")
 	e.SetScriptContext(oldRoom, oldObj)
 	e.syncPendingChoiceUI()
 }

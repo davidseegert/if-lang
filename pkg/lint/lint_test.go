@@ -332,3 +332,48 @@ func TestValidateObjectRefsInCommandsAndLocationVars(t *testing.T) {
 		t.Fatalf("expected 2 missing-object diagnostics, got %+v", warnDiags)
 	}
 }
+
+func TestCallbacksInWordsValidation(t *testing.T) {
+	tmpDir := t.TempDir()
+	roomsDir := filepath.Join(tmpDir, "rooms")
+	wordsDir := filepath.Join(tmpDir, "words")
+	_ = os.MkdirAll(roomsDir, 0755)
+	_ = os.MkdirAll(wordsDir, 0755)
+
+	_ = os.WriteFile(filepath.Join(wordsDir, "_load.if"), []byte("^ _load\n    Loaded.\n"), 0644)
+	_ = os.WriteFile(filepath.Join(roomsDir, "_main.if"), []byte("Main room.\n^ _enter\n    Entered.\n! go\n    Ok.\n"), 0644)
+
+	idx := NewIndex(tmpDir)
+	diags, err := idx.ValidateWorkspace()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(diags) != 0 {
+		t.Fatalf("expected 0 diagnostics for valid _load in words/, got %+v", diags)
+	}
+	if _, ok := idx.Callbacks["_load"]; !ok {
+		t.Errorf("expected _load to be indexed in idx.Callbacks")
+	}
+
+	typoDiags := idx.ValidateDocument(filepath.Join(wordsDir, "_typo.if"), "^ _lod\n    Oops.\n")
+	if len(typoDiags) != 1 || typoDiags[0].Code != "unknown-callback" {
+		t.Fatalf("expected unknown-callback warning for _lod, got %+v", typoDiags)
+	}
+
+	callHookDiags := idx.ValidateDocument(filepath.Join(roomsDir, "_main.if"), strings.Join([]string{
+		"Main room.",
+		"^ _enter",
+		"    Entered.",
+		"! bad",
+		"    : _load",
+		"    : _enter",
+	}, "\n"))
+	if len(callHookDiags) != 2 {
+		t.Fatalf("expected 2 errors when calling _load and _enter, got %+v", callHookDiags)
+	}
+	for _, d := range callHookDiags {
+		if d.Code != "unknown-word" || !strings.Contains(d.Message, "Lifecycle hook") {
+			t.Errorf("unexpected diagnostic for calling lifecycle hook: %+v", d)
+		}
+	}
+}

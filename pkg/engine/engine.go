@@ -190,6 +190,23 @@ func NewEngineWithStorage(ioInstance IO, gameDir string, logInput bool, mudMode 
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize game filesystem: %w", err)
 	}
+	return newEngine(ioInstance, gameDir, finalGameDir, gameFS, logInput, mudMode, mudManager, storage), nil
+}
+
+// NewEngineWithFS creates an Engine backed by a caller-supplied read-only game
+// filesystem. It is used by the browser playground/WASM host to run game data
+// that was compiled or supplied in memory instead of read from disk.
+func NewEngineWithFS(ioInstance IO, gameDir string, gameFS fs.FS, logInput bool, mudMode bool, mudManager MudManager, storage Storage) (*Engine, error) {
+	if gameDir == "" {
+		gameDir = "data"
+	}
+	if gameFS == nil {
+		return nil, fmt.Errorf("failed to initialize game filesystem: nil filesystem")
+	}
+	return newEngine(ioInstance, gameDir, gameDir, gameFS, logInput, mudMode, mudManager, storage), nil
+}
+
+func newEngine(ioInstance IO, gameDir, resolvedGameDir string, gameFS fs.FS, logInput, mudMode bool, mudManager MudManager, storage Storage) *Engine {
 	staticGameData := false
 	if _, ok := gameFS.(*EncryptedFS); ok {
 		staticGameData = true
@@ -199,7 +216,7 @@ func NewEngineWithStorage(ioInstance IO, gameDir string, logInput bool, mudMode 
 		IO:              ioInstance,
 		baseIO:          ioInstance,
 		GameDir:         gameDir, // Keep original simplified name/path for reference
-		resolvedGameDir: finalGameDir,
+		resolvedGameDir: resolvedGameDir,
 		LogInput:        logInput,
 		MudMode:         mudMode,
 		Mud:             mudManager,
@@ -221,7 +238,7 @@ func NewEngineWithStorage(ioInstance IO, gameDir string, logInput bool, mudMode 
 	if logInput && DevMode {
 		_ = e.SetLogConfig(LogConfig{Mode: LogModeFull})
 	}
-	return e, nil
+	return e
 }
 
 func (e *Engine) SetDebug(debug bool) {
@@ -313,7 +330,7 @@ func (e *Engine) RunSession(lang string) {
 func (e *Engine) RunTurn(input string) {
 	e.clearStaticCaches()
 	if !e.hasPendingWait() {
-		e.executeCallback("before_input")
+		e.executeCallback("_before_input")
 	}
 	e.processTurnInput(input)
 }
@@ -383,10 +400,10 @@ func (e *Engine) initNewGame() {
 	e.flowSignal = flowNone
 	e.popParseFile()
 
-	// Execute onLoad callback in global context so variables are global
+	// Execute _load callback in global context so variables are global
 	// We save and restore/reset context just in case, though here we know startRoom is valid.
 	e.SetScriptContext("", "")
-	e.executeCallback("on_load")
+	e.executeCallback("_load")
 	e.SetScriptContext(startRoom, "")
 
 	e.printUsersInRoom()
@@ -414,7 +431,7 @@ func (e *Engine) gameLoop() {
 	for e.Running {
 		e.clearStaticCaches()
 		if !e.hasPendingWait() {
-			e.executeCallback("before_input")
+			e.executeCallback("_before_input")
 		}
 		var input string
 		var err error
@@ -457,7 +474,7 @@ func (e *Engine) processTurnInput(input string) {
 
 		completed := e.resolvePendingWait(trimmed)
 		if completed {
-			e.executeCallback("after_output")
+			e.executeCallback("_after_output")
 			e.ClearTempVariables()
 		}
 		e.flushPreBlock()
@@ -469,8 +486,8 @@ func (e *Engine) processTurnInput(input string) {
 	}
 
 	e.LastInput = trimmed
-	e.executeCallback("after_input")
-	e.executeCallback("before_output")
+	e.executeCallback("_after_input")
+	e.executeCallback("_before_output")
 
 	roomRef, ok := e.readKeyValue(e.getCurrentFilePath(), "$_room")
 	startRoom := roomRef
@@ -503,7 +520,7 @@ func (e *Engine) processTurnInput(input string) {
 	e.parseInputAbstraction(input, room)
 	e.flushPreBlock()
 	if !e.hasPendingWait() {
-		e.executeCallback("after_output")
+		e.executeCallback("_after_output")
 		e.ClearTempVariables()
 	}
 	e.flushPreBlock()

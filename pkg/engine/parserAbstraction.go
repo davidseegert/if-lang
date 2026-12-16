@@ -257,10 +257,10 @@ func (e *Engine) executeObjectMatch(m match) {
 	e.SetScriptContext(m.roomName, m.objectName)
 	e.SetCommandVariables(m.variables)
 	e.pushParseFile(matchPath, m.line+1)
-	e.executeCallback("before_known_command")
+	e.executeCallback("_before_known_command")
 	e.interpret(m.section)
 	e.flowSignal = flowNone
-	e.executeCallback("after_known_command")
+	e.executeCallback("_after_known_command")
 	e.popParseFile()
 	e.ClearCommandVariables()
 }
@@ -604,10 +604,10 @@ func (e *Engine) parseInputAbstraction(input string, room room) {
 				}
 
 				if fn, ok := e.Words[command]; ok {
-					e.executeCallback("before_known_command")
+					e.executeCallback("_before_known_command")
 					e.stackPushString(message)
 					fn(e)
-					e.executeCallback("after_known_command")
+					e.executeCallback("_after_known_command")
 					return // Stop regular parsing
 				}
 			}
@@ -621,11 +621,11 @@ func (e *Engine) parseInputAbstraction(input string, room room) {
 				message := strings.TrimSpace(parts[1])
 
 				if fn, ok := e.Words["mud_whisper"]; ok {
-					e.executeCallback("before_known_command")
+					e.executeCallback("_before_known_command")
 					e.stackPushString(message)
 					e.stackPushString(username)
 					fn(e)
-					e.executeCallback("after_known_command")
+					e.executeCallback("_after_known_command")
 					return
 				}
 			}
@@ -928,10 +928,10 @@ func (e *Engine) parseInputAbstraction(input string, room room) {
 			e.ambiguousObjects = refs
 			e.TempVariables["_objects"] = strings.Join(names, ", ")
 			e.TempVariables["_command"] = matchedCmdDisplay(tied[0].commandNames)
-			e.executeCallback("before_unknown_command")
+			e.executeCallback("_before_unknown_command")
 			e.SetScriptContext(room.Name, "")
 			e.runConfigMessage("_message_ambiguous")
-			e.executeCallback("after_unknown_command")
+			e.executeCallback("_after_unknown_command")
 			return
 		}
 		e.rememberFocus(matches[0])
@@ -970,10 +970,10 @@ func (e *Engine) parseInputAbstraction(input string, room room) {
 		e.SetCommandVariables(bestRoomVars)
 
 		e.pushParseFile(roomPath, bestRoomCmd.Line+1)
-		e.executeCallback("before_known_command")
+		e.executeCallback("_before_known_command")
 		e.interpret(commandSection)
 		e.flowSignal = flowNone
-		e.executeCallback("after_known_command")
+		e.executeCallback("_after_known_command")
 		e.popParseFile()
 
 		e.ClearCommandVariables()
@@ -1025,10 +1025,10 @@ func (e *Engine) parseInputAbstraction(input string, room room) {
 			e.SetScriptContext(room.Name, "")
 			e.SetCommandVariables(best.vars)
 			e.pushParseFile(best.path, best.line+1)
-			e.executeCallback("before_known_command")
+			e.executeCallback("_before_known_command")
 			e.interpret(section)
 			e.flowSignal = flowNone
-			e.executeCallback("after_known_command")
+			e.executeCallback("_after_known_command")
 			e.popParseFile()
 			e.ClearCommandVariables()
 			return
@@ -1221,10 +1221,10 @@ func (e *Engine) parseInputAbstraction(input string, room room) {
 		e.ambiguousObjects = refs
 		e.TempVariables["_objects"] = strings.Join(names, ", ")
 		e.TempVariables["_command"] = ""
-		e.executeCallback("before_unknown_command")
+		e.executeCallback("_before_unknown_command")
 		e.SetScriptContext(room.Name, "")
 		e.runConfigMessage("_message_ambiguous")
-		e.executeCallback("after_unknown_command")
+		e.executeCallback("_after_unknown_command")
 		return
 	}
 	if len(validBare) == 1 {
@@ -1266,11 +1266,11 @@ func (e *Engine) parseInputAbstraction(input string, room room) {
 
 		if objectData != "" {
 			e.rememberFocus(match{objectName: refObject})
-			e.executeCallback("before_known_command")
+			e.executeCallback("_before_known_command")
 			e.SetScriptContext(ctxRoom, refObject)
 			e.interpret(objectData)
 			e.flowSignal = flowNone
-			e.executeCallback("after_known_command")
+			e.executeCallback("_after_known_command")
 		}
 		return
 	}
@@ -1281,9 +1281,9 @@ func (e *Engine) parseInputAbstraction(input string, room room) {
 		// Check if the first word is a registered input command (resolving its alias)
 		cmdName := e.getAlias(inputWords[0])
 		if handler, ok := e.InputCommands[cmdName]; ok {
-			e.executeCallback("before_known_command")
+			e.executeCallback("_before_known_command")
 			if handler(e, inputWords, inputTokens) {
-				e.executeCallback("after_known_command")
+				e.executeCallback("_after_known_command")
 				return
 			}
 		}
@@ -1332,10 +1332,10 @@ func (e *Engine) parseInputAbstraction(input string, room room) {
 			}
 			e.TempVariables["_command"] = strings.Join(rem, " ")
 			e.TempVariables["_object"] = e.displayNameForObjectRef(topCand.obj.Name, topCand.roomName)
-			e.executeCallback("before_unknown_command")
+			e.executeCallback("_before_unknown_command")
 			e.SetScriptContext(topCand.roomName, topCand.obj.Name)
 			e.runConfigMessage("_message_cant_do_that")
-			e.executeCallback("after_unknown_command")
+			e.executeCallback("_after_unknown_command")
 			return
 		}
 	}
@@ -1356,10 +1356,10 @@ func (e *Engine) parseInputAbstraction(input string, room room) {
 				}
 				e.TempVariables["_command"] = w
 				e.TempVariables["_object"] = strings.Join(other, " ")
-				e.executeCallback("before_unknown_command")
+				e.executeCallback("_before_unknown_command")
 				e.SetScriptContext(room.Name, "")
 				e.runConfigMessage("_message_object_not_found")
-				e.executeCallback("after_unknown_command")
+				e.executeCallback("_after_unknown_command")
 				return
 			}
 			if len(other) == 0 && e.hasConfigMessage("_message_missing_object") {
@@ -1370,10 +1370,10 @@ func (e *Engine) parseInputAbstraction(input string, room room) {
 				}
 				e.TempVariables["_command"] = w
 				e.TempVariables["_object"] = ""
-				e.executeCallback("before_unknown_command")
+				e.executeCallback("_before_unknown_command")
 				e.SetScriptContext(room.Name, "")
 				e.runConfigMessage("_message_missing_object")
-				e.executeCallback("after_unknown_command")
+				e.executeCallback("_after_unknown_command")
 				return
 			}
 			break
@@ -1386,10 +1386,10 @@ func (e *Engine) parseInputAbstraction(input string, room room) {
 		}
 	}
 
-	e.executeCallback("before_unknown_command")
+	e.executeCallback("_before_unknown_command")
 	e.SetScriptContext(room.Name, "")
 	e.runConfigMessage("_message_unknown_command")
-	e.executeCallback("after_unknown_command")
+	e.executeCallback("_after_unknown_command")
 }
 
 // resolveObjectPath takes an identifier like #room@obj, @@obj, or @obj

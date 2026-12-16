@@ -11,11 +11,11 @@ import (
 
 func TestOneShotSessionResumeResetAndAppendLog(t *testing.T) {
 	baseDir, gameDir := setupLoggerTestGame(t)
-	callbacksDir := filepath.Join(gameDir, "callbacks")
-	if err := os.MkdirAll(callbacksDir, 0755); err != nil {
+	wordsDir := filepath.Join(gameDir, "words")
+	if err := os.MkdirAll(wordsDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(callbacksDir, "on_load.if"), []byte("^ on_load\n\tONLOAD_BANNER\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(wordsDir, "_load.if"), []byte("^ _load\n\tONLOAD_BANNER\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 

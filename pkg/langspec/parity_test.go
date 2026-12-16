@@ -91,6 +91,17 @@ func TestLintAndIRParity(t *testing.T) {
 	if len(ir.ValidCallbackNames) != len(langspec.Callbacks) {
 		t.Errorf("ir.ValidCallbackNames len=%d != langspec.Callbacks len=%d", len(ir.ValidCallbackNames), len(langspec.Callbacks))
 	}
+	if len(engine.ValidCallbackNames) != len(langspec.Callbacks) {
+		t.Errorf("engine.ValidCallbackNames len=%d != langspec.Callbacks len=%d", len(engine.ValidCallbackNames), len(langspec.Callbacks))
+	}
+	for _, cb := range langspec.Callbacks {
+		if !ir.ValidCallbackNames[cb] {
+			t.Errorf("callback %q missing from ir.ValidCallbackNames", cb)
+		}
+		if !engine.ValidCallbackNames[cb] {
+			t.Errorf("callback %q missing from engine.ValidCallbackNames", cb)
+		}
+	}
 }
 
 func TestCompilerWordSwitchParity(t *testing.T) {
@@ -176,6 +187,24 @@ func TestEditorGrammarParity(t *testing.T) {
 			}
 			if !strings.Contains(content, w.Name) {
 				t.Errorf("VS Code grammar %s missing built-in word %q (run `go generate ./pkg/langspec`)", vscodePath, w.Name)
+			}
+		}
+	}
+
+	websitePaths := []string{
+		filepath.Join("..", "..", "..", "if-website", "static", "if.tmLanguage.json"),
+		filepath.Join("..", "..", "..", "if-website", "static", "grammars", "if.tmLanguage.json"),
+	}
+	for _, websitePath := range websitePaths {
+		if raw, err := os.ReadFile(websitePath); err == nil {
+			content := string(raw)
+			for _, w := range langspec.Words {
+				if w.GrammarGroup == langspec.GroupOperator {
+					continue
+				}
+				if !strings.Contains(content, w.Name) {
+					t.Errorf("Website grammar %s missing built-in word %q (run `go generate ./pkg/langspec`)", websitePath, w.Name)
+				}
 			}
 		}
 	}

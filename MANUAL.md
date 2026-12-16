@@ -8,8 +8,7 @@ All game assets are stored within the `data/` folder (or a custom game directory
 * **`aliases.if`** & **`aliases/`**: Global synonyms and aliases.
 * **`config.if`** & **`config/`**: System configuration and default output variables.
 * **`variables.if`**: Default global variable declarations.
-* **`words/`**: Custom user-defined Forth words (`.if` files).
-* **`callbacks/`**: Event hook scripts (`onLoad.if`, `beforeInput.if`, `afterInput.if`, etc.).
+* **`words/`**: Custom user-defined Forth words and `_`-prefixed lifecycle callbacks (`.if` files).
 * **`server/`**: Custom web assets (`index.html`, `style.css`, media files) served at the web root.
 
 ---
@@ -222,12 +221,13 @@ When `$ _name` is unset or empty, the engine falls back to the humanized canonic
 ---
 
 ## 6. Callbacks
-Place scripts in `data/callbacks/<name>.if` to run logic at specific engine cycles:
-* `onLoad.if`: Executed on game start or load.
-* `beforeInput.if`: Runs before waiting for player input.
-* `afterInput.if`: Runs immediately after receiving player input.
-* `beforeOutput.if` / `afterOutput.if`: Hook before and after cycle text output.
-* `beforeKnownCommand.if` / `afterKnownCommand.if`: Hook around valid recognized commands.
+Define optional engine-only lifecycle hooks in `data/words.if` or `data/words/*.if` using `^ _<hook_name>` to run logic at specific engine cycles:
+* `^ _load`: Executed on game start, reset, or load.
+* `^ _before_input`: Runs before waiting for player input.
+* `^ _after_input`: Runs immediately after receiving player input.
+* `^ _before_output` / `^ _after_output`: Hook before and after cycle text output.
+* `^ _before_known_command` / `^ _after_known_command`: Hook around valid recognized commands.
+* `^ _before_unknown_command` / `^ _after_unknown_command`: Hook around unrecognized commands.
 * `beforeUnknownCommand.if` / `afterUnknownCommand.if`: Hook around invalid/unrecognized commands.
 
 ---

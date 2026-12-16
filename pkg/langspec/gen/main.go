@@ -43,6 +43,19 @@ func main() {
 			fatalf("update zed grammar: %v", err)
 		}
 	}
+	// Website mirrors (if-website): the same TextMate grammar is shipped at
+	// both /if.tmLanguage.json and /grammars/if.tmLanguage.json.
+	websiteGrammars := []string{
+		filepath.Join(parentRoot, "if-website", "static", "if.tmLanguage.json"),
+		filepath.Join(parentRoot, "if-website", "static", "grammars", "if.tmLanguage.json"),
+	}
+	for _, websiteGrammar := range websiteGrammars {
+		if _, err := os.Stat(websiteGrammar); err == nil {
+			if err := updateVSCodeGrammar(websiteGrammar); err != nil {
+				fatalf("update website grammar %s: %v", websiteGrammar, err)
+			}
+		}
+	}
 }
 
 func fatalf(format string, args ...any) {
