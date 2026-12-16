@@ -987,6 +987,9 @@ static const char *rt_trim_copy(const char *s) {
 static int rt_parse_double_strict(const char *s, double *out_val) {
     char *endptr;
     double v;
+    if (out_val != NULL) {
+        *out_val = 0.0;
+    }
     if (s == NULL || s[0] == '\0') {
         return 0;
     }
@@ -3453,7 +3456,7 @@ static void rt_tokenize_line(const char *line) {
     while (lowered[i] != '\0' && g_inp_count < 32) {
         int start;
         int len;
-        double dv;
+        double dv = 0.0;
         while (lowered[i] != '\0' && (isspace((unsigned char)lowered[i]) || rt_is_input_sep(lowered, i))) {
             i++;
         }
@@ -4589,14 +4592,14 @@ static void rt_dispatch_input(void) {
 }
 
 `,
-		cCallCb(cbs, "on_load"),
-		cCallCb(cbs, "before_known_command"), cCallCb(cbs, "after_known_command"),
-		cCallCb(cbs, "before_unknown_command"), cCallCb(cbs, "after_unknown_command"),
-		cCallCb(cbs, "before_known_command"), cCallCb(cbs, "after_known_command"),
-		cCallCb(cbs, "before_known_command"), cCallCb(cbs, "after_known_command"),
-		cCallCb(cbs, "before_known_command"), cCallCb(cbs, "after_known_command"),
-		cCallCb(cbs, "before_known_command"), cCallCb(cbs, "after_known_command"),
-		cCallCb(cbs, "before_known_command"), cCallCb(cbs, "after_known_command"),
+		cCallCb(cbs, "_load"),
+		cCallCb(cbs, "_before_known_command"), cCallCb(cbs, "_after_known_command"),
+		cCallCb(cbs, "_before_unknown_command"), cCallCb(cbs, "_after_unknown_command"),
+		cCallCb(cbs, "_before_known_command"), cCallCb(cbs, "_after_known_command"),
+		cCallCb(cbs, "_before_known_command"), cCallCb(cbs, "_after_known_command"),
+		cCallCb(cbs, "_before_known_command"), cCallCb(cbs, "_after_known_command"),
+		cCallCb(cbs, "_before_known_command"), cCallCb(cbs, "_after_known_command"),
+		cCallCb(cbs, "_before_known_command"), cCallCb(cbs, "_after_known_command"),
 	)
 }
 
@@ -4656,10 +4659,10 @@ int main(void) {
 }
 #endif
 `,
-		cCallCb(cbs, "on_load"),
-		cCallCb(cbs, "before_input"),
-		cCallCb(cbs, "after_input"),
-		cCallCb(cbs, "before_output"),
-		cCallCb(cbs, "after_output"),
+		cCallCb(cbs, "_load"),
+		cCallCb(cbs, "_before_input"),
+		cCallCb(cbs, "_after_input"),
+		cCallCb(cbs, "_before_output"),
+		cCallCb(cbs, "_after_output"),
 	)
 }
