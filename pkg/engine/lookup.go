@@ -30,11 +30,11 @@ func (e *Engine) FindDefinition(category string, name string, processor func(con
 	// Example: data/objects/key.if
 	// We need to sanitize name to ensure it is safe for file system?
 	// Assuming name is a simple identifier.
+	cleanName := strings.ReplaceAll(name, " ", "_")
 	if name != "" {
 		// Clean name just in case (e.g. remove @ if passed, though usually caller should clean)
 		// Users said: "aliases/phone.if".
 		// Also handle spaces -> underscores (e.g. "pick up" -> "pick_up.if")
-		cleanName := strings.ReplaceAll(name, " ", "_")
 		specificFile := filepath.Join(gameDir, category, cleanName+".if")
 		if e.processFile(specificFile, processor) {
 			return true
@@ -54,10 +54,9 @@ func (e *Engine) FindDefinition(category string, name string, processor func(con
 
 	for _, entry := range entries {
 		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".if") {
-			// Skip if it matches step 2 (already processed) logic?
-			// Step 2 path: category/name.if
-			// entry.Name is "name.if"
-			if name != "" && strings.EqualFold(entry.Name(), name+".if") {
+			// Skip only the exact filename already checked in Step 2; on case-sensitive
+			// filesystems Step 2 may have missed a differently-cased file like CaseObject.if.
+			if name != "" && entry.Name() == cleanName+".if" {
 				continue // Already checked in Step 2
 			}
 

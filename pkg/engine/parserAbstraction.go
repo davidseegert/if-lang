@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -1418,25 +1417,23 @@ func (e *Engine) resolveObjectPath(identifier string) (string, string, bool) {
 
 	// Use FindDefinition to find the PATH
 	foundPath := ""
+	expectedFile := strings.ReplaceAll(objName, " ", "_") + ".if"
+	lowerObj := strings.ToLower(objName)
 	e.FindDefinition("objects", objName, func(content, path string) bool {
 		// Verify object is inside?
 		// For resolveObjectPath, we often just returned the constructed path "objects/name.if".
 		// But now "name" could be in "objects.if".
 		// To be strictly correct, we should check content.
 
-		// If the file is specifically "objects/name.if", we accept it.
-		if strings.HasSuffix(path, string(os.PathSeparator)+objName+".if") {
+		// If the file is specifically "objects/name.if" (case-insensitive), we accept it.
+		if strings.EqualFold(filepath.Base(path), expectedFile) {
 			foundPath = path
 			return true
 		}
 
-		// If it's objects.if or others, we should parse to check if object is there?
-		// This might be heavy for simple resolutions.
-		// BUT the user asked for unified lookup.
-
-		// Implementation detail: check if @name is defined in content
-		// Simple string check for speed?
-		if strings.Contains(content, "@"+objName) || strings.Contains(content, "@ "+objName) {
+		// If it's objects.if or others, check if @name is defined in content.
+		lowerContent := strings.ToLower(content)
+		if strings.Contains(lowerContent, "@"+lowerObj) || strings.Contains(lowerContent, "@ "+lowerObj) {
 			foundPath = path
 			return true
 		}

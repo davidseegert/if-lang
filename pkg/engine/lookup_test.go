@@ -3,7 +3,9 @@ package engine
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 func TestFindDefinition(t *testing.T) {
@@ -164,3 +166,30 @@ func (m *MockIO) ReadLine() string {
 }
 func (m *MockIO) Clear()               {}
 func (m *MockIO) PrintError(err error) {}
+
+func TestCaseSensitiveFSObjectLookup(t *testing.T) {
+	mapFS := fstest.MapFS{
+		"objects/CaseObject.if": {
+			Data: []byte("@ CaseObject\n$ test \"case_value\"\n"),
+		},
+	}
+	e := &Engine{
+		GameDir: "data",
+		GameFS:  mapFS,
+		IO:      &TestMockIO{},
+	}
+
+	for _, name := range []string{"CaseObject", "caseobject", "CASEOBJECT"} {
+		found := e.FindDefinition("objects", name, func(content, path string) bool {
+			return strings.Contains(content, "@ CaseObject")
+		})
+		if !found {
+			t.Errorf("FindDefinition(\"objects\", %q) failed on case-sensitive MapFS", name)
+		}
+
+		gotPath, _, ok := e.resolveObjectPath("@@" + name)
+		if !ok || filepath.Base(gotPath) != "CaseObject.if" {
+			t.Errorf("resolveObjectPath(\"@@%s\") = (%q, %v), want basename CaseObject.if", name, gotPath, ok)
+		}
+	}
+}
