@@ -1,0 +1,12 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "TOOK_ALIAS",
+    "TOOK_ALIAS",
+    "LIT_LOCAL",
+    "UNKNOWN",
+    "OPENED_CHEST",
+    "GRABBED_RED_KEY",
+    "POLISHED_GLOBAL"
+  ]
+}

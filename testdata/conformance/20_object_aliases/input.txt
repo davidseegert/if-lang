@@ -1,0 +1,11 @@
+brolly
+take umbrella
+check_self regenschirm
+drop brolly
+testit
+takelantern
+lantern makelit
+testlit
+drop lantern
+use torch
+check_self rock

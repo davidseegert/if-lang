@@ -1,0 +1,4 @@
+@ globalchild < parent
+    $ own_var "GLOBAL_CHILD_OWN"
+    ! check_globalchild
+        GLOBAL_CHILD own $own_var tier $tier p $p_only gp $gp_only

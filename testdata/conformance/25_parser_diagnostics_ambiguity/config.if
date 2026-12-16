@@ -1,0 +1,9 @@
+$ _prompt "> "
+$ _start_room "#_main"
+$ _language "EN"
+$ _message_unknown_command "UNKNOWN"
+$ _message_object_not_found "NOT_FOUND: &_command &_object .. ."
+$ _message_cant_do_that "CANT: &_command with &_object .. ."
+$ _message_missing_object "MISSING: &_command .. ."
+$ _message_ambiguous ~on_ambiguous
+$ _message_current_room "ROOM: $_room .. ."

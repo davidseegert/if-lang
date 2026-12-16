@@ -1,0 +1,4 @@
+$ _prompt "> "
+$ _start_room "#_hall"
+$ _language "EN"
+$ _message_unknown_command "UNKNOWN"

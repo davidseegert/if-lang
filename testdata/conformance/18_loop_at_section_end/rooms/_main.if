@@ -1,0 +1,13 @@
+Loop end room.
+! loopy
+    %i 1..3
+        Loop $i
+! loopyword
+    : looper
+! loopywhile
+    &n 0
+    % < &n 3
+        : set &n + 1 &n
+        While &n
+! quit
+    : quit

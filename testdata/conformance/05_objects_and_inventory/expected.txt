@@ -1,0 +1,13 @@
+In Shop.
+> Took lamp.
+> You rub the heirloom.
+> Inventory:
+  brass lamp
+> Dropped lamp.
+> Took coin.
+> Inventory:
+  coin
+> Bought 3 emerald potions!
+> Used coin.
+> Inventory is empty.
+>

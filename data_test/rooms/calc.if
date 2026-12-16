@@ -1,0 +1,23 @@
+Welcome to the calc-room.
+\  Try:
+\  - reset
+\  - add
+
+: set calc_value 1
+
+! reset
+    : set calc_value 1
+
+! add
+    : add calc_value 1
+
+! sub
+    : sub calc_value 1
+
+! dup
+    : add calc_value get calc_value 
+
+
+! print
+    : print get calc_value
+

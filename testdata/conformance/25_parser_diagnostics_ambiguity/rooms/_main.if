@@ -1,0 +1,31 @@
+Hall
+! examine
+    EXAMINE_EXACT
+
+! look
+    LOOK_EXACT
+
+! look at <object$target>
+    LOOK_AT $target
+
+! at look <object$target>
+    AT_LOOK $target
+
+@ duck
+    A duck.
+    ! talk
+        QUACK
+    ! take
+        TOOK_DUCK
+
+@ red_key
+@ key
+    A red key.
+    ! take
+        TOOK_RED
+
+@ blue_key
+@ key
+    A blue key.
+    ! take
+        TOOK_BLUE

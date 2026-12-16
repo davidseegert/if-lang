@@ -1,0 +1,11 @@
+Start.
+ONLOAD_EMPTY
+> You can't go north.
+IS_NORTH
+> You can't go south.
+> Unknown: xyzzy
+UNKNOWN
+> Prev: north
+After: check
+Now: check
+>

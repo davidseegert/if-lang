@@ -1,0 +1,4 @@
+
+! check_custom_word
+	: print custom_add 2 1
+

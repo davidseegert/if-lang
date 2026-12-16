@@ -1,0 +1,23 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "ENTER_MAIN",
+    "MainRoom",
+    "CB_ON_LOAD",
+    "MAIN_TICK",
+    "HEALED: 15",
+    "12",
+    "ROOM_GREET",
+    "GLOBAL_GREET",
+    "OTHER_PING: 99",
+    "INNKEEPER: beer 7",
+    "LOCKED_NO",
+    "IRON_DOOR_OPEN",
+    "INNKEEPER: keys 7",
+    "SILENT",
+    "EXISTS_HEAL",
+    "NOPE_MISSING",
+    "INNKEEPER: ale 7",
+    "REF_EQ"
+  ]
+}

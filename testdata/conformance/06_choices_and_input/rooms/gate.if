@@ -1,0 +1,18 @@
+At Gate.
+! testchoice
+    > Pick path:
+      1 Left
+        LEFT_CHOSEN
+      2 Right
+        RIGHT_CHOSEN
+! testinput
+    > <word&iw> Enter word:
+    IW: &iw
+    > <number&in:10..20> Enter num:
+    IN: &in
+    > <text&it> Enter text:
+    IT: &it
+! status
+    Flag: $$flag
+! quit
+    : quit

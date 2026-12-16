@@ -1,0 +1,10 @@
+StartRoom
+TempInit: 42
+HallShadow: 77 GlobalShadow: 99
+> CoinsAfter: 8 Tmp: 7
+> GT5=yes
+NOTFALSE=yes
+EQ8=yes
+NEQ9=yes
+> TempAfter: 42
+>

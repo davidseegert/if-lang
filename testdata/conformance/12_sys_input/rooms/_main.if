@@ -1,0 +1,13 @@
+Start.
+! north
+! south
+    You can't go $_input .. .
+    ? = $_input "north"
+        : set $$prev $_input
+        IS_NORTH
+! check
+    Prev: $$prev
+    After: $$seen_after
+    Now: $_input
+! quit
+    : quit

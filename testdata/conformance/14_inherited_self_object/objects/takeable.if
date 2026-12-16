@@ -1,0 +1,26 @@
+@ takeable
+    ! take
+        ? not player_has $_object
+            : player_take $_object
+            TOOK $_object amt $_amount taken $_taken loc $_location
+        ~
+            ALREADY $_object amt $_amount
+    ! drop
+        ? player_has $_object
+            : player_drop $_object
+            DROPPED $_object amt $_amount loc $_location
+        ~
+            NOT_HELD $_object
+    ! use
+        ? player_has $_object
+            : player_use $_object
+            USED $_object amt $_amount
+    ! check_self
+        SELF $_object amt $_amount taken $_taken
+        ? = $_object @cup
+            IS_CUP
+        ~
+            NOT_CUP
+    ! hide_self
+        : object_hide $_object
+        HID $_object

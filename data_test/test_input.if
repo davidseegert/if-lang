@@ -1,0 +1,36 @@
+Testing Stack Size (Expected: 0)
+: stack_size
+: print
+: stack_clear
+
+Testing basics complete. Starting interactive tests.
+
+1. Testing 'input'
+Please enter your name:
+: input
+You entered:
+: print
+: stack_clear
+
+2. Testing 'input_word'
+Please enter a single word (try multiple first to see error):
+: input_word
+You entered:
+: print
+: stack_clear
+
+3. Testing 'input_number' (10-20)
+Please enter a number between 10 and 20 (try outside range/invalid):
+: input_number 10 20
+You entered:
+: print
+: stack_clear
+
+4. Testing 'input_float' (1.5 - 2.5)
+Please enter a float between 1.5 and 2.5:
+: input_float 1.5 2.5
+You entered:
+: print
+: stack_clear
+
+All tests complete.

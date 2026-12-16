@@ -1,0 +1,4 @@
+buy oil
+buy rum
+buy bread
+buy fish

@@ -1,0 +1,27 @@
+Main room.
+
+! take @regenschirm
+    TOOK_ALIAS
+
+! light @lantern
+    LIT_LOCAL
+
+! open #attic@chest
+    OPENED_CHEST
+
+! grab @red_key
+    GRABBED_RED_KEY
+
+! quit
+    : quit
+
+@ regenschirm
+@ brolly, black
+    A sturdy umbrella.
+
+@ lantern
+@ lamp, old
+    A room lantern.
+
+@ red_key
+    A small red key.

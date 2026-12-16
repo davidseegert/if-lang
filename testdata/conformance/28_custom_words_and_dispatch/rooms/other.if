@@ -1,0 +1,4 @@
+OtherRoom
+$ tag 99
+^ ping
+    OTHER_PING: $tag

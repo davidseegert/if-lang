@@ -1,0 +1,30 @@
+& local_temp 42
+$ shadow 0
+StartRoom
+TempInit: &local_temp
+: set $shadow 77
+HallShadow: $shadow GlobalShadow: $$shadow
+
+! testmath
+    : set $$coins - $$coins 3
+    : set $$coins + 5 $$coins
+    : set $$coins * 2 $$coins
+    : set $$coins / $$coins 3
+    : set &tmp 7
+    CoinsAfter: $$coins Tmp: &tmp
+
+! cmp
+    ? > $$coins 5
+        GT5=yes
+    ? not false
+        NOTFALSE=yes
+    ? = $$coins 8
+        EQ8=yes
+    ? != $$coins 9
+        NEQ9=yes
+
+! checktemp
+    TempAfter: &local_temp
+
+! quit
+    : quit

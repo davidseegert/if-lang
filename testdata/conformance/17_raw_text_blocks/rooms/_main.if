@@ -1,0 +1,23 @@
+Raw room.
+? = 1 $$dummy
+    |        [Krypta]
+    |           |
+    |!stillraw
+~
+    ELSE_BRANCH
+|    indented by four
+|! notacommand
+|@notanobject
+|gold is $dummy
+|
+|last raw line
+! makeraw
+    |raw in command
+    COMMAND_DONE
+! concealed
+    ? = 0 $$dummy
+        |secretline
+    ~
+        VISIBLE_BRANCH
+! quit
+    : quit

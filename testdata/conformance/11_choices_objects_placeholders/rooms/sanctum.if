@@ -1,0 +1,36 @@
+In Sanctum.
+@ altar
+    A stone altar.
+@ orb
+    A glowing orb.
+! talk <object$target> <text$msg>
+    Talked to $target - $msg
+! testchoice
+    : set &flag 1
+    > Choose:
+      0 Hidden ? = &flag 0
+        HIDDEN
+      0 Alpha ? = &flag 1
+        CHOSE_ALPHA
+      0 Beta ? true
+        CHOSE_BETA
+    > Empty:
+      1 OnlyHidden ? false
+        NOPE
+    AFTER_EMPTY
+! hideorb
+    : object_hide @orb
+    HID_ORB
+! showorb
+    : object_show @orb
+    SHOWED_ORB
+! movehidden
+    : object_move @orb #_hidden
+    MOVED_HIDDEN
+! moveorb
+    : object_move @orb #crypt
+    MOVED_ORB
+! go
+    : goto #crypt
+! quit
+    : quit

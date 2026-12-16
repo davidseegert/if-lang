@@ -1,0 +1,15 @@
+Willkommen in der Schenke »Zum Goldenen Schlüssel« — Größe + Glück!
+@ öllampe, lampe
+    Eine alte Öllampe.
+    ! öffne
+        Du öffnest die Ölklappe für größere Flamme.
+@ schlüssel, eisen
+    Ein rostiger Eisenschlüssel.
+    ! nimm
+        : player_take @schlüssel
+        Rostiger Schlüssel aufgenommen.
+! prüfe
+    ? player_has @schlüssel
+        Schlüssel vorhanden!
+! beenden
+    : quit

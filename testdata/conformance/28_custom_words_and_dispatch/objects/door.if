@@ -1,0 +1,11 @@
+@ door
+    $ locked true
+    ^ is_locked
+        ; get $locked
+    ^ on_open
+        DEFAULT_DOOR_OPEN
+    ! open
+        ? is_locked
+            DOOR_LOCKED
+        ~
+            : on_open

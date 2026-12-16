@@ -1,0 +1,16 @@
+' Regression: an independent '?' at the same indentation before a
+' '?'/ '~' chain must not poison the chain's executed state.
+' A new '?' starts a new chain; only '~' continues the current one.
+
+! buy <word$item>
+    & inroom 0
+    ? = "#_main" $_room
+        : set &inroom 1
+    ? str_contains $item "bread"
+        Buy bread branch.
+    ~ str_contains $item "rum"
+        Buy rum branch.
+    ~ str_contains $item "oil"
+        Buy oil branch.
+    ~
+        Fallback branch.

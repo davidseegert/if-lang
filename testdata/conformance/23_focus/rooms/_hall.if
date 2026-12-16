@@ -1,0 +1,32 @@
+Hall
+
+@ mara < person
+	Mara stands here.
+	! ask <text$topic>
+		MARA_ASK: $topic
+	! talk to
+		MARA_TALK
+	! greet <text$who>
+		MARA_GREET: $who
+
+@ bard < person
+	Bard tunes a lute.
+	! wave
+		BARD_WAVE
+
+@ chart
+	A wall chart.
+
+@ water
+	Clear water.
+	! hello
+		WATER_HELLO
+
+@ bread
+	Fresh bread.
+	! take
+		: player_take @bread
+		TOOK_BREAD
+
+! go north
+	: goto #_courtyard

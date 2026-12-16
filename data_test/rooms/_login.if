@@ -1,0 +1,27 @@
+Welcome to the Test MUD!
+Authentication Required.
+
+$ username ""
+$ password ""
+
+! login
+	Username:
+	: set $username input
+	Password:
+	: set $password input
+	: mud_login $username $password
+
+! create_user
+	. Username:
+	: set $username input
+	. Password:
+	: set $password input
+	: mud_create_user $username $password
+
+! help
+	Available commands:
+	- login
+	- create_user
+
+! quit
+	: quit

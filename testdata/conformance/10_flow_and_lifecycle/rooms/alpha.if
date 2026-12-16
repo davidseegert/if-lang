@@ -1,0 +1,36 @@
+Body Alpha.
+^ _enter
+    ENTER_ALPHA
+^ _exit
+    EXIT_ALPHA
+^ _secret
+    SECRET_FAIL
+! go
+    : goto #beta
+! test
+    : early_ret
+    AFTER_WORD
+    : set &w 0
+    % < &w 5
+        : set &w + &w 1
+        ? = &w 2
+            : continue
+        ? = &w 4
+            : break
+        W: &w
+    : set &sum 0
+    %i 1..6
+        ? = $i 2
+            : continue
+        ? = $i 5
+            : break
+        : set &sum + &sum $i
+    SUM: &sum
+    > Loop choice:
+      1 Go
+        BEFORE_RET
+        : return
+        AFTER_RET
+    UNREACHABLE
+! quit
+    : quit

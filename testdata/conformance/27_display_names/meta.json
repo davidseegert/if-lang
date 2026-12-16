@@ -1,0 +1,11 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "RoomName: Main Hall",
+    "RoomVar: Main Hall",
+    "Main Hall",
+    "Main Hall|Side Room|Golden Key|plain|Golden Key|Side Room|Main Hall",
+    "Golden Key",
+    "Golden Key|Golden Key|Main Hall"
+  ]
+}

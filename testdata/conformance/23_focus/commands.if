@@ -1,0 +1,8 @@
+! show_focus
+	FOCUS=[ .. $_focus .. ]
+
+! try_write_focus
+	: set $_focus @bread
+
+! ask <text$topic>
+	GENERIC_ASK: $topic

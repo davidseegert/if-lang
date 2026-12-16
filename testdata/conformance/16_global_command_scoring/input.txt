@@ -1,0 +1,6 @@
+ping
+ping pong
+shout
+shout loud
+rufe help
+quit

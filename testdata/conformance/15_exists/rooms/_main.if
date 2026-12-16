@@ -1,0 +1,34 @@
+Exists test room.
+
+@ lamp
+    $ price 5
+    A shiny lamp.
+
+! testit
+    : set &missing_room "#nowhere"
+    : set &missing_obj "@nosuchobj"
+    : set &missing_varkey "@lamp$nosuchprice"
+    ? exists #_main
+        ROOM_OK
+    ? exists &missing_room
+        ROOM_BAD
+    ~
+        ROOM_MISSING_OK
+    ? exists @lamp
+        OBJ_OK
+    ? exists &missing_obj
+        OBJ_BAD
+    ~
+        OBJ_MISSING_OK
+    ? exists $torch_lit
+        VAR_OK
+    ? exists $nosuchvar
+        VAR_BAD
+    ~
+        VAR_MISSING_OK
+    ? exists @lamp$price
+        VAROBJ_OK
+    ? exists &missing_varkey
+        VAROBJ_BAD
+    ~
+        VAROBJ_MISSING_OK

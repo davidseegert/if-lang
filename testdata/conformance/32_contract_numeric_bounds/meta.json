@@ -1,0 +1,17 @@
+{
+  "skip": {
+    "zcode-v5": {
+      "reason": "Z-machine uses 16-bit signed integers (-32768..32767); 32767+1 wraps",
+      "doc_term": "16-bit signed int only"
+    },
+    "zcode-v8": {
+      "reason": "Z-machine uses 16-bit signed integers (-32768..32767); 32767+1 wraps",
+      "doc_term": "16-bit signed int only"
+    }
+  },
+  "mode": "contains",
+  "expect_contains": [
+    "BoundsStart",
+    "HI=32768|LO=-32769|ABS=42|MIN=-10|MAX=5"
+  ]
+}

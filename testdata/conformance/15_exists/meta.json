@@ -1,0 +1,13 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "ROOM_OK",
+    "ROOM_MISSING_OK",
+    "OBJ_OK",
+    "OBJ_MISSING_OK",
+    "VAR_OK",
+    "VAR_MISSING_OK",
+    "VAROBJ_OK",
+    "VAROBJ_MISSING_OK"
+  ]
+}

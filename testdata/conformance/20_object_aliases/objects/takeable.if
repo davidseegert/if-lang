@@ -1,0 +1,12 @@
+@ takeable
+    ! take
+        : player_take $_object
+        TOOK
+    ! drop
+        ? player_has $_object
+            : player_drop $_object
+            DROPPED
+        ~
+            NOT_HELD
+    ! check_self
+        SELF $_object

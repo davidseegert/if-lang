@@ -1,0 +1,5 @@
+: unknown_word + 1 2
+
+: set $nonexistent_var 5
+
+: + invalid_number 3

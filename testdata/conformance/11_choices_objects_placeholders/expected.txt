@@ -1,0 +1,19 @@
+In Sanctum.
+> Talked to @altar - praise the light
+> Choose:
+1 Alpha
+2 Beta
+> CHOSE_ALPHA
+AFTER_EMPTY
+> HID_ORB
+> UNKNOWN
+> SHOWED_ORB
+> A glowing orb.
+> MOVED_HIDDEN
+> UNKNOWN
+> MOVED_ORB
+> UNKNOWN
+> In Crypt.
+> ROOM: #crypt.
+> A glowing orb.
+>

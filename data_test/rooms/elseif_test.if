@@ -1,0 +1,60 @@
+Elseif Test Room
+
+Test object with test_var set to 2
+
+! test_1
+    ? = $test_var 1
+        WRONG: Var is One
+    ~ = $test_var 2
+        CORRECT: Var is Two
+    ~ = $test_var 3
+        WRONG: Var is Three
+    ~
+        WRONG: Default
+
+! test_2
+    : set test_var 5
+    ? = $test_var 1
+        WRONG: Var is One
+    ~ = $test_var 2
+        WRONG: Var is Two
+    ~ = $test_var 3
+        WRONG: Var is Three
+    ~
+        CORRECT: Default case
+
+! test_3
+    : set test_var 99
+    ? = $test_var 1
+        WRONG: Var is One
+    ~ = $test_var 2
+        WRONG: Var is Two
+    ~ = $test_var 3
+        WRONG: Var is Three
+
+@ test_object
+$ test_var 2
+
+! test_elseif
+    ? = $test_var 1
+        Var is One
+    ~ = $test_var 2
+        Var is Two (CORRECT)
+    ~ = $test_var 3
+        Var is Three
+    ~
+        Var is something else
+
+! test_elseif_final
+    ? = $test_var 1
+        Var is One
+    ~ = $test_var 3
+        Var is Three
+    ~
+        Default case (CORRECT)
+
+! test_elseif_nodefault  
+    ? = $test_var 1
+        Var is One
+    ~ = $test_var 3
+        Var is Three

@@ -1,0 +1,20 @@
+In Main.
+> SELF @cup amt 0 taken false
+IS_CUP
+> Cup amt 0
+> TOOK @cup amt 1 taken true loc _inventory
+> ALREADY @cup amt 1
+> Cup amt 1
+> Inventory:
+  cup
+> HID @mug
+> UNKNOWN
+> GEM_SHOWN
+> TOOK @gem amt 1 taken true loc _inventory
+> In Other.
+> DROPPED @gem amt 0 loc #other
+> Inventory:
+  cup
+> USED @cup amt 0
+> Inventory is empty.
+>

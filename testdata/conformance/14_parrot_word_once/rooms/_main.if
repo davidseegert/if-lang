@@ -1,0 +1,7 @@
+Parrot room.
+
+@ polly
+    ! ask polly
+        POLLY_TOPIC
+    ! ask banana
+        BANANA_TOPIC

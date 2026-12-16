@@ -1,0 +1,30 @@
+& counter 0
+
+@ box
+    & box_temp 42
+
+    ! check_temp
+        The temp value is &box_temp
+
+    ! modify_temp
+        : set &box_temp 99
+        Modified temp: &box_temp
+
+    ! check_default
+        Default: &counter
+
+! check_room_temp
+    Room temp: &counter
+
+! modify_room_temp
+    : set &counter 10
+    Modified: &counter
+
+! define_and_use
+    & local_var 777
+    Local: &local_var
+
+! use_in_condition
+    & flag true
+    ? &flag
+        Condition passed

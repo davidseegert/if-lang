@@ -1,0 +1,11 @@
+Welcome!
+HelloWorld
+Line1
+Line2
+In Hall.
+> ROOM: #hall.
+> UNKNOWN
+> Going north.
+In Garden.
+> ROOM: #garden.
+> Goodbye.

@@ -1,0 +1,8 @@
+take brolly
+take black brolly
+light lamp
+light torch
+open chest
+grab key red
+polish idol
+quit

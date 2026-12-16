@@ -1,0 +1,19 @@
+check_oak oakchair
+inspect_inherited oakchair
+inspect_inherited pinechair
+oakchair
+pull oakchair
+pull pinechair
+check_room
+check_oak_obj_syntax oakchair
+show_gc
+check_globalchild globalchild
+mutate_gp
+check_room
+set_inherited oakchair
+check_room
+mutate_oak_via_obj
+mutate_pine_via_room
+mutate_gc_via_obj
+go_other
+quit

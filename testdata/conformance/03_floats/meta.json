@@ -1,0 +1,13 @@
+{
+  "skip": {
+    "zcode-v5": {
+      "reason": "Z-machine has no floating-point support (16-bit signed integers only)",
+      "doc_term": "16-bit signed int only"
+    },
+    "zcode-v8": {
+      "reason": "Z-machine has no floating-point support (16-bit signed integers only)",
+      "doc_term": "16-bit signed int only"
+    }
+  }
+}
+

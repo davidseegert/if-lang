@@ -1,0 +1,46 @@
+In Main.
+$ room_only "ROOM_ONLY"
+$ g_shared "ROOM_SHADOWS_GLOBAL"
+
+@ oakchair < parent
+    Oak chair tier $tier gp $gp_only temp &inherited_temp
+    $ tier "OAK"
+
+    ! check_oak
+        OAK tier $tier p $p_only gp $gp_only room $room_only g $g_only
+
+    ! check_oak_obj_syntax
+        OAK_OBJ self @oakchair$gp_only sib @pinechair$gp_only glob @globalchild$gp_only exp_gp @@grandparent$gp_only exp_room #_main@oakchair$tier
+
+@ pinechair < parent
+    Pine chair tier $tier gp $gp_only
+    $ can_pull false
+
+! check_room
+    ROOM oak_tier @oakchair$tier oak_gp @oakchair$gp_only pine_gp @pinechair$gp_only gc_gp @globalchild$gp_only
+
+! show_gc
+    : object_show @globalchild
+    SHOWED_GC
+
+! mutate_gp
+    : set @@grandparent$gp_only "GP_UPDATED"
+    MUTATED_GP
+
+! mutate_oak_via_obj
+    : set @oakchair$gp_only "OAK_VIA_OBJ"
+    MUTATED_OAK
+
+! mutate_pine_via_room
+    : set #_main@pinechair$gp_only "PINE_VIA_ROOM"
+    MUTATED_PINE
+
+! mutate_gc_via_obj
+    : set @globalchild$p_only "GC_P_UPDATED"
+    MUTATED_GC
+
+! go_other
+    : goto #other
+
+! quit
+    : quit

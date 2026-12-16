@@ -1,0 +1,4 @@
+calc
+ask
+2.25
+quit

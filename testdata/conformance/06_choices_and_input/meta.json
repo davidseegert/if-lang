@@ -1,0 +1,17 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "At Gate.",
+    "ONLOAD_OK",
+    "Pick path:",
+    "1 Left",
+    "2 Right",
+    "Pick path:",
+    "RIGHT_CHOSEN",
+    "IW: magic",
+    "IN: 15",
+    "IT:",
+    "hello",
+    "Flag: 3"
+  ]
+}

@@ -1,0 +1,16 @@
+check_self cup
+cup
+take cup
+take cup
+cup
+inv
+hide_self mug
+mug
+show_gem
+take gem
+go_other
+drop gem
+inv
+use cup
+inv
+quit

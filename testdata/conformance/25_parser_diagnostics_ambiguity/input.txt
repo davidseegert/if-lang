@@ -1,0 +1,12 @@
+room
+kick duck
+take dragon
+take
+quit sea
+key
+take key
+examine
+look
+look at duck
+at look duck
+talk duck

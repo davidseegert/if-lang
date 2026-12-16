@@ -1,0 +1,34 @@
+LANG EN
+GLOBAL_VAR $gold = 10
+ROOM #hall
+  VAR $torches = 2
+  ON_ENTER
+    TEXT@L4 [lit("Entered hall.")]
+  BODY
+    VARDEF@L1 $torches = 2
+    TEXT@L6 [lit("Helloworld!")]
+    TEXT@L9 [lit("    [Hall] -- [Cellar]")]
+  CMD !count aliases=[count]
+    ITER@L25 %n 1..3
+      TEXT@L26 [lit("N=") var(&n)]
+    WHILE@L27 > $torches 0
+      SCRIPT@L28 : set $torches - $torches 1
+    CHOICE@L29 "Pick:"
+      OPT "1 Left" cond=[> $$gold 0]
+        TEXT@L31 [lit("Went left.")]
+      OPT "2 Right" cond=[]
+        TEXT@L33 [lit("Went right.")]
+    INPUT@L34 <numberage> prompt="How old?"
+  OBJ @lantern alts=[lantern | lamp]
+    VAR $lit = 0
+    BODY
+      VARDEF@L13 $lit = 0
+      TEXT@L14 [lit("A warm lamp.")]
+    CMD !light aliases=[light]
+      IF@L16 = $lit 0
+        SCRIPT@L17 : set $lit 1
+        TEXT@L18 [lit("Lit!")]
+      ELIF@L19 ? = $lit 1
+        TEXT@L20 [lit("Already lit.")]
+      ELSE@L21
+        TEXT@L22 [lit("Broken.")]

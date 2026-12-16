@@ -1,0 +1,29 @@
+$ test "room_value"
+@ Box
+	$ test "object_local_value"
+	! check_bubble
+		: print $test
+	! check_global_explicit
+		: print $$test
+	! check_room_explicit
+		: print #resolution_room$test
+	! check_room_explicit_from_obj
+		: print #resolution_room$test
+	! check_global_obj_lookup
+		: print @GlobalBox$test
+	! check_explicit_global_obj_lookup
+		: print @@GlobalBox$test
+	! check_local_obj_bubble
+		: print @Box$test
+	! check_explicit_global_obj_when_local_exists
+		: print @@Box$test
+  ! check_local_obj_bubble
+  : print @Box$test
+
+! check_room_bubble
+	: print $test
+! check_obj_lookup_local
+	: print @Box$test
+! check_explicit_global_from_room
+	: print @@GlobalBox$test
+

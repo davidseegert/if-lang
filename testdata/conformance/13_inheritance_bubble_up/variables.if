@@ -1,0 +1,2 @@
+$ g_shared "GLOBAL_SHARED"
+$ g_only "GLOBAL_ONLY"

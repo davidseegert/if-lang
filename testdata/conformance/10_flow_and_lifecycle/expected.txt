@@ -1,0 +1,16 @@
+ENTER_ALPHA
+Body Alpha.
+> UNKNOWN
+> START_CUSTOM
+AFTER_WORD
+W: 1
+W: 3
+SUM: 8
+Loop choice:
+1 Go
+> BEFORE_RET
+> EXIT_ALPHA
+ENTER_BETA
+Body Beta.
+> ROOM: #beta.
+>

@@ -1,0 +1,29 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "Shoreline",
+    "LOOK_SCENE",
+    "UNKNOWN",
+    "QUACK",
+    "UNKNOWN",
+    "A yellow duck.",
+    "A red key.",
+    "PUT_IN @red_key @box",
+    "GREET: stranger",
+    "SAY: hello to the king",
+    "UNKNOWN",
+    "ROOM: #_main.",
+    "UNKNOWN",
+    "MEASURED: 42",
+    "WORD: 3.14",
+    "WORD: captain's",
+    "SAY: \"hello, world!\"",
+    "GO_WHERE",
+    "GO_NORTH",
+    "EXAMINE_DUCK",
+    "INSPECT_DUCK",
+    "EXAMINE_DUCK",
+    "OPEN_TUER",
+    "OPEN_WHAT"
+  ]
+}

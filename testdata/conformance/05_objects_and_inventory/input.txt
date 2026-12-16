@@ -1,0 +1,10 @@
+grab brass lamp
+rub brass lamp
+inv
+drop brass lamp
+get coin
+inv
+buy 3 emerald potion
+use coin
+inv
+quit

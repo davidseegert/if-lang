@@ -1,0 +1,33 @@
+._*
+.DS_Store
+
+# Build outputs
+/if
+/if-cli
+/if-cli-embedded
+/if-mud-client
+/if-mud-server
+/if-server
+/if-encrypt
+/if-lsp
+/if-zcode
+/if-glulx
+/if-c
+/if-js
+if-wasm.wasm
+interactive-fiction
+interactive-fiction-debug
+*.exe
+*.test
+dist/
+pkg/engine/assets.blob
+
+# Local runtime & scratch directories
+data/
+save/
+save_test/
+users/
+log/
+log.txt
+public/
+.hugo_build.lock

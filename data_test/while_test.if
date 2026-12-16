@@ -1,0 +1,13 @@
+! while_test
+    print "Starting While Loop Test"
+    $ i 5
+    % not = $i 0
+        print "Countdown: " $i
+        : set $i - $i 1
+    print "Loop Finished"
+    
+    print "Testing False Condition"
+    $ j 0
+    % not = $j 0
+        print "Should not print"
+    print "Done"

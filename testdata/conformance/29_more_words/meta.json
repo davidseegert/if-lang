@@ -1,0 +1,18 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "RUNTIME_BEFORE",
+    "RUNTIME_GONE",
+    "TMP_GONE",
+    "STR=hi there|truetruefalsefalse|42ERROR7|",
+    "SPLIT=<a><b><><c>|",
+    "OH1=brass key,chest,lamp,|",
+    "OH2=brass key,chest,|",
+    "OH3=brass key,|",
+    "OH4=brass key,lamp,|",
+    "HP=1005100|",
+    "OBJ=191|",
+    "LAMP=falsetruefalse|",
+    "DONE"
+  ]
+}

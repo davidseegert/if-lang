@@ -1,0 +1,24 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "ROOM: #_main.",
+    "CANT: kick with duck.",
+    "NOT_FOUND: take dragon.",
+    "MISSING: take.",
+    "UNKNOWN",
+    "AMBIG_HOOK",
+    "OBJS: red key, blue key",
+    "CAND: @red_key",
+    "CAND: @blue_key",
+    "AMBIG_HOOK",
+    "CMD: take",
+    "OBJS: red key, blue key",
+    "CAND: @red_key",
+    "CAND: @blue_key",
+    "EXAMINE_EXACT",
+    "LOOK_EXACT",
+    "LOOK_AT @duck",
+    "AT_LOOK @duck",
+    "QUACK"
+  ]
+}

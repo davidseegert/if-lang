@@ -1,0 +1,10 @@
+gain
+status
+mysave
+gain
+status
+myload
+status
+myreset
+status
+quit

@@ -1,0 +1,4 @@
+@ npc
+    ^ on_ask
+        ; set &topic
+        DEFAULT_NPC: &topic

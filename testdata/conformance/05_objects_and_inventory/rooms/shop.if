@@ -1,0 +1,27 @@
+In Shop.
+! buy <number$qty> <word$color> potion
+    Bought $qty $color potions!
+! inv
+    : player_inventory_print
+! quit
+    : quit
+@ brass_lamp < BaseItem
+    ! take
+        ? not player_has @brass_lamp
+            : player_take @brass_lamp
+            Took lamp.
+        ~
+            Already have it.
+    ! drop
+        ? player_has @brass_lamp
+            : player_drop @brass_lamp
+            Dropped lamp.
+@ coin
+    A gold coin.
+    ! take
+        : player_take @coin
+        Took coin.
+    ! use
+        ? player_has @coin
+            : player_use @coin
+            Used coin.

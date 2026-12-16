@@ -1,0 +1,41 @@
+$ _name "Main Hall"
+RoomName: $_name
+RoomVar: $_room_name
+: print current_room_name
+! names
+    : print room_name #_main
+    : print "|"
+    : print room_name #side
+    : print "|"
+    : print object_name @key
+    : print "|"
+    : print object_name @plain
+    : print "|"
+    : print @key$_name
+    : print "|"
+    : print #side$_name
+    : print "|"
+    : print current_room_name
+! takekey
+    : player_take @key
+! inv
+    : player_inventory_print
+! roomcmd
+    : print $_room_name
+@ key
+    $ _name "Golden Key"
+    A golden key.
+    ! describe
+        : print current_object_name
+        : print "|"
+        : print $_object_name
+        : print "|"
+        : print $_room_name
+@ plain
+    A plain key.
+@ container
+    A wooden box.
+    $ _name "Wooden Box"
+    $ open true
+@ inherited < tpl_item
+    An inherited item.

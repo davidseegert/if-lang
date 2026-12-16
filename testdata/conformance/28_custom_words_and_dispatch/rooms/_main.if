@@ -1,0 +1,51 @@
+MainRoom
+^ _enter
+    ENTER_MAIN
+^ greet
+    ROOM_GREET
+^ on_tick
+    MAIN_TICK
+@ iron_door < door
+    $ locked false
+    ^ on_open
+        IRON_DOOR_OPEN
+@ innkeeper < npc
+    $ mood 7
+    ^ on_ask
+        ; set &topic
+        INNKEEPER: &topic $mood
+@ rock
+    A silent rock.
+! ask <object$who> <word$topic>
+    : set &fn word_of $who ~on_ask
+    ? exists &fn
+        : call &fn $topic
+    ~
+        SILENT
+! calls
+    : heal 5
+    : print double 6
+    : greet
+    : ^greet
+    : ^^greet
+    : #other^ping
+    : @innkeeper^on_ask "beer"
+    ? @iron_door^is_locked
+        LOCKED_YES
+    ~
+        LOCKED_NO
+! refs
+    : set &f ~heal
+    ? exists &f
+        EXISTS_HEAL
+    ? exists ~nope
+        BAD_EXISTS
+    ~
+        NOPE_MISSING
+    : run_cb ~#other^ping
+    : set $stored_cb ~@innkeeper^on_ask
+    : call $stored_cb "ale"
+    ? = $stored_cb word_of @innkeeper ~on_ask
+        REF_EQ
+! quit
+    : quit

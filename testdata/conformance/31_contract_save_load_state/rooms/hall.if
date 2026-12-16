@@ -1,0 +1,42 @@
+$ local_flag 1
+
+Hall
+
+@ chest
+  $ _name "oak chest"
+
+@ key
+@ brass_key
+  $ _name "brass key"
+  ! take
+    : player_take @key
+    TOOK_KEY
+
+@ coin
+  $ _name "gold coin"
+
+! mutate
+  : set $$score + $$score 50
+  : set $local_flag 9
+  : player_take @key
+  : object_move @coin @chest
+  MUTATED
+
+! status
+  S= .. $$score .. /L= .. $local_flag
+  : print player_has @key
+  : print object_parent @coin
+  END
+
+! dosave
+  : save "slot1"
+  SAVED
+
+! doload
+  : load "slot1"
+
+! doreset
+  : reset
+
+! quit
+  : quit

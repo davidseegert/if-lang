@@ -1,0 +1,4 @@
+@ testobj
+  ! double double
+	: print matched
+

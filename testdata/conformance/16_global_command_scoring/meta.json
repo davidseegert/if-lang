@@ -1,0 +1,10 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "BARE_PING",
+    "SPECIFIC_PING pong",
+    "BARE_SHOUT",
+    "LOUD_SHOUT",
+    "RUFED_MARKER"
+  ]
+}

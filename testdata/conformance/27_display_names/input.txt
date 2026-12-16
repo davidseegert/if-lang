@@ -1,0 +1,8 @@
+names
+inv
+takekey
+inv
+describe key
+object_name @key
+room
+quit

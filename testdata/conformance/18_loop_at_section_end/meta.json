@@ -1,0 +1,14 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "Loop 1",
+    "Loop 2",
+    "Loop 3",
+    "Word 1",
+    "Word 2",
+    "Word 3",
+    "While 1",
+    "While 2",
+    "While 3"
+  ]
+}

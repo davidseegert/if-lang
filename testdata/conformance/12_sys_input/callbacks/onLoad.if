@@ -1,0 +1,5 @@
+^ on_load
+    ? = $_input ""
+        ONLOAD_EMPTY
+    ~
+        ONLOAD_FAIL

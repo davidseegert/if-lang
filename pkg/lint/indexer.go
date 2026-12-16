@@ -1,0 +1,861 @@
+package lint
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"seegert.org/interactive-fiction/pkg/ir"
+)
+
+// Token represents a parsed token on a line with 0-indexed column bounds.
+type Token struct {
+	Value    string
+	StartCol int // 0-indexed byte/column offset
+	EndCol   int // 0-indexed byte/column offset (exclusive)
+}
+
+var tokenRegex = regexp.MustCompile(`\[\[.*?\]\]|"(?:[^"\\]|\\.)*"|[^\s]+`)
+
+// TokenizeLine splits a line into tokens, stopping at a standalone comment token "'".
+func TokenizeLine(line string) []Token {
+	matches := tokenRegex.FindAllStringIndex(line, -1)
+	tokens := make([]Token, 0, len(matches))
+	for _, m := range matches {
+		val := line[m[0]:m[1]]
+		if val == "'" {
+			break
+		}
+		tokens = append(tokens, Token{
+			Value:    val,
+			StartCol: m[0],
+			EndCol:   m[1],
+		})
+	}
+	return tokens
+}
+
+// NormalizeKey normalizes an identifier for case-insensitive and macOS NFD/NFC-safe lookup.
+func NormalizeKey(s string) string {
+	replacer := strings.NewReplacer(
+		"a\u0308", "ä",
+		"o\u0308", "ö",
+		"u\u0308", "ü",
+		"A\u0308", "ä",
+		"O\u0308", "ö",
+		"U\u0308", "ü",
+		"e\u0301", "é",
+		"E\u0301", "é",
+	)
+	return strings.ToLower(replacer.Replace(s))
+}
+
+// Location represents a 0-indexed source range in a file.
+type Location struct {
+	File     string `json:"file"`
+	Line     int    `json:"line"`     // 0-indexed line number
+	StartCol int    `json:"startCol"` // 0-indexed start character
+	EndCol   int    `json:"endCol"`   // 0-indexed end character
+}
+
+// SymbolKind classifies a definition in a .if project.
+type SymbolKind string
+
+const (
+	SymbolRoom     SymbolKind = "room"
+	SymbolObject   SymbolKind = "object"
+	SymbolWord     SymbolKind = "word"
+	SymbolVariable SymbolKind = "variable"
+	SymbolCommand  SymbolKind = "command"
+	SymbolChoice   SymbolKind = "choice"
+)
+
+// SymbolDef holds metadata and source location for a defined symbol.
+type SymbolDef struct {
+	Name          string      `json:"name"`
+	Kind          SymbolKind  `json:"kind"`
+	Detail        string      `json:"detail"`
+	Documentation string      `json:"documentation"`
+	Location      Location    `json:"location"`
+	EndLine       int         `json:"endLine"`
+	Scope         string      `json:"scope"` // "global" or room name
+	Parent        string      `json:"parent,omitempty"`
+	Children      []SymbolDef `json:"children,omitempty"`
+}
+
+// Index holds the workspace symbol index for a .if game directory.
+type Index struct {
+	GameDir     string
+	Rooms       map[string]SymbolDef   // Normalized room name -> SymbolDef
+	Objects     map[string][]SymbolDef // Normalized object name -> []SymbolDef (global & room-scoped)
+	Words       map[string]SymbolDef   // Normalized global custom word name -> SymbolDef
+	ScopedWords map[string][]SymbolDef // Normalized custom word name -> all definitions (global, room, object)
+	Callbacks   map[string]SymbolDef   // Normalized callback name -> SymbolDef
+	Variables   map[string][]SymbolDef // Normalized variable name (without $ or &) -> []SymbolDef
+	Commands    []SymbolDef            // Global commands
+	Overlays    map[string]string      // Absolute file path -> unsaved buffer content
+}
+
+// NewIndex creates a new empty Index for gameDir.
+func NewIndex(gameDir string) *Index {
+	return &Index{
+		GameDir:     gameDir,
+		Rooms:       make(map[string]SymbolDef),
+		Objects:     make(map[string][]SymbolDef),
+		Words:       make(map[string]SymbolDef),
+		ScopedWords: make(map[string][]SymbolDef),
+		Callbacks:   make(map[string]SymbolDef),
+		Variables:   make(map[string][]SymbolDef),
+		Overlays:    make(map[string]string),
+	}
+}
+
+// ResolveGameDir locates the root game data directory starting from a workspace or file path.
+func ResolveGameDir(startPath string) string {
+	if startPath == "" {
+		startPath = "."
+	}
+	abs, err := filepath.Abs(startPath)
+	if err == nil {
+		startPath = abs
+	}
+
+	info, err := os.Stat(startPath)
+	if err == nil && !info.IsDir() {
+		startPath = filepath.Dir(startPath)
+	}
+
+	isGameRoot := func(dir string) bool {
+		if dir == "" {
+			return false
+		}
+		if st, err := os.Stat(filepath.Join(dir, "rooms")); err == nil && st.IsDir() {
+			return true
+		}
+		if st, err := os.Stat(filepath.Join(dir, "commands.if")); err == nil && !st.IsDir() {
+			return true
+		}
+		if st, err := os.Stat(filepath.Join(dir, "variables.if")); err == nil && !st.IsDir() {
+			return true
+		}
+		return false
+	}
+
+	// 1. Check startPath or its ancestors (e.g., if startPath is data/rooms/kitchen.if)
+	curr := startPath
+	for i := 0; i < 5; i++ {
+		if isGameRoot(curr) {
+			return curr
+		}
+		parent := filepath.Dir(curr)
+		if parent == curr {
+			break
+		}
+		curr = parent
+	}
+
+	// 2. Check common subdirectories (data, if/data)
+	candidates := []string{
+		filepath.Join(startPath, "data"),
+		filepath.Join(startPath, "if", "data"),
+	}
+	for _, c := range candidates {
+		if isGameRoot(c) {
+			return c
+		}
+	}
+
+	return startPath
+}
+
+// SetOverlay sets or updates an in-memory buffer override for an open editor file.
+func (idx *Index) SetOverlay(filePath, content string) {
+	if abs, err := filepath.Abs(filePath); err == nil {
+		filePath = abs
+	}
+	idx.Overlays[filePath] = content
+}
+
+// RemoveOverlay removes an in-memory buffer override.
+func (idx *Index) RemoveOverlay(filePath string) {
+	if abs, err := filepath.Abs(filePath); err == nil {
+		filePath = abs
+	}
+	delete(idx.Overlays, filePath)
+}
+
+// ReadFile reads a file from the overlay map if present, or from disk.
+func (idx *Index) ReadFile(filePath string) (string, error) {
+	if abs, err := filepath.Abs(filePath); err == nil {
+		filePath = abs
+	}
+	if content, ok := idx.Overlays[filePath]; ok {
+		return strings.ReplaceAll(content, "\r\n", "\n"), nil
+	}
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return "", err
+	}
+	return strings.ReplaceAll(string(data), "\r\n", "\n"), nil
+}
+
+// Rebuild scans the game directory and populates all workspace symbol tables.
+func (idx *Index) Rebuild() error {
+	idx.Rooms = make(map[string]SymbolDef)
+	idx.Objects = make(map[string][]SymbolDef)
+	idx.Words = make(map[string]SymbolDef)
+	idx.Variables = make(map[string][]SymbolDef)
+	idx.Commands = nil
+
+	if idx.GameDir == "" {
+		return nil
+	}
+
+	// 1. Index Rooms (rooms/**/*.if)
+	roomsDir := filepath.Join(idx.GameDir, "rooms")
+	if st, err := os.Stat(roomsDir); err == nil && st.IsDir() {
+		_ = filepath.WalkDir(roomsDir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			if strings.HasPrefix(d.Name(), ".") || !strings.HasSuffix(d.Name(), ".if") {
+				return nil
+			}
+			rel, err := filepath.Rel(roomsDir, path)
+			if err != nil {
+				return nil
+			}
+			roomName := filepath.ToSlash(strings.TrimSuffix(rel, ".if"))
+			content, err := idx.ReadFile(path)
+			if err != nil {
+				return nil
+			}
+
+			preview := extractPreviewText(content)
+			idx.Rooms[NormalizeKey(roomName)] = SymbolDef{
+				Name:          roomName,
+				Kind:          SymbolRoom,
+				Detail:        "Room (#" + roomName + ")",
+				Documentation: preview,
+				Location: Location{
+					File:     path,
+					Line:     0,
+					StartCol: 0,
+					EndCol:   0,
+				},
+				Scope: "global",
+			}
+
+			idx.indexFileSymbols(path, content, "#"+roomName)
+			return nil
+		})
+	}
+
+	// 2. Index Global Objects (objects/*.if and objects.if)
+	objectsDir := filepath.Join(idx.GameDir, "objects")
+	if entries, err := os.ReadDir(objectsDir); err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || !strings.HasSuffix(entry.Name(), ".if") {
+				continue
+			}
+			fullPath := filepath.Join(objectsDir, entry.Name())
+			content, err := idx.ReadFile(fullPath)
+			if err != nil {
+				continue
+			}
+			beforeCount := len(idx.Objects)
+			idx.indexFileSymbols(fullPath, content, "global")
+			// Fallback if object file didn't explicitly have `@ Name`
+			objName := strings.TrimSuffix(entry.Name(), ".if")
+			norm := NormalizeKey(objName)
+			if _, ok := idx.Objects[norm]; !ok && len(idx.Objects) == beforeCount {
+				idx.Objects[norm] = append(idx.Objects[norm], SymbolDef{
+					Name:          objName,
+					Kind:          SymbolObject,
+					Detail:        "Global Object (@" + objName + ")",
+					Documentation: extractPreviewText(content),
+					Location:      Location{File: fullPath, Line: 0, StartCol: 0, EndCol: 0},
+					Scope:         "global",
+				})
+			}
+		}
+	}
+	if objectsFile := filepath.Join(idx.GameDir, "objects.if"); fileExists(objectsFile) {
+		if content, err := idx.ReadFile(objectsFile); err == nil {
+			idx.indexFileSymbols(objectsFile, content, "global")
+		}
+	}
+
+	// 3. Index Custom Words (words.if and words/*.if — ^ name headers required)
+	if wordsFile := filepath.Join(idx.GameDir, "words.if"); fileExists(wordsFile) {
+		if content, err := idx.ReadFile(wordsFile); err == nil {
+			idx.indexFileSymbols(wordsFile, content, "global")
+		}
+	}
+	wordsDir := filepath.Join(idx.GameDir, "words")
+	if entries, err := os.ReadDir(wordsDir); err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || !strings.HasSuffix(entry.Name(), ".if") {
+				continue
+			}
+			fullPath := filepath.Join(wordsDir, entry.Name())
+			if content, err := idx.ReadFile(fullPath); err == nil {
+				idx.indexFileSymbols(fullPath, content, "global")
+			}
+		}
+	}
+
+	// 3.5 Index Callbacks (callbacks.if and callbacks/*.if — ^ hook_name headers required)
+	if cbFile := filepath.Join(idx.GameDir, "callbacks.if"); fileExists(cbFile) {
+		if content, err := idx.ReadFile(cbFile); err == nil {
+			idx.indexFileSymbols(cbFile, content, "callbacks")
+		}
+	}
+	cbDir := filepath.Join(idx.GameDir, "callbacks")
+	if entries, err := os.ReadDir(cbDir); err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || !strings.HasSuffix(entry.Name(), ".if") {
+				continue
+			}
+			fullPath := filepath.Join(cbDir, entry.Name())
+			if content, err := idx.ReadFile(fullPath); err == nil {
+				idx.indexFileSymbols(fullPath, content, "callbacks")
+			}
+		}
+	}
+
+	// 4. Index Global Variables & Config (variables.if, config.if, commands.if, commands/*.if)
+	for _, rootFile := range []string{"variables.if", "config.if", "commands.if"} {
+		fullPath := filepath.Join(idx.GameDir, rootFile)
+		if fileExists(fullPath) {
+			if content, err := idx.ReadFile(fullPath); err == nil {
+				idx.indexFileSymbols(fullPath, content, "global")
+			}
+		}
+	}
+	commandsDir := filepath.Join(idx.GameDir, "commands")
+	if entries, err := os.ReadDir(commandsDir); err == nil {
+		for _, entry := range entries {
+			if !entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") && strings.HasSuffix(entry.Name(), ".if") {
+				fullPath := filepath.Join(commandsDir, entry.Name())
+				if content, err := idx.ReadFile(fullPath); err == nil {
+					idx.indexFileSymbols(fullPath, content, "global")
+				}
+			}
+		}
+	}
+
+	return nil
+}
+
+// ParseDocumentSymbols extracts hierarchical DocumentSymbol definitions for a single file.
+func ParseDocumentSymbols(filePath, content string, scope string) []SymbolDef {
+	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+	var symbols []SymbolDef
+	var currentObj *SymbolDef
+	currentObjIndent := -1
+	skipLines := make(map[int]bool) // stacked alias-@ lines consumed by a group header
+
+	for lineIdx, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "'") {
+			continue
+		}
+		if skipLines[lineIdx] {
+			continue
+		}
+		indent := countLeadingWhitespace(line)
+		tokens := TokenizeLine(line)
+		if len(tokens) == 0 {
+			continue
+		}
+
+		if currentObj != nil && indent <= currentObjIndent && tokens[0].Value != "@" {
+			currentObj.EndLine = lineIdx - 1
+			symbols = append(symbols, *currentObj)
+			currentObj = nil
+			currentObjIndent = -1
+		}
+
+		prefix := tokens[0].Value
+		switch prefix {
+		case "@":
+			if len(tokens) >= 2 {
+				if currentObj != nil && indent <= currentObjIndent {
+					currentObj.EndLine = lineIdx
+					symbols = append(symbols, *currentObj)
+				}
+				// Collect a stacked-@ group: consecutive @ lines at the same
+				// indent (blank lines and comments may intervene) are ONE
+				// object with alternative names. Canonical = always the
+				// first header line; the symbol anchors there too.
+				type objHeaderInfo struct {
+					name, parent string
+					tok          Token
+					line         int
+				}
+				firstName, firstParent := parseObjectHeader(tokens)
+				headers := []objHeaderInfo{{name: firstName, parent: firstParent, tok: tokens[1], line: lineIdx}}
+				for j := lineIdx + 1; j < len(lines); j++ {
+					t := strings.TrimSpace(lines[j])
+					if t == "" || strings.HasPrefix(t, "'") {
+						continue
+					}
+					if countLeadingWhitespace(lines[j]) != indent {
+						break
+					}
+					toks := TokenizeLine(lines[j])
+					if len(toks) < 2 || toks[0].Value != "@" {
+						break
+					}
+					hn, hp := parseObjectHeader(toks)
+					headers = append(headers, objHeaderInfo{name: hn, parent: hp, tok: toks[1], line: j})
+					skipLines[j] = true
+				}
+				canon := headers[0]
+				objName := canon.name
+				parent := canon.parent
+				if parent == "" {
+					for _, h := range headers {
+						if h.parent != "" {
+							parent = h.parent
+							break
+						}
+					}
+				}
+				detail := "Object (@" + objName + ")"
+				var aliasNames []string
+				for _, h := range headers {
+					if !strings.EqualFold(h.name, objName) {
+						aliasNames = append(aliasNames, h.name)
+					}
+				}
+				if len(aliasNames) > 0 {
+					detail += " aliases: " + strings.Join(aliasNames, ", ")
+				}
+				if parent != "" {
+					detail += " < " + parent
+				}
+				currentObj = &SymbolDef{
+					Name:     objName,
+					Kind:     SymbolObject,
+					Detail:   detail,
+					Location: Location{File: filePath, Line: headers[0].line, StartCol: headers[0].tok.StartCol, EndCol: headers[0].tok.EndCol},
+					EndLine:  lineIdx,
+					Scope:    scope,
+					Parent:   parent,
+				}
+				currentObjIndent = indent
+			}
+
+		case "!":
+			if len(tokens) >= 2 {
+				cmdParts := make([]string, 0, len(tokens)-1)
+				for _, t := range tokens[1:] {
+					cmdParts = append(cmdParts, t.Value)
+				}
+				cmdName := strings.Join(cmdParts, " ")
+				sym := SymbolDef{
+					Name:     "! " + cmdName,
+					Kind:     SymbolCommand,
+					Detail:   "Command",
+					Location: Location{File: filePath, Line: lineIdx, StartCol: tokens[0].StartCol, EndCol: tokens[len(tokens)-1].EndCol},
+					EndLine:  lineIdx,
+					Scope:    scope,
+				}
+				if currentObj != nil && indent > currentObjIndent {
+					currentObj.Children = append(currentObj.Children, sym)
+					currentObj.EndLine = lineIdx
+				} else {
+					symbols = append(symbols, sym)
+				}
+			}
+
+		case "^":
+			if len(tokens) >= 2 {
+				wName := tokens[1].Value
+				sym := SymbolDef{
+					Name:     "^ " + wName,
+					Kind:     SymbolWord,
+					Detail:   "Custom Word",
+					Location: Location{File: filePath, Line: lineIdx, StartCol: tokens[0].StartCol, EndCol: tokens[1].EndCol},
+					EndLine:  lineIdx,
+					Scope:    scope,
+				}
+				if currentObj != nil && indent > currentObjIndent {
+					currentObj.Children = append(currentObj.Children, sym)
+					currentObj.EndLine = lineIdx
+				} else {
+					symbols = append(symbols, sym)
+				}
+			}
+
+		case ">":
+			promptText := strings.TrimSpace(strings.TrimPrefix(trimmed, ">"))
+			if promptText == "" {
+				promptText = "Choice"
+			}
+			sym := SymbolDef{
+				Name:     "> " + promptText,
+				Kind:     SymbolChoice,
+				Detail:   "Choice Prompt",
+				Location: Location{File: filePath, Line: lineIdx, StartCol: tokens[0].StartCol, EndCol: len(line)},
+				EndLine:  lineIdx,
+				Scope:    scope,
+			}
+			if currentObj != nil && indent > currentObjIndent {
+				currentObj.Children = append(currentObj.Children, sym)
+				currentObj.EndLine = lineIdx
+			} else {
+				symbols = append(symbols, sym)
+			}
+
+		case "$":
+			if len(tokens) >= 2 {
+				varName := tokens[1].Value
+				valPreview := ""
+				if len(tokens) >= 3 {
+					valPreview = tokens[2].Value
+				}
+				sym := SymbolDef{
+					Name:     "$" + varName,
+					Kind:     SymbolVariable,
+					Detail:   valPreview,
+					Location: Location{File: filePath, Line: lineIdx, StartCol: tokens[1].StartCol, EndCol: tokens[1].EndCol},
+					EndLine:  lineIdx,
+					Scope:    scope,
+				}
+				if currentObj != nil && indent > currentObjIndent {
+					currentObj.Children = append(currentObj.Children, sym)
+					currentObj.EndLine = lineIdx
+				} else {
+					symbols = append(symbols, sym)
+				}
+			}
+		}
+	}
+
+	if currentObj != nil {
+		currentObj.EndLine = len(lines) - 1
+		symbols = append(symbols, *currentObj)
+	}
+
+	return symbols
+}
+
+func (idx *Index) indexFileSymbols(filePath, content, scope string) {
+	lines := strings.Split(content, "\n")
+	currentObjName := ""
+	currentObjIndent := -1
+	for lineIdx, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "'") {
+			continue
+		}
+		indent := countLeadingWhitespace(line)
+		tokens := TokenizeLine(line)
+		if len(tokens) == 0 {
+			continue
+		}
+		if currentObjName != "" && indent <= currentObjIndent && tokens[0].Value != "@" {
+			currentObjName = ""
+			currentObjIndent = -1
+		}
+
+		prefix := tokens[0].Value
+		if strings.HasPrefix(prefix, "^") {
+			wordName := ""
+			tokStart := tokens[0].StartCol
+			tokEnd := tokens[0].EndCol
+			if prefix == "^" && len(tokens) >= 2 {
+				wordName = tokens[1].Value
+				tokStart = tokens[1].StartCol
+				tokEnd = tokens[1].EndCol
+			} else if len(prefix) > 1 {
+				wordName = prefix[1:]
+			}
+			if wordName != "" {
+				norm := NormalizeKey(wordName)
+				wordScope := scope
+				detail := "Custom Word (" + filepath.Base(filePath) + ")"
+				if scope == "callbacks" {
+					detail = "Callback (" + filepath.Base(filePath) + ")"
+				} else if currentObjName != "" && indent > currentObjIndent {
+					if scope != "global" {
+						wordScope = scope + "@" + NormalizeKey(currentObjName)
+					} else {
+						wordScope = "@" + NormalizeKey(currentObjName)
+					}
+					detail = "Object Word (" + wordScope + "^" + wordName + ")"
+				} else if scope != "global" {
+					detail = "Room Word (#" + scope + "^" + wordName + ")"
+				}
+				sym := SymbolDef{
+					Name:          wordName,
+					Kind:          SymbolWord,
+					Detail:        detail,
+					Documentation: extractSectionPreview(lines, lineIdx),
+					Location:      Location{File: filePath, Line: lineIdx, StartCol: tokStart, EndCol: tokEnd},
+					Scope:         wordScope,
+				}
+				if scope == "callbacks" {
+					idx.Callbacks[norm] = sym
+				} else {
+					if wordScope == "global" {
+						idx.Words[norm] = sym
+					}
+					idx.ScopedWords[norm] = append(idx.ScopedWords[norm], sym)
+				}
+			}
+			continue
+		}
+		switch prefix {
+		case "@":
+			if len(tokens) >= 2 {
+				objName, joinedName, parent := parseObjectHeaderNames(tokens)
+				if currentObjName == "" || indent != currentObjIndent {
+					currentObjName = objName
+					currentObjIndent = indent
+				}
+				norm := NormalizeKey(objName)
+				detail := "Object (@" + objName + ")"
+				if scope != "global" {
+					detail = "Room Object (" + scope + "@" + objName + ")"
+				}
+				if parent != "" {
+					detail += " < " + parent
+				}
+				sym := SymbolDef{
+					Name:          objName,
+					Kind:          SymbolObject,
+					Detail:        detail,
+					Documentation: extractSectionPreview(lines, lineIdx),
+					Location:      Location{File: filePath, Line: lineIdx, StartCol: tokens[1].StartCol, EndCol: tokens[1].EndCol},
+					Scope:         scope,
+					Parent:        parent,
+				}
+				idx.Objects[norm] = append(idx.Objects[norm], sym)
+				if joinedNorm := NormalizeKey(joinedName); joinedNorm != "" && joinedNorm != norm {
+					idx.Objects[joinedNorm] = append(idx.Objects[joinedNorm], sym)
+				}
+			}
+
+		case "!":
+			// Index command parameter placeholder variables like ! buy <number$amount:1..10> or <word&item>
+			for _, tok := range tokens[1:] {
+				if spec, ok := ir.ParsePlaceholderSpec(tok.Value); ok {
+					norm := NormalizeKey(spec.VarName)
+					prefix := "$"
+					if spec.IsTemp {
+						prefix = "&"
+					}
+					idx.Variables[norm] = append(idx.Variables[norm], SymbolDef{
+						Name:          spec.VarName,
+						Kind:          SymbolVariable,
+						Detail:        "Command Parameter (" + prefix + spec.VarName + ")",
+						Documentation: "Bound by command parameter `" + tok.Value + "` in `" + filepath.Base(filePath) + "`",
+						Location:      Location{File: filePath, Line: lineIdx, StartCol: tok.StartCol, EndCol: tok.EndCol},
+						Scope:         scope,
+					})
+				}
+			}
+
+		case ">":
+			// Index variables bound by typed input prompts like > <text$name> or > <number&n:10..20>
+			if len(tokens) >= 2 {
+				if spec, ok := ir.ParsePlaceholderSpec(tokens[1].Value); ok {
+					norm := NormalizeKey(spec.VarName)
+					idx.Variables[norm] = append(idx.Variables[norm], SymbolDef{
+						Name:          spec.VarName,
+						Kind:          SymbolVariable,
+						Detail:        "Input Variable (" + spec.VarRef + ")",
+						Documentation: "Bound by input prompt `" + tokens[1].Value + "` in `" + filepath.Base(filePath) + "`",
+						Location:      Location{File: filePath, Line: lineIdx, StartCol: tokens[1].StartCol, EndCol: tokens[1].EndCol},
+						Scope:         scope,
+					})
+				}
+			}
+
+		case "$":
+			if len(tokens) >= 2 {
+				varName := strings.TrimPrefix(tokens[1].Value, "$")
+				valStr := ""
+				if len(tokens) >= 3 {
+					valStr = tokens[2].Value
+				}
+				norm := NormalizeKey(varName)
+				idx.Variables[norm] = append(idx.Variables[norm], SymbolDef{
+					Name:          varName,
+					Kind:          SymbolVariable,
+					Detail:        "Variable ($" + varName + ")",
+					Documentation: "Initial value: `" + valStr + "` (" + scope + ")",
+					Location:      Location{File: filePath, Line: lineIdx, StartCol: tokens[1].StartCol, EndCol: tokens[1].EndCol},
+					Scope:         scope,
+				})
+			}
+
+		case ":", ";":
+			// Scan for `: set $var val` or `: set &temp val`
+			for i := 1; i < len(tokens); i++ {
+				if tokens[i].Value == "set" && i+1 < len(tokens) {
+					target := tokens[i+1]
+					clean := cleanVarToken(target.Value)
+					if clean != "" {
+						norm := NormalizeKey(clean)
+						idx.Variables[norm] = append(idx.Variables[norm], SymbolDef{
+							Name:          clean,
+							Kind:          SymbolVariable,
+							Detail:        "Variable (" + target.Value + ")",
+							Documentation: "Assigned via `set` in `" + filepath.Base(filePath) + "`",
+							Location:      Location{File: filePath, Line: lineIdx, StartCol: target.StartCol, EndCol: target.EndCol},
+							Scope:         scope,
+						})
+					}
+				}
+			}
+
+		default:
+			if strings.HasPrefix(prefix, "%") && len(prefix) > 1 {
+				loopVar := prefix[1:]
+				norm := NormalizeKey(loopVar)
+				idx.Variables[norm] = append(idx.Variables[norm], SymbolDef{
+					Name:          loopVar,
+					Kind:          SymbolVariable,
+					Detail:        "Iterator Variable ($" + loopVar + ")",
+					Documentation: "Iterator loop variable in `" + filepath.Base(filePath) + "`",
+					Location:      Location{File: filePath, Line: lineIdx, StartCol: tokens[0].StartCol, EndCol: tokens[0].EndCol},
+					Scope:         scope,
+				})
+			}
+		}
+	}
+}
+
+func parseObjectHeader(tokens []Token) (name string, parent string) {
+	name, _, parent = parseObjectHeaderNames(tokens)
+	return name, parent
+}
+
+func parseObjectHeaderNames(tokens []Token) (name string, joined string, parent string) {
+	if len(tokens) < 2 {
+		return "", "", ""
+	}
+	var mand []string
+	inMand := true
+	for i := 1; i < len(tokens); i++ {
+		val := tokens[i].Value
+		if val == "<" {
+			inMand = false
+			if i+1 < len(tokens) {
+				parent = tokens[i+1].Value
+			}
+			break
+		}
+		if inMand {
+			if val == "," {
+				inMand = false
+				continue
+			}
+			if strings.HasSuffix(val, ",") {
+				w := strings.TrimSuffix(val, ",")
+				if w != "" {
+					mand = append(mand, w)
+				}
+				inMand = false
+				continue
+			}
+			mand = append(mand, val)
+		}
+	}
+	if len(mand) > 0 {
+		name = mand[0]
+		joined = strings.Join(mand, "_")
+	}
+	return name, joined, parent
+}
+
+func cleanVarToken(raw string) string {
+	raw = strings.TrimPrefix(raw, "..")
+	if strings.HasPrefix(raw, "$$") {
+		return raw[2:]
+	}
+	if strings.HasPrefix(raw, "$") || strings.HasPrefix(raw, "&") {
+		return raw[1:]
+	}
+	if idx := strings.LastIndex(raw, "$"); idx != -1 && idx+1 < len(raw) {
+		return raw[idx+1:]
+	}
+	return ""
+}
+
+func extractPreviewText(content string) string {
+	lines := strings.Split(content, "\n")
+	var out []string
+	for _, l := range lines {
+		t := strings.TrimSpace(l)
+		if t == "" || strings.HasPrefix(t, "'") || strings.HasPrefix(t, "\\") {
+			continue
+		}
+		first := t[0]
+		if first == '@' || first == '!' || first == ':' || first == ';' || first == '?' || first == '~' || first == '%' || first == '$' {
+			continue
+		}
+		out = append(out, t)
+		if len(out) >= 3 {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	return strings.Join(out, "\n")
+}
+
+func extractSectionPreview(lines []string, startIdx int) string {
+	if startIdx < 0 || startIdx >= len(lines) {
+		return ""
+	}
+	baseIndent := countLeadingWhitespace(lines[startIdx])
+	var out []string
+	for i := startIdx + 1; i < len(lines); i++ {
+		t := strings.TrimSpace(lines[i])
+		if t == "" {
+			continue
+		}
+		indent := countLeadingWhitespace(lines[i])
+		if indent <= baseIndent && !strings.HasPrefix(t, "@") {
+			break
+		}
+		if indent == baseIndent && strings.HasPrefix(t, "@") {
+			continue
+		}
+		first := t[0]
+		if first == '!' || first == ':' || first == ';' || first == '?' || first == '~' || first == '%' || first == '$' {
+			continue
+		}
+		out = append(out, t)
+		if len(out) >= 3 {
+			break
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+func countLeadingWhitespace(s string) int {
+	count := 0
+	for _, r := range s {
+		if r == ' ' || r == '\t' {
+			count++
+		} else {
+			break
+		}
+	}
+	return count
+}
+
+func fileExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
+}

@@ -1,0 +1,34 @@
+$ torches 2
+
+^ _enter
+  Entered hall.
+
+Hello ..
+  .. world!
+
+|    [Hall] -- [Cellar]
+
+@ lantern
+@ lamp, brass
+  $ lit 0
+  A warm lamp.
+  ! light
+    ? = $lit 0
+      : set $lit 1
+      Lit!
+    ~ ? = $lit 1
+      Already lit.
+    ~
+      Broken.
+
+! count
+  %n 1..3
+    N= .. &n
+  % > $torches 0
+    : set $torches - $torches 1
+  > Pick:
+    1 Left ? > $$gold 0
+      Went left.
+    2 Right
+      Went right.
+  > <number&age> How old?

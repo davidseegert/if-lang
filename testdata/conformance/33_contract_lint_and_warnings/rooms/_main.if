@@ -1,0 +1,15 @@
+WarnStart
+
+! bad_lint <bogus$x>
+  ~
+    . DANGLING
+  : set $_room "#nowhere"
+  : goto #does_not_exist
+  : totally_unknown_word
+
+! shout
+  : mud_say "hello"
+  . AFTER_MUD
+
+! quit
+  : quit

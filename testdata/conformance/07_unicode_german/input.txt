@@ -1,0 +1,5 @@
+ÖFFNE ÖLLAMPE
+NIMM SCHLÜSSEL
+prüfe
+raum
+beenden

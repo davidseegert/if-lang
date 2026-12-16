@@ -1,0 +1,4 @@
+testmath
+cmp
+checktemp
+quit

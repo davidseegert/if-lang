@@ -1,0 +1,7 @@
+$ _prompt "> "
+$ _start_room "#_main"
+$ _language "EN"
+$ _message_unknown_command "UNKNOWN"
+$ _message_contents_empty "Nothing inside."
+$ _message_inventory_empty "Inventory is empty."
+$ _message_inventory_header "Inventory:"

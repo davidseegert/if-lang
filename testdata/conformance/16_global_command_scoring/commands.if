@@ -1,0 +1,18 @@
+' Global commands are scored by specificity (most name tokens
+' wins, earliest definition breaks ties), not by file order:
+' the bare 1-token commands below are defined BEFORE the
+' specific ones on purpose.
+! help
+    HELP_TEXT
+
+! ping
+    BARE_PING
+
+! ping <word$what>
+    SPECIFIC_PING $what
+
+! shout
+    BARE_SHOUT
+
+! rufe <text$msg>
+    RUFED_MARKER

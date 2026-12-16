@@ -1,0 +1,7 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "BANANA_TOPIC",
+    "POLLY_TOPIC"
+  ]
+}

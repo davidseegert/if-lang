@@ -1,0 +1,5 @@
+@ apple
+! take apple
+: player_take apple
+! drop apple
+: player_drop apple

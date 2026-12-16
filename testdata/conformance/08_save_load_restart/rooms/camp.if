@@ -1,0 +1,16 @@
+Camp Room.
+! status
+    Gold: $$gold
+! gain
+    : set $$gold + $$gold 25
+    Gained: $$gold
+! mysave
+    : save "slot1"
+    SAVE_DONE
+! myload
+    : load "slot1"
+    LOAD_DONE
+! myreset
+    : reset
+! quit
+    : quit

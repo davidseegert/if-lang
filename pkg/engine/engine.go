@@ -1,0 +1,738 @@
+package engine
+
+import (
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+)
+
+type Engine struct {
+	// IO
+	IO              IO
+	baseIO          IO
+	LogInput        bool
+	logger          *sessionLogger
+	resolvedGameDir string
+
+	// Configuration
+	GameDir  string
+	BasePath string
+
+	// Filesystem (read-only game data)
+	GameFS fs.FS
+	// StaticGameData is true when GameFS is an immutable embedded/encrypted blob
+	// (WASM/embedded builds). Static definition caches and raw file contents can
+	// be kept across turns because the source files cannot change at runtime.
+	StaticGameData bool
+
+	// Storage (mutable state persistence)
+	Storage Storage
+
+	// State
+	mu                      sync.RWMutex
+	Stack                   []string
+	currentRoomName         string
+	CurrentObjectName       string
+	CurrentCommandVariables map[string]string
+	LastInput               string
+	TempVariables           map[string]string // In-memory temporary variables (&), cleared each interaction cycle
+	quietVarErrors          bool              // Suppresses "variable not defined" diagnostics (used by the exists word)
+	flowSignal              flowSignal
+	preBlockOpen            bool      // True while [[PRE_START]] has been emitted without [[PRE_END]]
+	interpretDepth          int       // Nesting depth of interpret() calls
+	currentUser             string    // Username of the currently logged in user (empty if none)
+	SessionID               string    // Unique ID for the session (used for temp files in MUD mode)
+	MudMode                 bool      // If true, enables MUD specific logic (auth, persistence)
+	Debug                   bool      // If true, enables debug/developer features
+	Running                 bool      // If false, the game loop will exit
+	quitOnce                sync.Once // Ensures quit logic runs only once
+
+	// File Parsing State (Moved from parserAbstraction.go global)
+	CurrentParseFile string
+	CurrentLine      int
+	CurrentStartCol  int
+	CurrentEndCol    int
+	ParseFileStack   []ParseFileStackItem
+	LoopStateStack   []LoopState
+
+	// I18n State
+	Translations    map[i18nKey]map[string]string
+	CurrentLanguage string
+
+	// Script Words
+	Words map[string]WordHandler
+
+	// Input Commands
+	// Input Commands
+	InputCommands map[string]InputCommandHandler
+
+	// Temp State for unauthenticated MUD users
+	TempState map[string]string
+
+	// Configuration Directories
+	SaveDir  string
+	I18nDir  string
+	RoomsDir string
+
+	// Cached Paths
+	cachedGameFolderPath string
+	cachedSaveFolderPath string
+	cachedRoomsPath      string
+	lastGameDir          string
+	lastSaveDir          string
+	lastRoomsDir         string
+	lastBasePath         string
+
+	// State Cache
+	stateCache map[string]string
+	isDirty    bool
+
+	// Static Definition Caches
+	aliasesCache        map[string]string
+	phraseAliasesCache  []phraseAlias
+	splitAliasesCache   []splitAlias
+	ignoreLoaded        bool
+	hasIgnore           bool
+	ignoreCache         map[string]bool
+	objectsCache        map[string]string
+	configCache         map[string]string
+	objectCmdWordsCache map[string]bool
+	globalWordsCache    map[string]wordEntry
+	callbacksCache      map[string]wordEntry
+	reportedWordErrors  map[string]bool
+
+	// Static Game Data Caches (used when StaticGameData is true)
+	rawFileCache         map[string][]byte
+	roomAbstractionCache map[string]room
+	fileTemplateCache    map[string]*fileTemplate
+	globalCommandsCache  []cachedGlobalCommand
+	roomNamesCache       []string
+	gameFileExistsCache  map[string]bool
+
+	// Runtime ambiguity candidates for ambiguous_objects word
+	ambiguousObjects []string
+
+	// In-memory source buffers for inline e.interpret() unit tests without a file on disk
+	inlineWaitBuffers map[string][]string
+	inlineWaitSeq     int
+
+	// MUD Manager
+	Mud MudManager
+
+	// Optional AI Intent Resolver (injected by native hosts; nil on WASM/VM)
+	aiResolver          AIResolver
+	aiDefaultMode       AIMode
+	aiTimeoutMs         int
+	aiAttemptedThisTurn bool
+}
+
+type flowSignal uint8
+
+const (
+	flowNone flowSignal = iota
+	flowBreak
+	flowContinue
+	flowReturn
+	flowYield
+)
+
+type MudManager interface {
+	Broadcast(roomName, message string)
+	GetPlayersInRoom(roomName string) []string
+	GetAllOnlineUsers() []string
+	SendToUser(username, message string)
+	LockFile(filePath string) func()
+	ReadUserKeyValue(username, filePath, key string) (string, bool, error)
+	WriteUserKeyValue(username, filePath, key, value string) error
+	DeleteUserKeyValue(username, filePath, key string) error
+}
+
+type ParseFileStackItem struct {
+	File     string
+	Line     int
+	StartCol int
+	EndCol   int
+}
+
+type LoopState struct {
+	VariableName string
+	Values       []string
+	Index        int
+}
+
+func NewEngineWithStorage(ioInstance IO, gameDir string, logInput bool, mudMode bool, mudManager MudManager, storage Storage) (*Engine, error) {
+	if gameDir == "" {
+		gameDir = "data" // Use default from config (hardcoded here to avoid circular dep for now, but referenced from config.go ideally)
+	}
+
+	// Resolve gameDir:
+	// 1. If absolute, use as is.
+	// 2. Try relative to executable (preferred, allows running binary from anywhere).
+	// 3. Fallback to raw path (relative to CWD).
+	finalGameDir := gameDir
+	if !filepath.IsAbs(gameDir) {
+		ex, err := os.Executable()
+		if err == nil {
+			exePath := filepath.Join(filepath.Dir(ex), gameDir)
+			// Check if it exists and is a directory
+			if info, err := os.Stat(exePath); err == nil && info.IsDir() {
+				finalGameDir = exePath
+			}
+		}
+	}
+
+	gameFS, err := NewDataFS(finalGameDir)
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize game filesystem: %w", err)
+	}
+	staticGameData := false
+	if _, ok := gameFS.(*EncryptedFS); ok {
+		staticGameData = true
+	}
+
+	e := &Engine{
+		IO:              ioInstance,
+		baseIO:          ioInstance,
+		GameDir:         gameDir, // Keep original simplified name/path for reference
+		resolvedGameDir: finalGameDir,
+		LogInput:        logInput,
+		MudMode:         mudMode,
+		Mud:             mudManager,
+		GameFS:          gameFS,
+		StaticGameData:  staticGameData,
+		Storage:         storage,
+		Running:         true,
+		Stack:           []string{},
+		LoopStateStack:  []LoopState{},
+		Translations:    make(map[i18nKey]map[string]string),
+		Words:           make(map[string]WordHandler),
+		InputCommands:   make(map[string]InputCommandHandler),
+		TempState:       make(map[string]string),
+		TempVariables:   make(map[string]string),
+		SaveDir:         "save",
+		I18nDir:         "i18n",
+		RoomsDir:        "rooms",
+	}
+	if logInput && DevMode {
+		_ = e.SetLogConfig(LogConfig{Mode: LogModeFull})
+	}
+	return e, nil
+}
+
+func (e *Engine) SetDebug(debug bool) {
+	e.Debug = debug
+	if e.IsDebug() {
+		e.RegisterDevCommands()
+	}
+}
+
+func (e *Engine) bootstrapRuntime(lang string) {
+	if !e.IsDebug() {
+		log.SetOutput(io.Discard)
+	}
+
+	if lang == "" {
+		lang = e.GetConfig("_language", "EN")
+	}
+
+	e.loadAndSetLanguage(lang)
+	e.RegisterWords()
+	e.RegisterInputCommands()
+	e.RegisterUserCommands()
+	e.RegisterMudCommands()
+	if e.IsDebug() {
+		e.RegisterDevCommands()
+	}
+}
+
+// ResetSession deletes the current session's save file and clears cached state.
+func (e *Engine) ResetSession() error {
+	currentFile := e.getCurrentFilePath()
+	var err error
+	if !e.MudMode && e.Storage.Exists(currentFile) {
+		err = e.Storage.Delete(currentFile)
+	}
+	e.mu.Lock()
+	e.stateCache = nil
+	e.isDirty = false
+	e.mu.Unlock()
+	if e.IO != nil {
+		e.IO.SetChoices(nil)
+	}
+	return err
+}
+
+// ResumeSession prepares the runtime and either silently resumes an existing
+// session save file (returning true) or initializes a new game (returning false).
+func (e *Engine) ResumeSession(lang string) bool {
+	e.bootstrapRuntime(lang)
+
+	currentFile := e.getCurrentFilePath()
+	if !e.MudMode && e.Storage.Exists(currentFile) {
+		e.mu.Lock()
+		e.stateCache = nil
+		e.isDirty = false
+		e.mu.Unlock()
+
+		roomRef, ok := e.readKeyValue(currentFile, "$_room")
+		if ok && roomRef != "" {
+			e.SetScriptContext(roomRef, "")
+		}
+		e.syncPendingChoiceUI()
+		return true
+	}
+
+	e.initNewGame()
+	e.logFlushIntro()
+	return false
+}
+
+func (e *Engine) Run(lang string) {
+	defer e.CloseLogger()
+	e.bootstrapRuntime(lang)
+	e.initNewGame()
+	e.logFlushIntro()
+	e.gameLoop()
+}
+
+// RunSession runs the interactive game loop, resuming an existing named session
+// if its save file already exists or initializing a new game otherwise.
+func (e *Engine) RunSession(lang string) {
+	defer e.CloseLogger()
+	e.ResumeSession(lang)
+	e.gameLoop()
+}
+
+// RunTurn executes a single player turn (including before_input/after_output
+// callbacks, pending wait resolution, logging, and state flush).
+func (e *Engine) RunTurn(input string) {
+	e.clearStaticCaches()
+	if !e.hasPendingWait() {
+		e.executeCallback("before_input")
+	}
+	e.processTurnInput(input)
+}
+
+func (e *Engine) initNewGame() {
+	e.LastInput = ""
+	e.RegisterWords()
+	e.RegisterInputCommands()
+	e.RegisterUserCommands()
+	e.RegisterMudCommands()
+	if e.IsDebug() {
+		e.RegisterDevCommands()
+	}
+
+	if e.IO != nil {
+		e.IO.SetChoices(nil)
+	}
+
+	currentFile := e.getCurrentFilePath()
+
+	// Remove current save file if it exists, BUT NOT IN MUD MODE (shared state handling)
+	if !e.MudMode {
+		if e.Storage.Exists(currentFile) {
+			if err := e.Storage.Delete(currentFile); err != nil {
+				log.Println("Warning: Could not delete current save file:", err)
+			}
+		}
+	}
+
+	e.mu.Lock()
+	e.stateCache = nil
+	e.isDirty = false
+	e.mu.Unlock()
+
+	defaultStart := "#_main"
+	if e.MudMode {
+		defaultStart = "#_login"
+	}
+	startRoom := e.GetConfig("_start_room", defaultStart)
+	if e.MudMode && !strings.HasPrefix(startRoom, "#_login") {
+		if _, ok := e.GetConfigOk("_start_room"); !ok {
+			startRoom = "#_login"
+		}
+	}
+	startFile := strings.TrimPrefix(startRoom, "#") + ".if"
+
+	e.writeKeyValue(e.getCurrentFilePath(), "$_room", startRoom)
+	e.deleteKeyValue(e.getCurrentFilePath(), "$_focus")
+
+	startPath := filepath.Join(e.getRoomsPath(), startFile)
+	data, err := e.ReadGameFile(startPath)
+	if err != nil {
+		e.i18nError(ErrorReadingFile, err)
+		e.Running = false
+		return
+	}
+
+	mainPath := filepath.Join(e.getRoomsPath(), startFile)
+
+	// Set script context so room variables resolve correctly during interpretation
+	e.SetScriptContext(startRoom, "")
+
+	e.executeRoomLifecycle(startRoom, "_enter")
+
+	e.pushParseFile(mainPath, 1)
+	e.interpret(string(data))
+	e.flowSignal = flowNone
+	e.popParseFile()
+
+	// Execute onLoad callback in global context so variables are global
+	// We save and restore/reset context just in case, though here we know startRoom is valid.
+	e.SetScriptContext("", "")
+	e.executeCallback("on_load")
+	e.SetScriptContext(startRoom, "")
+
+	e.printUsersInRoom()
+	if err := e.FlushState(); err != nil {
+		log.Println("Warning: Could not flush initial state cache to disk:", err)
+	}
+}
+
+func (e *Engine) printUsersInRoom() {
+	if !e.MudMode || e.Mud == nil {
+		return
+	}
+	// List users in room
+	players := e.Mud.GetPlayersInRoom(e.CurrentRoomName())
+	for _, p := range players {
+		if strings.EqualFold(p, e.CurrentUser()) {
+			continue
+		}
+		msg := e.getTranslation(MudUserInRoom, p)
+		e.printlnOut(msg)
+	}
+}
+
+func (e *Engine) gameLoop() {
+	for e.Running {
+		e.clearStaticCaches()
+		if !e.hasPendingWait() {
+			e.executeCallback("before_input")
+		}
+		var input string
+		var err error
+		if e.isPendingPassword() {
+			input, err = e.IO.ReadPassword()
+		} else {
+			input, err = e.getUserInput()
+		}
+		if !e.Running || err != nil {
+			return
+		}
+		e.processTurnInput(input)
+	}
+}
+
+func (e *Engine) processTurnInput(input string) {
+	trimmed := strings.TrimSpace(input)
+
+	// If a multiple-choice dialog or typed '>' input is pending, validate/resolve it
+	// without re-running before_input/after_input/before_output command hooks.
+	if e.hasPendingWait() {
+		isPassword := e.isPendingPassword()
+		startRoom, ok := e.readKeyValue(e.getCurrentFilePath(), "$_room")
+		if !ok || startRoom == "" {
+			startRoom = e.CurrentRoomName()
+		}
+		loggedInput := trimmed
+		if isPassword {
+			loggedInput = "<password>"
+		}
+		e.logBeginTurn(startRoom, loggedInput)
+
+		if !isPassword && e.IsDebug() && e.handleDevInput(input) {
+			e.logEndTurn(e.CurrentRoomName())
+			if err := e.FlushState(); err != nil {
+				log.Println("Warning: Could not flush state cache to disk:", err)
+			}
+			return
+		}
+
+		completed := e.resolvePendingWait(trimmed)
+		if completed {
+			e.executeCallback("after_output")
+			e.ClearTempVariables()
+		}
+		e.flushPreBlock()
+		e.logEndTurn(e.CurrentRoomName())
+		if err := e.FlushState(); err != nil {
+			log.Println("Warning: Could not flush state cache to disk:", err)
+		}
+		return
+	}
+
+	e.LastInput = trimmed
+	e.executeCallback("after_input")
+	e.executeCallback("before_output")
+
+	roomRef, ok := e.readKeyValue(e.getCurrentFilePath(), "$_room")
+	startRoom := roomRef
+	if !ok || startRoom == "" {
+		startRoom = e.CurrentRoomName()
+	}
+	e.logBeginTurn(startRoom, e.LastInput)
+
+	if !ok {
+		e.i18nError(ErrorNoRoom)
+		// Load the starting room to ensure it parses correctly
+		_, _ = e.loadRoomAbstraction(roomRef, true)
+		e.logEndTurn("")
+		return
+	}
+
+	room, ok := e.loadRoomAbstraction(roomRef, true)
+	if !ok {
+		e.i18nError(ErrorLoadingRoom)
+		e.logEndTurn("")
+		return
+	}
+
+	// Set script context so variable resolution works correctly
+	e.SetScriptContext(roomRef, "")
+
+	// Seed temporary variables from room definitions at start of each cycle
+	e.seedTempVariables(room)
+
+	e.parseInputAbstraction(input, room)
+	e.flushPreBlock()
+	if !e.hasPendingWait() {
+		e.executeCallback("after_output")
+		e.ClearTempVariables()
+	}
+	e.flushPreBlock()
+	e.logEndTurn(e.CurrentRoomName())
+
+	// Flush in-memory state cache to disk
+	if err := e.FlushState(); err != nil {
+		log.Println("Warning: Could not flush state cache to disk:", err)
+	}
+}
+
+func (e *Engine) getUserInput() (string, error) {
+	prompt := e.GetPrompt()
+	if e.IO != nil {
+		e.IO.SetPrompt(prompt)
+	}
+	e.logPauseOutput(true)
+	e.printOut("\n" + prompt)
+	e.logPauseOutput(false)
+	input, err := e.IO.ReadInput()
+	if err != nil {
+		e.i18nError(ErrorReadingInput, err)
+		return "", err
+	}
+
+	return input, nil
+}
+
+func (e *Engine) setParseFileColumns(start, end int) {
+	e.CurrentStartCol = start
+	e.CurrentEndCol = end
+}
+
+func (e *Engine) setParseFileToken(token Token) {
+	e.CurrentStartCol = token.StartPosition
+	e.CurrentEndCol = token.EndPosition
+}
+
+// Filesystem Helpers
+
+func (e *Engine) isGamePath(path string) (string, bool) {
+	gameDir := e.getGameFolderPath()
+	// Normalize paths for comparison
+	cleanPath := filepath.Clean(path)
+	cleanGameDir := filepath.Clean(gameDir)
+
+	if strings.HasPrefix(cleanPath, cleanGameDir) {
+		rel, err := filepath.Rel(cleanGameDir, cleanPath)
+		if err == nil {
+			return filepath.ToSlash(rel), true
+		}
+	}
+	return "", false
+}
+
+func (e *Engine) ReadGameFile(path string) ([]byte, error) {
+	if rel, ok := e.isGamePath(path); ok {
+		if e.StaticGameData {
+			e.mu.RLock()
+			if data, ok := e.rawFileCache[rel]; ok {
+				e.mu.RUnlock()
+				return data, nil
+			}
+			e.mu.RUnlock()
+		}
+
+		data, err := fs.ReadFile(e.GameFS, rel)
+		if err != nil {
+			return nil, err
+		}
+
+		if e.StaticGameData {
+			e.mu.Lock()
+			if e.rawFileCache == nil {
+				e.rawFileCache = make(map[string][]byte)
+			}
+			e.rawFileCache[rel] = data
+			e.mu.Unlock()
+		}
+		return data, nil
+	}
+	return e.Storage.Read(path)
+}
+
+func (e *Engine) GameFileExists(path string) bool {
+	if rel, ok := e.isGamePath(path); ok {
+		if e.StaticGameData {
+			e.mu.RLock()
+			if exists, ok := e.gameFileExistsCache[rel]; ok {
+				e.mu.RUnlock()
+				return exists
+			}
+			e.mu.RUnlock()
+		}
+		f, err := e.GameFS.Open(rel)
+		exists := err == nil
+		if exists {
+			f.Close()
+		}
+		if e.StaticGameData {
+			e.mu.Lock()
+			if e.gameFileExistsCache == nil {
+				e.gameFileExistsCache = make(map[string]bool)
+			}
+			e.gameFileExistsCache[rel] = exists
+			e.mu.Unlock()
+		}
+		return exists
+	}
+	return e.Storage.Exists(path)
+}
+
+func (e *Engine) ReadGameDir(path string) ([]fs.DirEntry, error) {
+	if rel, ok := e.isGamePath(path); ok {
+		return fs.ReadDir(e.GameFS, rel)
+	}
+	// Fallback to OS filesystem for non-game paths.
+	// This path is unreachable in embedded/WASM builds where all game data is in GameFS.
+	return os.ReadDir(path)
+}
+
+// ClearTempVariables clears all temporary variables at the end of an interaction cycle.
+func (e *Engine) ClearTempVariables() {
+	e.TempVariables = make(map[string]string)
+}
+
+// seedTempVariables loads default temporary variable values from room and object definitions.
+// This is called at the start of each interaction cycle so &-variables reset to their defaults.
+func (e *Engine) seedTempVariables(room room) {
+	for key, value := range room.TempVariables {
+		e.TempVariables[key] = value
+	}
+	for _, obj := range room.Objects {
+		if obj.Parent != "" {
+			var chain []object
+			visited := make(map[string]bool)
+			curr := strings.TrimPrefix(obj.Parent, "@")
+			for depth := 0; curr != "" && depth < 32; depth++ {
+				low := strings.ToLower(curr)
+				if visited[low] {
+					break
+				}
+				visited[low] = true
+				parentObj, _, ok := e.loadGlobalObjectDef(curr)
+				if !ok {
+					break
+				}
+				chain = append(chain, parentObj)
+				curr = strings.TrimPrefix(parentObj.Parent, "@")
+			}
+			for i := len(chain) - 1; i >= 0; i-- {
+				for key, value := range chain[i].TempVariables {
+					e.TempVariables[key] = value
+				}
+			}
+		}
+		for key, value := range obj.TempVariables {
+			e.TempVariables[key] = value
+		}
+	}
+}
+
+func (e *Engine) CurrentRoomName() string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.currentRoomName
+}
+
+func (e *Engine) SetCurrentRoomName(room string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.currentRoomName = room
+}
+
+func (e *Engine) CurrentUser() string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.currentUser
+}
+
+func (e *Engine) SetCurrentUser(user string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.currentUser = user
+}
+
+func (e *Engine) usernameFromSavePath(filePath string) (string, bool) {
+	if !e.MudMode {
+		return "", false
+	}
+	saveDir := e.getGameSaveFolderPath()
+	rel, err := filepath.Rel(saveDir, filePath)
+	if err != nil {
+		return "", false
+	}
+	// If it's a direct child of the save folder and ends with .if
+	if !strings.Contains(rel, string(filepath.Separator)) && strings.HasSuffix(rel, ".if") {
+		username := strings.TrimSuffix(rel, ".if")
+		return username, true
+	}
+	return "", false
+}
+
+func (e *Engine) clearStaticCaches() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.StaticGameData {
+		// Game data is embedded and immutable: keep aliases, ignore words,
+		// config, object/command caches, custom words, callbacks and templates.
+		// Only per-turn word diagnostics reset.
+		e.reportedWordErrors = nil
+		return
+	}
+	e.aliasesCache = nil
+	e.phraseAliasesCache = nil
+	e.splitAliasesCache = nil
+	e.ignoreLoaded = false
+	e.hasIgnore = false
+	e.ignoreCache = nil
+	e.objectsCache = nil
+	e.configCache = nil
+	e.objectCmdWordsCache = nil
+	e.globalWordsCache = nil
+	e.callbacksCache = nil
+	e.reportedWordErrors = nil
+	e.rawFileCache = nil
+	e.roomAbstractionCache = nil
+	e.fileTemplateCache = nil
+	e.globalCommandsCache = nil
+	e.roomNamesCache = nil
+	e.gameFileExistsCache = nil
+}

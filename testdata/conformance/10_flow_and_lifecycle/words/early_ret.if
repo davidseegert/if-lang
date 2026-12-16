@@ -1,0 +1,4 @@
+^ early_ret
+    START_CUSTOM
+    : return
+    END_CUSTOM

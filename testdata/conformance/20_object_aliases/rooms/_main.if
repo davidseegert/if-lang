@@ -1,0 +1,26 @@
+Main room.
+
+@ regenschirm < takeable
+@ umbrella, shiny
+@ brolly, old
+    A sturdy umbrella.
+
+@ stone, gray < takeable
+
+' a comment between stacked headers does not split the group
+@ rock, gray
+    A gray stone.
+
+! testit
+    ? exists @brolly
+        ALIAS_EXISTS_OK
+    ? exists @regenschirm
+        CANON_EXISTS_OK
+
+! takelantern
+    : player_take @torch
+    TOOK_LANTERN
+
+! testlit
+    : print @lantern$lit
+    \n

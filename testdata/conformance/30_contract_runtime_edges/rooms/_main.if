@@ -1,0 +1,21 @@
+$ x 10
+
+EdgeStart
+
+! test_edges
+  : print / 10 0
+  : print mod 10 0
+  : stack_clear
+  : dup
+  : drop
+  : print stack_size
+  : set &bad to_number "not_a_number"
+  BAD= .. &bad
+  ? exists $never_defined
+    EX_YES
+  ~
+    EX_NO
+  EDGE_DONE
+
+! quit
+  : quit

@@ -1,0 +1,17 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "A sturdy umbrella.",
+    "TOOK",
+    "SELF @regenschirm",
+    "DROPPED",
+    "ALIAS_EXISTS_OK",
+    "CANON_EXISTS_OK",
+    "TOOK_LANTERN",
+    "LIT_SET",
+    "1",
+    "DROPPED_LANTERN",
+    "LIT_LANTERN",
+    "SELF @stone"
+  ]
+}

@@ -1,0 +1,6 @@
+^ on_load
+    CB_ON_LOAD
+^ after_input
+    : set &tk word_of $_room ~on_tick
+    ? exists &tk
+        : call &tk

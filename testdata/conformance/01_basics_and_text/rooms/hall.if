@@ -1,0 +1,7 @@
+In Hall.
+! north
+    Going north.
+    : goto #garden
+! quit
+    Goodbye.
+    : quit

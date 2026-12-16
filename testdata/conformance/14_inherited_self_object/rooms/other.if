@@ -1,0 +1,5 @@
+In Other.
+! inv
+    : player_inventory_print
+! quit
+    : quit

@@ -1,0 +1,15 @@
+talk altar praise the light
+testchoice
+1
+hideorb
+orb
+showorb
+orb
+movehidden
+orb
+moveorb
+orb
+go
+room
+orb
+quit

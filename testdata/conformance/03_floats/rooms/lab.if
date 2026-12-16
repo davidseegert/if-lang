@@ -1,0 +1,11 @@
+Float Lab
+InitRatio: $$ratio
+! calc
+    : set $$ratio * $$ratio 2
+    : set &half / 6 4
+    Ratio: $$ratio Half: &half
+! ask
+    > <float&f:1.0..5.0> Enter float:
+    Got: &f
+! quit
+    : quit

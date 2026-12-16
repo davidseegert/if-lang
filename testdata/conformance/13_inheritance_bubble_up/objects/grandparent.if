@@ -1,0 +1,19 @@
+@ grandparent
+    $ tier "GRANDPARENT"
+    $ gp_only "GP_ONLY"
+    $ shared_flag "FROM_GP"
+    $ can_pull true
+    & inherited_temp "TEMP_FROM_GP"
+
+    ! inspect_inherited
+        INHERITED tier $tier gp $gp_only shared $shared_flag room $room_only g $g_only gshared $g_shared
+
+    ! set_inherited
+        : set $gp_only "CHILD_MODIFIED_GP"
+        : set $room_only "OBJ_MODIFIED_ROOM"
+        : set $g_only "OBJ_MODIFIED_GLOBAL"
+        UPDATED_FROM_INHERITED
+
+    ? = $can_pull true
+        ! pull
+            PULLED tier $tier

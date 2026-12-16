@@ -1,0 +1,27 @@
+Shoreline
+
+! go
+	GO_WHERE
+
+! go north
+	GO_NORTH
+
+@ duck
+	A yellow duck.
+	! talk
+		QUACK
+	! examine
+		EXAMINE_DUCK
+	! inspect
+		INSPECT_DUCK
+
+@ red_key
+	A red key.
+
+@ box
+	A wooden box.
+
+@ tuer
+	A heavy door.
+	! oeffne
+		OPEN_TUER

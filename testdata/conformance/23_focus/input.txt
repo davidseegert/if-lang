@@ -1,0 +1,18 @@
+show_focus
+try_write_focus
+ask mara about name
+show_focus
+ask treasure
+ask chart
+greet stranger
+greet bard
+hello water
+take bread
+show_focus
+ask treasure
+talk to mara
+show_focus
+ask treasure
+go north
+show_focus
+ask treasure

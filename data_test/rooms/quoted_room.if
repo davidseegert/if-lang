@@ -1,0 +1,4 @@
+$ quoted_var "hello world"
+! check_quoted
+    : print $quoted_var
+

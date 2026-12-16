@@ -1,0 +1,16 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "EdgeStart",
+    "ERROR:",
+    "ERROR",
+    "ERROR:",
+    "ERROR",
+    "ERROR: Stack is empty.",
+    "ERROR: Stack is empty.",
+    "0",
+    "BAD=ERROR",
+    "EX_NO",
+    "EDGE_DONE"
+  ]
+}

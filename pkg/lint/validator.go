@@ -1,0 +1,917 @@
+package lint
+
+import (
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	"seegert.org/interactive-fiction/pkg/ir"
+)
+
+// Severity represents diagnostic severity matching LSP DiagnosticSeverity.
+type Severity int
+
+const (
+	SeverityError       Severity = 1
+	SeverityWarning     Severity = 2
+	SeverityInformation Severity = 3
+	SeverityHint        Severity = 4
+)
+
+func (s Severity) String() string {
+	switch s {
+	case SeverityError:
+		return "ERROR"
+	case SeverityWarning:
+		return "WARN"
+	case SeverityInformation:
+		return "INFO"
+	default:
+		return "HINT"
+	}
+}
+
+// Diagnostic represents a source-aware lint issue in a .if file.
+type Diagnostic struct {
+	File     string   `json:"file"`
+	Line     int      `json:"line"`     // 0-indexed line
+	StartCol int      `json:"startCol"` // 0-indexed start column
+	EndCol   int      `json:"endCol"`   // 0-indexed end column
+	Severity Severity `json:"severity"`
+	Code     string   `json:"code"`
+	Message  string   `json:"message"`
+}
+
+// ValidateWorkspace validates all .if files in the indexed game directory.
+func (idx *Index) ValidateWorkspace() ([]Diagnostic, error) {
+	if err := idx.Rebuild(); err != nil {
+		return nil, err
+	}
+
+	var allDiags []Diagnostic
+	seenFiles := make(map[string]bool)
+
+	_ = filepath.WalkDir(idx.GameDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), ".") || !strings.HasSuffix(d.Name(), ".if") {
+			return nil
+		}
+		absPath, err := filepath.Abs(path)
+		if err != nil {
+			absPath = path
+		}
+		seenFiles[absPath] = true
+		content, err := idx.ReadFile(absPath)
+		if err != nil {
+			return nil
+		}
+		diags := idx.ValidateDocument(absPath, content)
+		allDiags = append(allDiags, diags...)
+		return nil
+	})
+
+	// Also validate any open overlay files outside the walk
+	for path, content := range idx.Overlays {
+		if !seenFiles[path] && strings.HasSuffix(path, ".if") {
+			diags := idx.ValidateDocument(path, content)
+			allDiags = append(allDiags, diags...)
+		}
+	}
+
+	sort.Slice(allDiags, func(i, j int) bool {
+		if allDiags[i].File != allDiags[j].File {
+			return allDiags[i].File < allDiags[j].File
+		}
+		if allDiags[i].Line != allDiags[j].Line {
+			return allDiags[i].Line < allDiags[j].Line
+		}
+		return allDiags[i].StartCol < allDiags[j].StartCol
+	})
+
+	return allDiags, nil
+}
+
+// ValidateDocument validates a single .if file's content against the workspace Index.
+func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
+	content = strings.ReplaceAll(content, "\r\n", "\n")
+	lines := strings.Split(content, "\n")
+	var diags []Diagnostic
+
+	baseName := strings.ToLower(filepath.Base(filePath))
+	slashPath := filepath.ToSlash(filePath)
+	isAliasesFile := baseName == "aliases.if" || strings.Contains(slashPath, "/aliases/")
+	isIgnoreFile := baseName == "ignore.if" || strings.Contains(slashPath, "/ignore/")
+	if isAliasesFile || isIgnoreFile {
+		return diags
+	}
+
+	// Collect local objects, local variables, and local ^ words declared in this file
+	localObjects := make(map[string]bool)
+	localVars := make(map[string]bool)
+	localWords := make(map[string]bool)
+	isCallbackFile := baseName == "callbacks.if" || strings.Contains(slashPath, "/callbacks/")
+	for _, line := range lines {
+		tokens := TokenizeLine(line)
+		if len(tokens) == 0 {
+			continue
+		}
+		if strings.HasPrefix(tokens[0].Value, "^") {
+			wn := ""
+			if tokens[0].Value == "^" && len(tokens) >= 2 {
+				wn = tokens[1].Value
+			} else if len(tokens[0].Value) > 1 {
+				wn = tokens[0].Value[1:]
+			}
+			if wn != "" {
+				localWords[NormalizeKey(wn)] = true
+			}
+			continue
+		}
+		switch tokens[0].Value {
+		case "@":
+			if len(tokens) >= 2 {
+				name, joined, _ := parseObjectHeaderNames(tokens)
+				if name != "" {
+					localObjects[NormalizeKey(name)] = true
+				}
+				if joined != "" {
+					localObjects[NormalizeKey(joined)] = true
+				}
+			}
+		case "$", "&":
+			if len(tokens) >= 2 {
+				clean := strings.TrimPrefix(strings.TrimPrefix(tokens[1].Value, "$"), "&")
+				localVars[NormalizeKey(clean)] = true
+			}
+		case "!":
+			for _, tok := range tokens[1:] {
+				if strings.HasPrefix(tok.Value, "<") && strings.HasSuffix(tok.Value, ">") && strings.Contains(tok.Value, "$") {
+					inner := tok.Value[1 : len(tok.Value)-1]
+					if parts := strings.SplitN(inner, "$", 2); len(parts) == 2 && parts[1] != "" {
+						localVars[NormalizeKey(parts[1])] = true
+					}
+				}
+			}
+		case ":", ";":
+			for i := 1; i < len(tokens); i++ {
+				if tokens[i].Value == "set" && i+1 < len(tokens) {
+					if clean := cleanVarToken(tokens[i+1].Value); clean != "" {
+						localVars[NormalizeKey(clean)] = true
+					}
+				}
+			}
+		default:
+			if strings.HasPrefix(tokens[0].Value, "&") && len(tokens[0].Value) > 1 {
+				localVars[NormalizeKey(tokens[0].Value[1:])] = true
+			} else if strings.HasPrefix(tokens[0].Value, "%") && len(tokens[0].Value) > 1 {
+				localVars[NormalizeKey(tokens[0].Value[1:])] = true
+			}
+		}
+	}
+
+	// Track active `?` conditional indentations for `~` validation
+	activeIfIndents := make(map[int]bool)
+	seenWordsInScope := make(map[string]bool)
+	currentObjScope := ""
+	currentObjIndent := -1
+	type choiceScope struct {
+		headerIndent int
+		optIndent    int
+	}
+	var choiceStack []choiceScope
+
+	for lineIdx, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "'") {
+			continue
+		}
+
+		indent := countLeadingWhitespace(line)
+		// Clear deeper conditional states when indentation decreases
+		for k := range activeIfIndents {
+			if k > indent {
+				delete(activeIfIndents, k)
+			}
+		}
+		for len(choiceStack) > 0 && indent <= choiceStack[len(choiceStack)-1].headerIndent {
+			choiceStack = choiceStack[:len(choiceStack)-1]
+		}
+
+		tokens := TokenizeLine(line)
+		if len(tokens) == 0 {
+			continue
+		}
+
+		prefix := tokens[0].Value
+
+		if currentObjScope != "" && indent <= currentObjIndent && prefix != "@" {
+			currentObjScope = ""
+			currentObjIndent = -1
+		}
+
+		if prefix != "?" && prefix != "~" {
+			delete(activeIfIndents, indent)
+		}
+
+		if len(choiceStack) > 0 && prefix != ">" {
+			top := &choiceStack[len(choiceStack)-1]
+			if top.optIndent == -1 && indent > top.headerIndent {
+				top.optIndent = indent
+			}
+			if indent == top.optIndent {
+				for ti := 1; ti < len(tokens); ti++ {
+					if tokens[ti].Value == "?" {
+						if ti+1 >= len(tokens) {
+							diags = append(diags, Diagnostic{
+								File:     filePath,
+								Line:     lineIdx,
+								StartCol: tokens[ti].StartCol,
+								EndCol:   tokens[ti].EndCol,
+								Severity: SeverityError,
+								Code:     "empty-condition",
+								Message:  "Choice option conditional '?' is missing a condition expression.",
+							})
+						} else {
+							diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, "?", tokens[ti+1:], localObjects, localVars, localWords)...)
+						}
+						break
+					}
+				}
+			}
+		}
+
+		switch prefix {
+		case "@":
+			if len(tokens) < 2 {
+				diags = append(diags, Diagnostic{
+					File:     filePath,
+					Line:     lineIdx,
+					StartCol: tokens[0].StartCol,
+					EndCol:   tokens[0].EndCol,
+					Severity: SeverityError,
+					Code:     "empty-object-def",
+					Message:  "Object definition '@' is missing an object name.",
+				})
+				continue
+			}
+			objN, _ := parseObjectHeader(tokens)
+			if currentObjScope == "" || indent != currentObjIndent {
+				currentObjScope = NormalizeKey(objN)
+				currentObjIndent = indent
+			}
+			// Check inheritance `< Parent`
+			for i := 2; i < len(tokens); i++ {
+				if tokens[i].Value == "<" {
+					if i+1 >= len(tokens) {
+						diags = append(diags, Diagnostic{
+							File:     filePath,
+							Line:     lineIdx,
+							StartCol: tokens[i].StartCol,
+							EndCol:   tokens[i].EndCol,
+							Severity: SeverityError,
+							Code:     "missing-parent-object",
+							Message:  "Inheritance operator '<' is missing a parent object name.",
+						})
+					} else {
+						parentTok := tokens[i+1]
+						if !idx.hasGlobalObject(parentTok.Value) {
+							diags = append(diags, Diagnostic{
+								File:     filePath,
+								Line:     lineIdx,
+								StartCol: parentTok.StartCol,
+								EndCol:   parentTok.EndCol,
+								Severity: SeverityWarning,
+								Code:     "unknown-parent-object",
+								Message:  fmt.Sprintf("Parent object template '%s' not found in objects/.", parentTok.Value),
+							})
+						}
+					}
+				}
+			}
+
+		case "!":
+			if len(tokens) < 2 {
+				diags = append(diags, Diagnostic{
+					File:     filePath,
+					Line:     lineIdx,
+					StartCol: tokens[0].StartCol,
+					EndCol:   tokens[0].EndCol,
+					Severity: SeverityWarning,
+					Code:     "empty-command-def",
+					Message:  "Command definition '!' has no trigger words.",
+				})
+				continue
+			}
+			// Validate placeholders like <number$amount:1..100> or <word&item>, and object refs (@obj / @@obj / #room@obj)
+			for _, tok := range tokens[1:] {
+				if strings.HasPrefix(tok.Value, "<") && strings.HasSuffix(tok.Value, ">") {
+					if _, ok := ir.ParsePlaceholderSpec(tok.Value); !ok {
+						inner := tok.Value[1 : len(tok.Value)-1]
+						varIdx := strings.IndexAny(inner, "$&")
+						if varIdx <= 0 || varIdx >= len(inner)-1 {
+							diags = append(diags, Diagnostic{
+								File:     filePath,
+								Line:     lineIdx,
+								StartCol: tok.StartCol,
+								EndCol:   tok.EndCol,
+								Severity: SeverityError,
+								Code:     "invalid-placeholder",
+								Message:  fmt.Sprintf("Invalid command parameter placeholder '%s' (expected <type$var[:min..max]> or <type&var[:min..max]>).", tok.Value),
+							})
+						} else {
+							rawType := strings.ToLower(inner[:varIdx])
+							if rawType != "number" && rawType != "float" && rawType != "word" && rawType != "object" && rawType != "text" && rawType != "password" {
+								diags = append(diags, Diagnostic{
+									File:     filePath,
+									Line:     lineIdx,
+									StartCol: tok.StartCol,
+									EndCol:   tok.EndCol,
+									Severity: SeverityWarning,
+									Code:     "unknown-placeholder-type",
+									Message:  fmt.Sprintf("Unsupported placeholder type '%s' in '%s' (supported types: 'number', 'float', 'word', 'object', 'text', 'password').", rawType, tok.Value),
+								})
+							} else {
+								diags = append(diags, Diagnostic{
+									File:     filePath,
+									Line:     lineIdx,
+									StartCol: tok.StartCol,
+									EndCol:   tok.EndCol,
+									Severity: SeverityError,
+									Code:     "invalid-placeholder",
+									Message:  fmt.Sprintf("Invalid command parameter placeholder '%s' (expected <type$var[:min..max]> or <type&var[:min..max]>).", tok.Value),
+								})
+							}
+						}
+					}
+				} else if isValidObjectRefSyntax(tok.Value) {
+					diags = append(diags, idx.validateObjectToken(filePath, lineIdx, tok, localObjects)...)
+				}
+			}
+
+		case "^":
+			if len(tokens) < 2 {
+				diags = append(diags, Diagnostic{
+					File:     filePath,
+					Line:     lineIdx,
+					StartCol: tokens[0].StartCol,
+					EndCol:   tokens[0].EndCol,
+					Severity: SeverityError,
+					Code:     "empty-word-def",
+					Message:  "Word definition '^' is missing a word name.",
+				})
+				continue
+			}
+			wTok := tokens[1]
+			wNorm := NormalizeKey(wTok.Value)
+			if isCallbackFile {
+				if !ir.ValidCallbackNames[wNorm] {
+					diags = append(diags, Diagnostic{
+						File:     filePath,
+						Line:     lineIdx,
+						StartCol: wTok.StartCol,
+						EndCol:   wTok.EndCol,
+						Severity: SeverityWarning,
+						Code:     "unknown-callback",
+						Message:  fmt.Sprintf("Unknown callback hook '^ %s' (expected snake_case hook such as on_load, before_input, after_input, etc.).", wTok.Value),
+					})
+				}
+			} else if _, isBuiltin := BuiltInWords[wNorm]; isBuiltin {
+				diags = append(diags, Diagnostic{
+					File:     filePath,
+					Line:     lineIdx,
+					StartCol: wTok.StartCol,
+					EndCol:   wTok.EndCol,
+					Severity: SeverityError,
+					Code:     "builtin-word-override",
+					Message:  fmt.Sprintf("Cannot define custom word '^ %s': conflicts with built-in word.", wTok.Value),
+				})
+			}
+			scopeKey := currentObjScope + ":" + wNorm
+			if seenWordsInScope[scopeKey] {
+				diags = append(diags, Diagnostic{
+					File:     filePath,
+					Line:     lineIdx,
+					StartCol: wTok.StartCol,
+					EndCol:   wTok.EndCol,
+					Severity: SeverityError,
+					Code:     "duplicate-word-def",
+					Message:  fmt.Sprintf("Duplicate word definition '^ %s' in the same scope.", wTok.Value),
+				})
+			}
+			seenWordsInScope[scopeKey] = true
+
+		case "$":
+			if len(tokens) < 3 {
+				diags = append(diags, Diagnostic{
+					File:     filePath,
+					Line:     lineIdx,
+					StartCol: tokens[0].StartCol,
+					EndCol:   tokens[len(tokens)-1].EndCol,
+					Severity: SeverityError,
+					Code:     "invalid-variable-decl",
+					Message:  "Variable declaration requires a name and an initial value (e.g. '$ score 0').",
+				})
+				continue
+			}
+			// If value is a room reference `#room`, object reference `@obj`/`#room@obj`, or word ref `~word`, validate it exists
+			valTok := tokens[2]
+			if isRoomRef(valTok.Value) {
+				diags = append(diags, idx.validateRoomToken(filePath, lineIdx, valTok)...)
+			} else if isValidObjectRefSyntax(valTok.Value) {
+				diags = append(diags, idx.validateObjectToken(filePath, lineIdx, valTok, localObjects)...)
+			} else if pt, ok := ir.ParseWordRefTarget(valTok.Value); ok {
+				diags = append(diags, idx.validateWordTargetToken(filePath, lineIdx, valTok, pt, localObjects, localWords, true)...)
+			}
+
+		case "?":
+			activeIfIndents[indent] = true
+			if len(tokens) < 2 {
+				diags = append(diags, Diagnostic{
+					File:     filePath,
+					Line:     lineIdx,
+					StartCol: tokens[0].StartCol,
+					EndCol:   tokens[0].EndCol,
+					Severity: SeverityError,
+					Code:     "empty-condition",
+					Message:  "Conditional '?' is missing a condition expression.",
+				})
+				continue
+			}
+			diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, "?", tokens[1:], localObjects, localVars, localWords)...)
+
+		case "~":
+			if !activeIfIndents[indent] {
+				diags = append(diags, Diagnostic{
+					File:     filePath,
+					Line:     lineIdx,
+					StartCol: tokens[0].StartCol,
+					EndCol:   tokens[0].EndCol,
+					Severity: SeverityError,
+					Code:     "dangling-else",
+					Message:  "'~' (else/elseif) has no matching '?' conditional at the same indentation level.",
+				})
+			}
+			if len(tokens) > 1 {
+				diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, "~", tokens[1:], localObjects, localVars, localWords)...)
+			}
+
+		case ":", ";":
+			if len(tokens) < 2 {
+				continue
+			}
+			diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, prefix, tokens[1:], localObjects, localVars, localWords)...)
+
+		case ">":
+			choiceStack = append(choiceStack, choiceScope{headerIndent: indent, optIndent: -1})
+
+		default:
+			if strings.HasPrefix(prefix, "%") {
+				if len(tokens) < 2 {
+					diags = append(diags, Diagnostic{
+						File:     filePath,
+						Line:     lineIdx,
+						StartCol: tokens[0].StartCol,
+						EndCol:   tokens[0].EndCol,
+						Severity: SeverityError,
+						Code:     "empty-loop",
+						Message:  "Loop '%' is missing a condition or iterator values.",
+					})
+					continue
+				}
+				diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, prefix, tokens[1:], localObjects, localVars, localWords)...)
+			}
+		}
+	}
+
+	return diags
+}
+
+func (idx *Index) validateScriptTokens(filePath string, lineIdx int, prefix string, exprTokens []Token, localObjects, localVars, localWords map[string]bool) []Diagnostic {
+	var diags []Diagnostic
+
+	stackDepth := 0
+	dynamicStack := prefix == ";" // `;` preserves caller stack, so initial depth is dynamic
+
+	// Validate tokens right-to-left, matching interpreter execution order
+	for i := len(exprTokens) - 1; i >= 0; i-- {
+		tok := exprTokens[i]
+		word := tok.Value
+
+		// 1. Range literal (e.g. 1..5)
+		if count, ok := parseRangeCount(word); ok {
+			stackDepth += count
+			continue
+		}
+
+		// 1.5. Word reference (~word, ~^^word, ~@obj^word, ~#room^word)
+		if pt, ok := ir.ParseWordRefTarget(word); ok {
+			// Skip existence warning if immediately passed to `exists` (intentional check)
+			isExistsArg := i > 0 && exprTokens[i-1].Value == "exists"
+			if !isExistsArg {
+				diags = append(diags, idx.validateWordTargetToken(filePath, lineIdx, tok, pt, localObjects, localWords, true)...)
+			}
+			stackDepth++
+			continue
+		}
+
+		// 2. Room reference (#room)
+		if isRoomRef(word) {
+			diags = append(diags, idx.validateRoomToken(filePath, lineIdx, tok)...)
+			stackDepth++
+			continue
+		}
+
+		// 3. Object reference (@obj, @@obj, #room@obj)
+		if isObjectRef(word) {
+			diags = append(diags, idx.validateObjectToken(filePath, lineIdx, tok, localObjects)...)
+			stackDepth++
+			continue
+		}
+
+		// 4. Other literals & variable references ($var, $$var, &temp, numbers, strings, booleans)
+		if isLiteralOrVarRef(word) {
+			if strings.HasPrefix(word, "#") && strings.Contains(word, "$") {
+				// #room$var or #room@obj$var -> check room part
+				roomPart := strings.SplitN(word, "$", 2)[0]
+				if idxAt := strings.Index(roomPart, "@"); idxAt != -1 {
+					roomPart = roomPart[:idxAt]
+				}
+				if isRoomRef(roomPart) {
+					roomTok := Token{Value: roomPart, StartCol: tok.StartCol, EndCol: tok.StartCol + len(roomPart)}
+					diags = append(diags, idx.validateRoomToken(filePath, lineIdx, roomTok)...)
+				}
+			}
+
+			// Check for undefined variable reads (unless this token is the target of `set`)
+			isSetTarget := i > 0 && exprTokens[i-1].Value == "set"
+			if !isSetTarget && (isVarRef(word) || isTempVarRef(word)) {
+				cleanVar := cleanVarToken(word)
+				if cleanVar != "" && !strings.HasPrefix(cleanVar, "_") {
+					normVar := NormalizeKey(cleanVar)
+					if !localVars[normVar] && len(idx.Variables[normVar]) == 0 {
+						diags = append(diags, Diagnostic{
+							File:     filePath,
+							Line:     lineIdx,
+							StartCol: tok.StartCol,
+							EndCol:   tok.EndCol,
+							Severity: SeverityWarning,
+							Code:     "undefined-variable",
+							Message:  fmt.Sprintf("Variable '%s' is read here, but never defined or assigned via 'set' in the project.", word),
+						})
+					}
+				}
+			}
+
+			stackDepth++
+			continue
+		}
+
+		// 5. Built-in Forth word
+		if info, ok := BuiltInWords[word]; ok {
+			if word == "pick" || word == "and_n" || word == "or_n" {
+				if i+1 < len(exprTokens) {
+					if cnt, err := strconv.Atoi(exprTokens[i+1].Value); err == nil && cnt > 0 {
+						needed := 1 + cnt
+						if !dynamicStack && stackDepth < needed {
+							diags = append(diags, Diagnostic{
+								File:     filePath,
+								Line:     lineIdx,
+								StartCol: tok.StartCol,
+								EndCol:   tok.EndCol,
+								Severity: SeverityError,
+								Code:     "stack-underflow",
+								Message:  fmt.Sprintf("Stack underflow: '%s %d' requires %d item(s) on the stack, but only %d available (evaluated right-to-left).", word, cnt, needed, stackDepth),
+							})
+							stackDepth = 1
+						} else {
+							stackDepth = stackDepth - needed + 1
+						}
+						continue
+					}
+				}
+				dynamicStack = true
+				stackDepth = 1
+				continue
+			}
+			if word == "and_all" || word == "or_all" {
+				if !dynamicStack && stackDepth < 1 {
+					diags = append(diags, Diagnostic{
+						File:     filePath,
+						Line:     lineIdx,
+						StartCol: tok.StartCol,
+						EndCol:   tok.EndCol,
+						Severity: SeverityError,
+						Code:     "stack-underflow",
+						Message:  fmt.Sprintf("Stack underflow: '%s' requires at least 1 item on the stack (%s), but stack is empty.", word, info.Signature),
+					})
+				}
+				stackDepth = 1
+				continue
+			}
+			if !dynamicStack && stackDepth < info.PopCount {
+				diags = append(diags, Diagnostic{
+					File:     filePath,
+					Line:     lineIdx,
+					StartCol: tok.StartCol,
+					EndCol:   tok.EndCol,
+					Severity: SeverityError,
+					Code:     "stack-underflow",
+					Message:  fmt.Sprintf("Stack underflow: '%s' requires %d item(s) on the stack (%s), but only %d available (evaluated right-to-left).", word, info.PopCount, info.Signature, stackDepth),
+				})
+				stackDepth = 0
+			} else {
+				stackDepth -= info.PopCount
+			}
+			if info.PushCount < 0 {
+				dynamicStack = true
+			} else {
+				stackDepth += info.PushCount
+			}
+
+			// Extra semantic checks for specific built-in words
+			if word == "set" && i+1 < len(exprTokens) {
+				targetTok := exprTokens[i+1]
+				if strings.HasPrefix(targetTok.Value, "$_") || strings.Contains(targetTok.Value, "$_") {
+					diags = append(diags, Diagnostic{
+						File:     filePath,
+						Line:     lineIdx,
+						StartCol: targetTok.StartCol,
+						EndCol:   targetTok.EndCol,
+						Severity: SeverityError,
+						Code:     "readonly-system-var",
+						Message:  fmt.Sprintf("System variable '%s' is read-only and cannot be modified with 'set'.", targetTok.Value),
+					})
+				} else if !isVarRef(targetTok.Value) && !isTempVarRef(targetTok.Value) {
+					diags = append(diags, Diagnostic{
+						File:     filePath,
+						Line:     lineIdx,
+						StartCol: targetTok.StartCol,
+						EndCol:   targetTok.EndCol,
+						Severity: SeverityWarning,
+						Code:     "set-invalid-target",
+						Message:  fmt.Sprintf("'set' expects a variable reference ($var or &temp) as its first argument, got '%s'.", targetTok.Value),
+					})
+				}
+			}
+			continue
+		}
+
+		// 5.5. Explicit custom word call (^word, ^^word, #room^word, @obj^word, @@obj^word, #room@obj^word)
+		if pt, ok := ir.ParseWordCallTarget(word); ok {
+			diags = append(diags, idx.validateWordTargetToken(filePath, lineIdx, tok, pt, localObjects, localWords, false)...)
+			dynamicStack = true
+			continue
+		}
+
+		// 6. Custom ^ word (global, local file, or inherited/scoped)
+		normWordKey := NormalizeKey(word)
+		if localWords[normWordKey] || len(idx.ScopedWords[normWordKey]) > 0 {
+			dynamicStack = true
+			continue
+		}
+		if _, ok := idx.Words[normWordKey]; ok {
+			dynamicStack = true
+			continue
+		}
+
+		// 7. Unknown token/word
+		msg := fmt.Sprintf("Unknown Forth word '%s' (not a built-in word, custom ^ word, or valid reference).", word)
+		normWord := NormalizeKey(word)
+		if localObjects[normWord] || idx.hasObject(word) {
+			msg = fmt.Sprintf("Unknown word '%s' — did you mean object '@%s'?", word, word)
+		} else if _, ok := idx.Rooms[normWord]; ok {
+			msg = fmt.Sprintf("Unknown word '%s' — did you mean room '#%s'?", word, word)
+		} else if _, ok := idx.Variables[normWord]; ok {
+			msg = fmt.Sprintf("Unknown word '%s' — did you mean variable '$%s'?", word, word)
+		}
+		diags = append(diags, Diagnostic{
+			File:     filePath,
+			Line:     lineIdx,
+			StartCol: tok.StartCol,
+			EndCol:   tok.EndCol,
+			Severity: SeverityError,
+			Code:     "unknown-word",
+			Message:  msg,
+		})
+		// Prevent cascading stack-underflow errors on the same line
+		dynamicStack = true
+	}
+
+	return diags
+}
+
+func (idx *Index) validateRoomToken(filePath string, lineIdx int, tok Token) []Diagnostic {
+	if len(idx.Rooms) == 0 {
+		return nil
+	}
+	raw := tok.Value
+	if strings.EqualFold(raw, "#_hidden") {
+		return nil
+	}
+	roomName := strings.TrimPrefix(raw, "#")
+	if _, ok := idx.Rooms[NormalizeKey(roomName)]; !ok {
+		return []Diagnostic{{
+			File:     filePath,
+			Line:     lineIdx,
+			StartCol: tok.StartCol,
+			EndCol:   tok.EndCol,
+			Severity: SeverityError,
+			Code:     "missing-room",
+			Message:  fmt.Sprintf("Room '%s' does not exist (expected rooms/%s.if).", raw, roomName),
+		}}
+	}
+	return nil
+}
+
+func (idx *Index) validateObjectToken(filePath string, lineIdx int, tok Token, localObjects map[string]bool) []Diagnostic {
+	raw := tok.Value
+	if strings.HasPrefix(raw, "#") && strings.Contains(raw, "@") {
+		parts := strings.SplitN(raw, "@", 2)
+		roomTok := Token{Value: parts[0], StartCol: tok.StartCol, EndCol: tok.StartCol + len(parts[0])}
+		diags := idx.validateRoomToken(filePath, lineIdx, roomTok)
+		objName := parts[1]
+		if !idx.hasObject(objName) {
+			diags = append(diags, Diagnostic{
+				File:     filePath,
+				Line:     lineIdx,
+				StartCol: tok.StartCol + len(parts[0]) + 1,
+				EndCol:   tok.EndCol,
+				Severity: SeverityWarning,
+				Code:     "missing-object",
+				Message:  fmt.Sprintf("Object '@%s' is not defined in '%s'.", objName, parts[0]),
+			})
+		}
+		return diags
+	}
+
+	objName := strings.TrimPrefix(strings.TrimPrefix(raw, "@@"), "@")
+	norm := NormalizeKey(objName)
+	if localObjects[norm] || idx.hasObject(objName) {
+		return nil
+	}
+
+	if len(idx.Objects) == 0 && len(localObjects) == 0 {
+		return nil
+	}
+
+	return []Diagnostic{{
+		File:     filePath,
+		Line:     lineIdx,
+		StartCol: tok.StartCol,
+		EndCol:   tok.EndCol,
+		Severity: SeverityWarning,
+		Code:     "missing-object",
+		Message:  fmt.Sprintf("Object '%s' is not defined in this room or in objects/.", raw),
+	}}
+}
+
+func (idx *Index) hasObject(name string) bool {
+	defs, ok := idx.Objects[NormalizeKey(name)]
+	return ok && len(defs) > 0
+}
+
+func (idx *Index) hasGlobalObject(name string) bool {
+	defs, ok := idx.Objects[NormalizeKey(name)]
+	if !ok {
+		return false
+	}
+	for _, d := range defs {
+		if d.Scope == "global" {
+			return true
+		}
+	}
+	return true
+}
+
+func parseRangeCount(word string) (int, bool) {
+	if !strings.Contains(word, "..") {
+		return 0, false
+	}
+	parts := strings.Split(word, "..")
+	if len(parts) != 2 {
+		return 0, false
+	}
+	start, err1 := strconv.Atoi(parts[0])
+	end, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil {
+		return 0, false
+	}
+	if start <= end {
+		return end - start + 1, true
+	}
+	return start - end + 1, true
+}
+
+func (idx *Index) validateWordTargetToken(filePath string, lineIdx int, tok Token, pt ir.ParsedWordTarget, localObjects, localWords map[string]bool, isRef bool) []Diagnostic {
+	var diags []Diagnostic
+	if pt.Room != "" {
+		roomTok := Token{Value: "#" + pt.Room, StartCol: tok.StartCol, EndCol: tok.EndCol}
+		diags = append(diags, idx.validateRoomToken(filePath, lineIdx, roomTok)...)
+	}
+	if pt.Obj != "" {
+		if !localObjects[NormalizeKey(pt.Obj)] && !idx.hasObject(pt.Obj) {
+			diags = append(diags, Diagnostic{
+				File:     filePath,
+				Line:     lineIdx,
+				StartCol: tok.StartCol,
+				EndCol:   tok.EndCol,
+				Severity: SeverityError,
+				Code:     "missing-object",
+				Message:  fmt.Sprintf("Object '@%s' in '%s' is not defined.", pt.Obj, tok.Value),
+			})
+		}
+	}
+	wNorm := NormalizeKey(pt.WordName)
+	found := false
+	switch pt.Kind {
+	case ir.WordTargetGlobal:
+		_, found = idx.Words[wNorm]
+	default:
+		if localWords[wNorm] || len(idx.ScopedWords[wNorm]) > 0 {
+			found = true
+		} else if _, ok := idx.Words[wNorm]; ok {
+			found = true
+		}
+	}
+	if !found {
+		sev := SeverityError
+		if isRef {
+			sev = SeverityWarning
+		}
+		diags = append(diags, Diagnostic{
+			File:     filePath,
+			Line:     lineIdx,
+			StartCol: tok.StartCol,
+			EndCol:   tok.EndCol,
+			Severity: sev,
+			Code:     "unknown-word",
+			Message:  fmt.Sprintf("Custom word '%s' in '%s' is not defined.", pt.WordName, tok.Value),
+		})
+	}
+	return diags
+}
+
+func isRoomRef(val string) bool {
+	return strings.HasPrefix(val, "#") && !strings.Contains(val, "@") && !strings.Contains(val, "$") && !strings.Contains(val, "!") && !strings.Contains(val, "^")
+}
+
+func isObjectRef(val string) bool {
+	if strings.HasPrefix(val, "@") && !strings.Contains(val, "$") && !strings.Contains(val, "^") {
+		return true
+	}
+	if strings.HasPrefix(val, "#") && strings.Contains(val, "@") && !strings.Contains(val, "$") && !strings.Contains(val, "!") && !strings.Contains(val, "^") {
+		return true
+	}
+	return false
+}
+
+func isValidObjectRefSyntax(val string) bool {
+	if !isObjectRef(val) {
+		return false
+	}
+	if strings.HasPrefix(val, "#") {
+		at := strings.Index(val, "@")
+		return at > 1 && at < len(val)-1
+	}
+	clean := strings.TrimPrefix(strings.TrimPrefix(val, "@@"), "@")
+	return clean != ""
+}
+
+func isVarRef(val string) bool {
+	val = strings.TrimPrefix(val, "..")
+	if strings.HasPrefix(val, "$") {
+		return true
+	}
+	if strings.HasPrefix(val, "@") && strings.Contains(val, "$") {
+		return true
+	}
+	if strings.HasPrefix(val, "#") && strings.Contains(val, "$") {
+		return true
+	}
+	return false
+}
+
+func isTempVarRef(val string) bool {
+	return strings.HasPrefix(val, "&")
+}
+
+func isLiteralOrVarRef(val string) bool {
+	if val == "true" || val == "false" || val == "ERROR" {
+		return true
+	}
+	if _, err := strconv.ParseFloat(val, 64); err == nil {
+		return true
+	}
+	if _, err := strconv.Unquote(val); err == nil {
+		return true
+	}
+	if isVarRef(val) || isTempVarRef(val) {
+		return true
+	}
+	return false
+}

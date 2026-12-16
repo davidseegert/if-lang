@@ -1,0 +1,6 @@
+Float Lab
+InitRatio: 1.5
+> Ratio: 3 Half: 1.5
+> Enter float:
+> Got: 2.25
+>

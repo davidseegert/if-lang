@@ -1,0 +1,18 @@
+At Gate.
+ONLOAD_OK
+> Pick path:
+1 Left
+2 Right
+> Pick path:
+1 Left
+2 Right
+> RIGHT_CHOSEN
+> Enter word:
+> IW: magic
+Enter num:
+>
+> IN: 15
+Enter text:
+> IT: hello
+> Flag: 3
+>

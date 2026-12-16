@@ -1,0 +1,21 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "WarnStart",
+    "AFTER_MUD"
+  ],
+  "expect_lint_codes": [
+    "unknown-placeholder-type",
+    "dangling-else",
+    "readonly-system-var",
+    "missing-room",
+    "unknown-word"
+  ],
+  "expect_compile_warnings": {
+    "cgen": ["rooms/_main.if:11:5", "mud_say", "~~~~~~~"],
+    "jsgen": ["rooms/_main.if:11:5", "mud_say", "~~~~~~~"],
+    "zcode-v5": ["rooms/_main.if:11:5", "mud_say", "~~~~~~~"],
+    "zcode-v8": ["rooms/_main.if:11:5", "mud_say", "~~~~~~~"],
+    "glulx": ["rooms/_main.if:11:5", "mud_say", "~~~~~~~"]
+  }
+}

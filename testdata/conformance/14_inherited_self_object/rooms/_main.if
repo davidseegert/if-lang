@@ -1,0 +1,14 @@
+In Main.
+@ cup < takeable
+    Cup amt $_amount
+@ mug < takeable
+    Mug amt $_amount
+! show_gem
+    : object_show @gem
+    GEM_SHOWN
+! inv
+    : player_inventory_print
+! go_other
+    : goto #other
+! quit
+    : quit

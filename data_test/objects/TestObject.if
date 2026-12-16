@@ -1,0 +1,3 @@
+@ TestObject
+	$ color "global_red"
+	$ size "10"

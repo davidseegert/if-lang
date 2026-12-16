@@ -1,0 +1,6 @@
+^ on_ambiguous
+    AMBIG_HOOK
+    CMD: &_command
+    OBJS: &_objects
+    %cand ambiguous_objects
+        CAND: $cand

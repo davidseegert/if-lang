@@ -1,0 +1,2 @@
+^ after_input
+    : set $$flag + 1 $$flag

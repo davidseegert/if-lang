@@ -1,0 +1,58 @@
+Study Room
+> UNKNOWN
+> UNKNOWN
+> OPENED_CHEST
+> KEY_EXAMINED
+> parent_key: @drawer
+parent_drawer: @chest
+inside_chest: true
+inside_room: true
+inside_self: false
+count_drawer: 2
+children_drawer:
+brass key
+coin
+empty_gem:
+Nothing inside.
+iter_drawer:
+item: @brass_key
+item: @coin
+> TOOK_KEY
+> coin_in_inv: true
+has_coin: true
+parent_coin: @pouch
+> inv_two:
+Inventory:
+brass key
+gem (x2)
+pouch
+> inv_before_drop:
+Inventory:
+brass key
+gem
+pouch
+drop_iter:
+dropping @brass_key
+dropping @gem
+dropping @pouch
+inv_after_drop:
+Inventory is empty.
+has_coin_after: false
+> ERROR: Cyclic object location.
+drawer_parent_after: @chest
+> Study Room
+> parent_key: @drawer
+parent_drawer: @chest
+inside_chest: true
+inside_room: true
+inside_self: false
+count_drawer: 2
+children_drawer:
+brass key
+coin
+empty_gem:
+Nothing inside.
+iter_drawer:
+item: @brass_key
+item: @coin
+> 

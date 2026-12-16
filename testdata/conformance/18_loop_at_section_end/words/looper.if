@@ -1,0 +1,4 @@
+' word whose body ends in an iterator loop
+^ looper
+    %i 1..3
+        Word $i

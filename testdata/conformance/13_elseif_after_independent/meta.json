@@ -1,0 +1,9 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "Buy oil branch.",
+    "Buy rum branch.",
+    "Buy bread branch.",
+    "Fallback branch."
+  ]
+}

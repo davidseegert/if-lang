@@ -1,0 +1,10 @@
+
+! check_case_sensitive
+	: print @@CaseObject$test
+! check_case_insensitive_lower
+	: print @@caseobject$test
+! check_case_insensitive_upper
+	: print @@CASEOBJECT$test
+! check_case_insensitive_mixed
+	: print @@CaseObject$test
+

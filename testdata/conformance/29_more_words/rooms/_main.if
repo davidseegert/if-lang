@@ -1,0 +1,90 @@
+Word test room.
+$ lamp_on false
+
+@ brass_key
+    $ shine 1
+    A brass key.
+@ lamp
+    A lamp.
+@ chest
+    A chest.
+@ gem
+    $ _location @chest
+    A gem.
+
+! testit
+    : set $runtime_var 11
+    ? exists $runtime_var
+        RUNTIME_BEFORE
+    : unset $runtime_var
+    ? exists $runtime_var
+        RUNTIME_STILL
+    ~
+        RUNTIME_GONE
+    : set &tmp 9
+    : unset &tmp
+    ? not exists &tmp
+        TMP_GONE
+    ~
+        TMP_STILL
+    : print "STR="
+    : print str_trim "  hi there  "
+    : print "|"
+    : print str_starts_with "hello" "he"
+    : print str_ends_with "hello" "lo"
+    : print str_starts_with "hello" "lo"
+    : print str_ends_with "hello" "he"
+    : print "|"
+    : print to_number " 42 "
+    : print to_number "abc"
+    : print to_number 7
+    : print "|"
+    : print "SPLIT="
+    %part str_split "a,b,,c" ","
+        : print str_concat "<" str_concat $part ">"
+    : print "|"
+    : print "OH1="
+    %item objects_here
+        : print object_name $item
+        : print ","
+    : print "|"
+    : player_take @lamp
+    : print "OH2="
+    %item objects_here
+        : print object_name $item
+        : print ","
+    : print "|"
+    : object_hide @chest
+    : print "OH3="
+    %item objects_here
+        : print object_name $item
+        : print ","
+    : print "|"
+    : object_move @lamp #_main
+    : print "OH4="
+    %item objects_here
+        : print object_name $item
+        : print ","
+    : print "|"
+    : print "HP="
+    : print $hp
+    : set $hp 5
+    : print $hp
+    : unset $hp
+    : print $hp
+    : print "|"
+    : print "OBJ="
+    : print @brass_key$shine
+    : set @brass_key$shine 9
+    : print @brass_key$shine
+    : unset @brass_key$shine
+    : print @brass_key$shine
+    : print "|"
+    : print "LAMP="
+    : print #_main$lamp_on
+    : set #_main$lamp_on true
+    : print #_main$lamp_on
+    : unset #_main$lamp_on
+    : print #_main$lamp_on
+    : print "|"
+    DONE

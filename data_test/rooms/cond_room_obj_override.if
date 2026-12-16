@@ -1,0 +1,6 @@
+@ box
+    $ status "closed"
+
+? = @box$status "open"
+    @ content
+

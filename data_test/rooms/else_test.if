@@ -1,0 +1,30 @@
+@ test_object
+$ should_execute_if 1
+$ should_not_execute_if 0
+
+! test if-executes
+    ? $should_execute_if
+        If branch executed (CORRECT)
+    ~
+        Else branch executed (WRONG)
+
+! test else-executes
+    ? $should_not_execute_if
+        If branch executed (WRONG)  
+    ~
+        Else branch executed (CORRECT)
+
+! test nested
+    ? $should_execute_if
+        Outer if executed
+        ? $should_not_execute_if
+            Inner if executed (WRONG)
+        ~
+            Inner else executed (CORRECT)
+    ~
+        Outer else executed (WRONG)
+
+! test misplaced-else
+    This is some text
+    ~
+        This should cause an error

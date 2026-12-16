@@ -1,0 +1,5 @@
+! global_command
+	: goto #somewhere
+
+! logout
+	: mud_logout

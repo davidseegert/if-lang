@@ -1,0 +1,27 @@
+In Lab.
+! run
+    : print and true true
+    : print and true false
+    : print or false true
+    : print or false false
+    : stack_clear
+    : print drop swap 10 20
+    : print + over 3 4
+    : stack_clear
+    : print dup 5
+    ; print
+    : print mod 17 5
+    : print min 9 4
+    : print max 9 4
+    : print floor 7
+    : print abs -12
+    : print pick 2 "ok" "ok"
+    : print str_concat "Hi " "ÄÖ"
+    : print str_contains "Alpen" "lp"
+    : print str_contains "Alpen" "xyz"
+    : print str_len "ÄÖÜ!"
+    : print str_lower "ÄÖÜABC"
+    : print str_upper "äöüabc"
+    DONE
+! quit
+    : quit

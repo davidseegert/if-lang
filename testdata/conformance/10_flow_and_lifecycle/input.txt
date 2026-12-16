@@ -1,0 +1,6 @@
+_secret
+test
+1
+go
+room
+quit

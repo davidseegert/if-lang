@@ -1,0 +1,23 @@
+$ _title "New Adventure"
+$ _language "EN"
+$ _prompt "> "
+
+' Messages: the engine is silent for any _message_* key left unset.
+' Values are normal .if text (use &temp values such as &_command,
+' &_object or &_objects, and $ system variables such as $_room),
+' or a word reference like ~on_ambiguous naming a ^ on_ambiguous
+' word in words.if / words/*.if.
+$ _message_unknown_command "No command recognized."
+$ _message_empty_input ""
+$ _message_inventory_empty "Inventory is empty."
+$ _message_inventory_header "Inventory:"
+$ _message_contents_empty "Nothing inside."
+$ _message_current_room "ROOM: $_room .. ."
+$ _message_mud_disabled "Command '&_command .. .' is disabled in MUD mode."
+$ _message_object_not_found "You don't see any &_object here."
+$ _message_cant_do_that "You can't do that with the &_object .. ."
+$ _message_missing_object "What do you want to &_command .. ?"
+$ _message_ambiguous "Which do you mean: &_objects .. ?"
+$ _choice_control_codes false
+$ _pre_control_codes false
+$ _start_room "#_main"

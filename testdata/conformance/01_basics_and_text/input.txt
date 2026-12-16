@@ -1,0 +1,5 @@
+room
+xyzzy
+north
+room
+quit

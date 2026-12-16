@@ -1,0 +1,25 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "Hall",
+    "FOCUS=[]",
+    "ERROR: System variable",
+    "read-only.",
+    "MARA_ASK: about name",
+    "FOCUS=[@mara]",
+    "MARA_ASK: treasure",
+    "MARA_ASK: chart",
+    "MARA_GREET: stranger",
+    "UNKNOWN",
+    "WATER_HELLO",
+    "TOOK_BREAD",
+    "FOCUS=[@bread]",
+    "GENERIC_ASK: treasure",
+    "MARA_TALK",
+    "FOCUS=[@mara]",
+    "MARA_ASK: treasure",
+    "Courtyard",
+    "FOCUS=[]",
+    "GENERIC_ASK: treasure"
+  ]
+}

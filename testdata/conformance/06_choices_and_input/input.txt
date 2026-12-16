@@ -1,0 +1,10 @@
+testchoice
+99
+Right
+testinput
+magic
+99
+15
+hello
+status
+quit

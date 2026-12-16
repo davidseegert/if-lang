@@ -1,0 +1,16 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "        [Krypta]",
+    "           |",
+    "!stillraw",
+    "    indented by four",
+    "! notacommand",
+    "@notanobject",
+    "gold is 1",
+    "last raw line",
+    "raw in command",
+    "COMMAND_DONE",
+    "VISIBLE_BRANCH"
+  ]
+}

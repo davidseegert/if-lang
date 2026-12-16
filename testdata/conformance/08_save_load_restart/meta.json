@@ -1,0 +1,11 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "Gained: 35",
+    "Gold: 35",
+    "Gained: 60",
+    "Gold: 60",
+    "Gold: 35",
+    "Gold: 10"
+  ]
+}

@@ -1,0 +1,100 @@
+Study Room
+
+@ chest
+	$ open false
+	A heavy chest.
+	! open
+		: set $open true
+		OPENED_CHEST
+	! close
+		: set $open false
+		CLOSED_CHEST
+
+@ drawer
+	$ _location @chest
+	A small drawer.
+
+@ brass_key
+@ key
+	$ _location @drawer
+	A tarnished brass key.
+	! examine
+		KEY_EXAMINED
+	! take
+		: player_take @brass_key
+		TOOK_KEY
+
+@ coin
+	$ _location @drawer
+	A gold coin.
+
+@ gem
+	A sparkling gem.
+
+@ pouch
+	A leather pouch.
+
+! inspect
+	parent_key: @brass_key$_location
+	parent_drawer: @drawer$_location
+	inside_chest: ..
+	: print object_inside @brass_key @chest
+	..
+	inside_room: ..
+	: print object_inside @brass_key #_main
+	..
+	inside_self: ..
+	: print object_inside @chest @chest
+	..
+	count_drawer: ..
+	: print object_count @drawer
+	..
+	children_drawer:
+	: object_children_print @drawer
+	empty_gem:
+	: object_children_print @gem
+	iter_drawer:
+	%item object_children @drawer
+		item: $item
+
+! pouch_test
+	: player_take @pouch
+	: object_move @coin @pouch
+	coin_in_inv: ..
+	: print object_inside @coin "_inventory"
+	..
+	has_coin: ..
+	: print player_has @coin
+	..
+	parent_coin: ..
+	: print object_parent @coin
+	..
+
+! count_test
+	: player_take @gem
+	: player_take @gem
+	inv_two:
+	: player_inventory_print
+
+! drop_all_test
+	: player_drop @gem
+	inv_before_drop:
+	: player_inventory_print
+	drop_iter:
+	%item player_inventory
+		dropping $item
+		: player_drop $item
+	inv_after_drop:
+	: player_inventory_print
+	has_coin_after: ..
+	: print player_has @coin
+	..
+
+! cycle_test
+	: object_move @chest @drawer
+	drawer_parent_after: ..
+	: print object_parent @drawer
+	..
+
+! restart_test
+	: reset

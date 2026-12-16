@@ -1,0 +1,4 @@
+$ my_var 123
+! check_syntax
+    : print $my_var
+

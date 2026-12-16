@@ -1,0 +1,11 @@
+^ heal
+    ; set $hp + $hp
+    HEALED: $hp
+^ greet
+    GLOBAL_GREET
+^ run_cb
+    ; set &fn
+    ? exists &fn
+        ; call &fn
+    ~
+        NO_CB

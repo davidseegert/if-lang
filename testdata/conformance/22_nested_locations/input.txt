@@ -1,0 +1,12 @@
+examine key
+take key
+open chest
+examine key
+inspect
+take key
+pouch_test
+count_test
+drop_all_test
+cycle_test
+restart_test
+inspect

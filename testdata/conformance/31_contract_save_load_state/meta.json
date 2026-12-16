@@ -1,0 +1,20 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "Hall",
+    "S=10/L=1",
+    "false",
+    "#hall",
+    "SAVED",
+    "MUTATED",
+    "S=60/L=9",
+    "true",
+    "@chest",
+    "S=10/L=1",
+    "false",
+    "#hall",
+    "S=10/L=1",
+    "false",
+    "#hall"
+  ]
+}

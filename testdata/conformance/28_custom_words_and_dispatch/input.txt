@@ -1,0 +1,6 @@
+calls
+open iron door
+ask innkeeper keys
+ask rock keys
+refs
+quit

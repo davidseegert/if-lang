@@ -1,0 +1,23 @@
+! look
+	LOOK_SCENE
+
+! oeffne
+	OPEN_WHAT
+
+! put <object$item> in <object$box>
+	PUT_IN $item $box
+
+! greet <word$who>
+	GREET: $who
+
+! measure <number$val>
+	MEASURED: $val
+
+! read <word$w>
+	WORD: $w
+
+! say <text$msg>
+	SAY: $msg
+
+! quit
+	: quit

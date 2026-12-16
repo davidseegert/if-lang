@@ -1,0 +1,4 @@
+$ _prompt "> "
+$ _start_room "#_main"
+$ _language "EN"
+$ _message_current_room "ROOM: $_room_name .. ."

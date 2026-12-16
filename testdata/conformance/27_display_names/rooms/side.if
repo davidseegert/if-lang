@@ -1,0 +1,4 @@
+Side room.
+$ _name "Side Room"
+! leave
+    : goto #_main

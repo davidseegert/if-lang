@@ -1,0 +1,4 @@
+@ parent < grandparent
+    $ tier "PARENT"
+    $ p_only "PARENT_ONLY"
+    & inherited_temp "TEMP_FROM_PARENT"

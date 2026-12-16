@@ -1,0 +1,16 @@
+@ lantern, brass
+@ torch, brass
+    A brass lantern.
+    $ lit 0
+
+    ! use
+        : player_use $_object
+        LIT_LANTERN
+
+    ! makelit
+        : set @torch$lit 1
+        LIT_SET
+
+    ! drop
+        : player_drop $_object
+        DROPPED_LANTERN

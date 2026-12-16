@@ -1,0 +1,12 @@
+BoundsStart
+
+! check
+  : set &hi + 32767 1
+  : set &lo - -32768 1
+  : set &a abs -42
+  : set &mn min -10 5
+  : set &mx max -10 5
+  HI= .. &hi .. |LO= .. &lo .. |ABS= .. &a .. |MIN= .. &mn .. |MAX= .. &mx
+
+! quit
+  : quit

@@ -1,0 +1,13 @@
+$ room_var 100
+@ box
+    $ box_var 200
+    ! check_local
+        : print $box_var
+    ! check_parent
+        : print #scope_room$room_var
+    ! set_local
+        : set $box_var 300
+        : print $box_var
+! check_room_local
+    : print $room_var
+
