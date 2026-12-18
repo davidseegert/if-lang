@@ -472,3 +472,24 @@ func TestGlulxSysInputCaseAndReadOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestGlulxTargetFlags(t *testing.T) {
+	dir := writeTestProject(t, map[string]string{
+		"config.if": "$ _prompt \"> \"\n$ _start_room \"#_main\"\n",
+		"rooms/_main.if": `Target room.
+! flags
+    GO= $_go JS= $_js C= $_c Z= $_z GLULX= $_glulx MUD= $_mud
+! quit
+    : quit
+`,
+	})
+	res, err := Compile(CompileOptions{GameDir: dir})
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	out := runTestGlulxVM(t, res.StoryBytes, []string{"flags", "quit"})
+	want := "GO= false JS= false C= false Z= false GLULX= true MUD= false"
+	if !strings.Contains(out, want) {
+		t.Fatalf("expected Glulx target flags %q, got:\n%s", want, out)
+	}
+}

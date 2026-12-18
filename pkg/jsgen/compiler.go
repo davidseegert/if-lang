@@ -2,7 +2,6 @@ package jsgen
 
 import (
 	"fmt"
-	"hash/fnv"
 	"io"
 	"os"
 	"path/filepath"
@@ -67,6 +66,11 @@ const (
 	sysName       = 8
 	sysRoomName   = 9
 	sysObjectName = 10
+	sysGo         = 11
+	sysJS         = 12
+	sysC          = 13
+	sysZ          = 14
+	sysGlulx      = 15
 )
 
 const (
@@ -313,7 +317,7 @@ func Compile(opts CompileOptions) (*CompileResult, error) {
 	var htmlSrc string
 	if opts.HTMLPath != "" {
 		var err error
-		htmlSrc, err = buildHTMLPlayer(jsSrc, opts)
+		htmlSrc, err = buildHTMLPlayer(jsSrc, opts, ir.EffectiveGameID(c.proj))
 		if err != nil {
 			return nil, err
 		}
@@ -339,7 +343,7 @@ func Compile(opts CompileOptions) (*CompileResult, error) {
 	}, nil
 }
 
-func buildHTMLPlayer(jsSrc string, opts CompileOptions) (string, error) {
+func buildHTMLPlayer(jsSrc string, opts CompileOptions, gameID string) (string, error) {
 	shellHTML, err := web.ReadShellHTML()
 	if err != nil {
 		return "", fmt.Errorf("read shell html: %w", err)
@@ -350,6 +354,9 @@ func buildHTMLPlayer(jsSrc string, opts CompileOptions) (string, error) {
 	}
 
 	var scripts strings.Builder
+	if gameID != "" {
+		scripts.WriteString("<script>window.IF_GAME_ID = \"" + htmlAttrEscape(gameID) + "\";</script>\n    ")
+	}
 	if opts.BundleHTML || opts.OutputPath == "" {
 		scripts.WriteString("<script>\n")
 		scripts.WriteString(escapeInlineScript(jsSrc))
@@ -400,31 +407,8 @@ func htmlAttrEscape(s string) string {
 }
 
 func computeGameID(gameDir string, proj *ir.GameProject) string {
-	base := proj.Config["_title"]
-	if base == "" {
-		base = filepath.Base(gameDir)
-	}
-	var clean strings.Builder
-	for _, r := range strings.ToLower(base) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-			clean.WriteRune(r)
-		} else if r == '_' || r == '-' || r == ' ' {
-			clean.WriteByte('_')
-		}
-	}
-	prefix := strings.Trim(clean.String(), "_")
-	if prefix == "" {
-		prefix = "if"
-	}
-	if len(prefix) > 20 {
-		prefix = prefix[:20]
-	}
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(base))
-	for _, r := range proj.RoomOrder {
-		_, _ = h.Write([]byte(r))
-	}
-	return fmt.Sprintf("%s_%08x", prefix, h.Sum32())
+	_ = gameDir
+	return ir.EffectiveGameID(proj)
 }
 
 func (c *compiler) warnOnce(key, msg string) {
@@ -742,6 +726,9 @@ func (c *compiler) collectAll() {
 		if wb.ObjName != "" {
 			oid = c.internObjName(wb.ObjName)
 		}
+		for _, p := range wb.Params {
+			c.internTempSlot(p.VarName)
+		}
 		c.collectFromNodes(rid, oid, wb.Body)
 	}
 	for _, cb := range c.proj.Callbacks {
@@ -985,7 +972,7 @@ func (c *compiler) collectVarToken(roomID, objNameID int, tok string) {
 		c.internTempSlot(tok)
 		return
 	}
-	if tok == "$_mud" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" {
+	if tok == "$_mud" || tok == "$_go" || tok == "$_js" || tok == "$_c" || tok == "$_z" || tok == "$_glulx" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" {
 		return
 	}
 	if strings.HasSuffix(tok, "$_name") {
@@ -1348,7 +1335,7 @@ func (c *compiler) compileGuards(roomID, objNameID int, guards []ir.GuardBranch)
 		return -1
 	}
 	id := c.allocFunc()
-	b := &fnBuilder{c: c}
+	b := &fnBuilder{c: c, ins: [][]any{}}
 	for _, g := range guards {
 		for _, pf := range g.PriorFalse {
 			b.emitTokens(roomID, objNameID, pf)
@@ -1370,7 +1357,7 @@ func (c *compiler) compileFunction(roomID, objNameID int, nodes []ir.Node) int {
 }
 
 func (c *compiler) compileFunctionInto(id, roomID, objNameID int, nodes []ir.Node) {
-	b := &fnBuilder{c: c}
+	b := &fnBuilder{c: c, ins: [][]any{}}
 	b.emitNodes(roomID, objNameID, nodes)
 	c.funcs[id] = b.ins
 }
@@ -1530,7 +1517,7 @@ func (b *fnBuilder) emitNodes(roomID, objNameID int, nodes []ir.Node) {
 				condFn := -1
 				if len(opt.CondTokens) > 0 {
 					condFn = b.c.allocFunc()
-					cb := &fnBuilder{c: b.c}
+					cb := &fnBuilder{c: b.c, ins: [][]any{}}
 					cb.emitTokens(roomID, objNameID, opt.CondTokens)
 					b.c.funcs[condFn] = cb.ins
 				}
@@ -1622,7 +1609,7 @@ func (b *fnBuilder) emitWord(roomID, objNameID int, word string) {
 	case "goto", "look", "reset", "quit", "save", "load",
 		"stack", "stack_size", "dup", "drop", "swap", "over", "print",
 		"not", "and", "or", "and_all", "or_all", "and_n", "or_n",
-		"+", "-", "*", "/", "mod", "min", "max", "floor", "abs", "random", "pick",
+		"+", "-", "*", "/", "mod", "min", "max", "floor", "abs", "time_ms", "random", "pick",
 		"str_concat", "str_contains", "str_len", "str_lower", "str_upper",
 		"str_trim", "str_starts_with", "str_ends_with", "str_split", "to_number",
 		"=", "!=", ">", "<", ">=", "<=",
@@ -1719,6 +1706,26 @@ func (b *fnBuilder) emitPushVarRef(roomID, objNameID int, tok string) {
 	}
 	if tok == "$_mud" {
 		b.emit(opPushRef, tySysVar, sysMud<<16)
+		return
+	}
+	if tok == "$_go" {
+		b.emit(opPushRef, tySysVar, sysGo<<16)
+		return
+	}
+	if tok == "$_js" {
+		b.emit(opPushRef, tySysVar, sysJS<<16)
+		return
+	}
+	if tok == "$_c" {
+		b.emit(opPushRef, tySysVar, sysC<<16)
+		return
+	}
+	if tok == "$_z" {
+		b.emit(opPushRef, tySysVar, sysZ<<16)
+		return
+	}
+	if tok == "$_glulx" {
+		b.emit(opPushRef, tySysVar, sysGlulx<<16)
 		return
 	}
 	if tok == "$_room" {

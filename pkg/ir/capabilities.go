@@ -83,10 +83,16 @@ func ValidateForTarget(proj *GameProject, caps TargetCaps) []TargetWarning {
 			// Unsupported built-in word (e.g. mud_* on non-MUD targets)
 			if spec, ok := langspec.WordByName(tok); ok {
 				if reason, unsup := spec.Unsupported[caps.Target]; unsup && !caps.MUD {
+					keyPrefix := "unsupported_word_"
+					label := "Word"
+					if strings.HasPrefix(tok, "mud_") {
+						keyPrefix = "mud_word_"
+						label = "MUD word"
+					}
 					add(TargetWarning{
-						Key:     "mud_word_" + tok,
+						Key:     keyPrefix + tok,
 						Code:    "unsupported-word",
-						Message: fmt.Sprintf("MUD word %q is not supported in %s (%s)", tok, caps.Name, reason),
+						Message: fmt.Sprintf("%s %q is not supported in %s (%s)", label, tok, caps.Name, reason),
 						Token:   tok,
 						Span:    span,
 					})
@@ -176,12 +182,30 @@ func ValidateForTarget(proj *GameProject, caps TargetCaps) []TargetWarning {
 		}
 	}
 
+	checkWordParams := func(params []WordParam, wordName string) {
+		if caps.Floats {
+			return
+		}
+		for _, p := range params {
+			if p.Type == WordParamFloat {
+				add(TargetWarning{
+					Key:     "word_param_float_" + wordName + "_" + p.VarName,
+					Code:    "unsupported-float-param",
+					Message: fmt.Sprintf("float parameter %q on word %q allows integers only (%s has no floating-point support)", p.Raw, wordName, caps.Name),
+					Token:   p.Raw,
+					Span:    p.Span,
+				})
+			}
+		}
+	}
+
 	walkObj := func(obj *ObjectDef) {
 		walkNodes(obj.Body)
 		for _, cmd := range obj.Commands {
 			walkNodes(cmd.Body)
 		}
 		for _, wn := range obj.WordOrder {
+			checkWordParams(obj.WordParams[wn], wn)
 			walkNodes(obj.Words[wn])
 		}
 	}
@@ -195,6 +219,7 @@ func ValidateForTarget(proj *GameProject, caps TargetCaps) []TargetWarning {
 			walkNodes(cmd.Body)
 		}
 		for _, wn := range r.WordOrder {
+			checkWordParams(r.WordParams[wn], wn)
 			walkNodes(r.Words[wn])
 		}
 		for i := range r.Objects {
@@ -208,6 +233,7 @@ func ValidateForTarget(proj *GameProject, caps TargetCaps) []TargetWarning {
 		walkNodes(cmd.Body)
 	}
 	for _, wn := range proj.CustomWordOrder {
+		checkWordParams(proj.CustomWordParams[wn], wn)
 		walkNodes(proj.CustomWords[wn])
 	}
 	var cbNames []string

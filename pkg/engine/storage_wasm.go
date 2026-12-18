@@ -9,17 +9,48 @@ import (
 )
 
 // WasmStorage implements Storage using browser localStorage.
-// File paths are mapped to localStorage keys with a prefix to avoid collisions.
-const wasmStoragePrefix = "if:"
+// File paths are mapped to localStorage keys under the game's id namespace:
+//
+//	if:<id>:<path>
+//
+// This keeps multiple games hosted on the same origin isolated.
+const wasmStorageBasePrefix = "if:"
 
-type WasmStorage struct{}
+type WasmStorage struct {
+	namespace string
+}
 
-func NewWasmStorage() *WasmStorage {
-	return &WasmStorage{}
+func NewWasmStorage(namespace ...string) *WasmStorage {
+	s := &WasmStorage{}
+	if len(namespace) > 0 {
+		s.SetNamespace(namespace[0])
+	}
+	return s
+}
+
+// SetNamespace scopes all keys to the game's $ _id. It also exposes the id to
+// the JS player page and clears only this id's sessionStorage keys.
+func (s *WasmStorage) SetNamespace(id string) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return
+	}
+	s.namespace = id
+	js.Global().Set("IF_GAME_ID", id)
+	shell := js.Global().Get("IFShell")
+	if shell.Type() == js.TypeObject {
+		fn := shell.Get("clearSessionStorage")
+		if fn.Type() == js.TypeFunction {
+			fn.Invoke(id)
+		}
+	}
 }
 
 func (s *WasmStorage) toKey(path string) string {
-	return wasmStoragePrefix + path
+	if s.namespace == "" {
+		return wasmStorageBasePrefix + path
+	}
+	return wasmStorageBasePrefix + s.namespace + ":" + path
 }
 
 func (s *WasmStorage) Read(path string) ([]byte, error) {
@@ -68,11 +99,12 @@ func (s *WasmStorage) ListByPrefix(prefix string) []string {
 	length := storage.Get("length").Int()
 
 	var matches []string
+	keyPrefix := s.toKey("")
 	for i := 0; i < length; i++ {
 		key := storage.Call("key", i).String()
 		if strings.HasPrefix(key, fullPrefix) {
 			// Strip the storage prefix to return the original path
-			matches = append(matches, strings.TrimPrefix(key, wasmStoragePrefix))
+			matches = append(matches, strings.TrimPrefix(key, keyPrefix))
 		}
 	}
 	return matches

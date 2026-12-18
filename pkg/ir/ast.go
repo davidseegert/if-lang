@@ -138,7 +138,9 @@ type ObjectDef struct {
 	Variables     map[string]string
 	TempVariables map[string]string
 	Commands      []CommandDef
-	Words         map[string][]Node // lowercase word name -> body
+	Words         map[string][]Node      // lowercase word name -> body
+	WordParams    map[string][]WordParam // lowercase word name -> declared input params
+	WordVariadic  map[string]bool        // lowercase word name -> trailing '...' variadic flag
 	WordOrder     []string
 	IsGlobal      bool
 	RoomName      string // empty for global objects in objects/*.if
@@ -153,7 +155,9 @@ type RoomDef struct {
 	Variables     map[string]string
 	TempVariables map[string]string
 	Commands      []CommandDef
-	Words         map[string][]Node // lowercase word name -> body (excluding _enter/_exit)
+	Words         map[string][]Node      // lowercase word name -> body (excluding _enter/_exit)
+	WordParams    map[string][]WordParam // lowercase word name -> declared input params
+	WordVariadic  map[string]bool        // lowercase word name -> trailing '...' variadic flag
 	WordOrder     []string
 	Objects       []ObjectDef
 }
@@ -188,11 +192,13 @@ type GameProject struct {
 	RoomOrder          []string
 	GlobalObjects      map[string]*ObjectDef // lowercase primary name -> ObjectDef
 	GlobalObjOrder     []string
-	ObjectAliases      map[string]string // lowercase alias primary -> lowercase canonical primary (stacked @ headers)
-	GlobalCommands     []CommandDef      // ordered: commands.if first, then commands/*.if by specificity
-	MessageHandlers    map[string][]Node // _message_* config key -> parsed body
-	ObjectCommandWords []string          // canonical first words of all non-_ commands defined on objects
-	CustomWords        map[string][]Node // lowercase global word name -> body
+	ObjectAliases      map[string]string      // lowercase alias primary -> lowercase canonical primary (stacked @ headers)
+	GlobalCommands     []CommandDef           // ordered: commands.if first, then commands/*.if by specificity
+	MessageHandlers    map[string][]Node      // _message_* config key -> parsed body
+	ObjectCommandWords []string               // canonical first words of all non-_ commands defined on objects
+	CustomWords        map[string][]Node      // lowercase global word name -> body
+	CustomWordParams   map[string][]WordParam // lowercase global word name -> declared input params
+	CustomWordVariadic map[string]bool        // lowercase global word name -> trailing '...' variadic flag
 	CustomWordOrder    []string
 	Callbacks          map[string][]Node // snake_case callback name -> body
 	Language           string

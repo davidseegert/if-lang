@@ -1,0 +1,30 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "HEALED: 15",
+    "SUB: 7",
+    "MUL: 30",
+    "PAIR: 20",
+    "FACT: 120",
+    "EARLY_NEG: 0",
+    "EARLY_POS: 15",
+    "OUTER_A: 999",
+    "STR: 4",
+    "BOOL: false",
+    "ROOM: other",
+    "OBJ: brass key",
+    "WORD: 12",
+    "MULTI: 0",
+    "141",
+    "FRAME_SZ: 0",
+    "VSUM: 10",
+    "WSUM: 90",
+    "WSUM0: 0",
+    "MHEAD: cnt:15",
+    "CNT0: 0",
+    "CNT3: 3",
+    "SHAD: 1009",
+    "OUTER_A2: 999",
+    "VNEST: 21"
+  ]
+}

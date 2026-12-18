@@ -1,0 +1,52 @@
+MainRoom
+@ brass_key
+    A brass key.
+! run
+    & a 999
+    : heal 5
+    SUB: ..
+    : print sub_pair 10 3
+    MUL: ..
+    : print * double 5 3
+    PAIR: ..
+    : print + pair_sum 10 4
+    FACT: ..
+    : print fact 5
+    EARLY_NEG: ..
+    : print early_check -5
+    EARLY_POS: ..
+    : print early_check 5
+    OUTER_A: &a
+    STR: ..
+    : print typed_str "abcd"
+    BOOL: ..
+    : print typed_bool true
+    ROOM: ..
+    : print typed_room #other
+    OBJ: ..
+    : print typed_obj @brass_key
+    WORD: ..
+    : print typed_word ~double 6
+    MULTI: ..
+    : print + stack_isolated_test
+    FRAME_SZ: ..
+    : print check_stack
+    VSUM: ..
+    : print sum 1 2 3 4
+    WSUM: ..
+    : print weighted_sum 10 2 3 4
+    WSUM0: ..
+    : print weighted_sum 10
+    MHEAD: ..
+    : print multi_head "cnt:" 5 1 2 3
+    CNT0: ..
+    : print count_all
+    CNT3: ..
+    : print count_all 7 8 9
+    SHAD: ..
+    : print shadow_rest 10 &a
+    OUTER_A2: &a
+    VNEST: ..
+    : print * inner_v_caller 4 3
+! quit
+    : quit

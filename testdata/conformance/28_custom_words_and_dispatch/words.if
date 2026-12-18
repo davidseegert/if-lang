@@ -1,11 +1,10 @@
-^ heal
-    ; set $hp + $hp
+^ heal &amount
+    : set $hp + $hp &amount
     HEALED: $hp
 ^ greet
     GLOBAL_GREET
-^ run_cb
-    ; set &fn
+^ run_cb &fn
     ? exists &fn
-        ; call &fn
+        : call &fn
     ~
         NO_CB

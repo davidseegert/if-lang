@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"seegert.org/interactive-fiction/pkg/ir"
 )
 
 const GlobalSalt = "interactive-fiction-global-salt-v1" // In a real app this would be in env or config file
@@ -160,9 +162,28 @@ func (e *Engine) loadConfigCache() {
 		}
 	}
 
+	if id := ir.SanitizeGameID(cache["_id"]); id != "" {
+		cache["_id"] = id
+	} else {
+		title := strings.TrimSpace(cache["_title"])
+		if title == "" {
+			title = filepath.Base(filepath.Clean(e.GameDir))
+		}
+		cache["_id"] = ir.FallbackGameID(title, cache["_language"], cache["_start_room"])
+	}
+
 	e.mu.Lock()
 	e.configCache = cache
 	e.mu.Unlock()
+	if setter, ok := e.Storage.(interface{ SetNamespace(string) }); ok {
+		setter.SetNamespace(cache["_id"])
+	}
+}
+
+// GameID returns the resolved game identity ($ _id), falling back to a stable
+// short hash if the project did not configure one.
+func (e *Engine) GameID() string {
+	return e.GetConfig("_id", "")
 }
 
 func (e *Engine) GetConfig(key string, defaultValue string) string {

@@ -19,7 +19,7 @@ import (
 func Run(args []string) {
 	flags := flag.NewFlagSet("encrypt", flag.ExitOnError)
 	output := flags.String("output", "assets.blob", "Output file for encrypted blob")
-	inputDir := flags.String("input", "data", "Input directory to encrypt")
+	inputDir := flags.String("input", "data", "Input game data directory (only engine-readable story files are packaged)")
 	flags.Parse(args)
 
 	// 1. Create a temp file to hold the ZIP data
@@ -80,6 +80,85 @@ func Run(args []string) {
 	fmt.Printf("Successfully created encrypted blob: %s\n", *output)
 }
 
+// Story payload whitelist. Only files the engine can read from GameFS belong
+// in the encrypted archive. Host-facing assets (data/server), save state,
+// test fixtures, build outputs, and editor/OS metadata are intentionally
+// excluded.
+var storyRootFiles = map[string]bool{
+	"config.if":    true,
+	"variables.if": true,
+	"aliases.if":   true,
+	"ignore.if":    true,
+	"commands.if":  true,
+	"words.if":     true,
+	"objects.if":   true,
+}
+
+var storyRootDirs = map[string]bool{
+	"rooms":    true,
+	"objects":  true,
+	"commands": true,
+	"words":    true,
+	"aliases":  true,
+	"ignore":   true,
+	"config":   true,
+	"ai":       true,
+}
+
+// IsStoryPath reports whether rel (relative to the game data directory)
+// is an engine-readable story file that should be packaged.
+func IsStoryPath(rel string) bool {
+	clean, ok := cleanStoryRel(rel)
+	if !ok {
+		return false
+	}
+	parts := strings.Split(clean, "/")
+	if len(parts) == 1 {
+		return storyRootFiles[parts[0]]
+	}
+
+	switch parts[0] {
+	case "rooms":
+		// Room files are discovered recursively.
+		return len(parts) >= 2 && strings.HasSuffix(parts[len(parts)-1], ".if")
+	case "objects", "commands", "words", "aliases", "ignore", "config":
+		// These folders are read non-recursively.
+		return len(parts) == 2 && strings.HasSuffix(parts[1], ".if")
+	case "ai":
+		return clean == "ai/prompt.if"
+	default:
+		return false
+	}
+}
+
+func isStoryDir(rel string) bool {
+	clean, ok := cleanStoryRel(rel)
+	if !ok {
+		return false
+	}
+	parts := strings.Split(clean, "/")
+	if len(parts) == 1 {
+		return storyRootDirs[parts[0]]
+	}
+	return parts[0] == "rooms"
+}
+
+func cleanStoryRel(rel string) (string, bool) {
+	if rel == "" {
+		return "", false
+	}
+	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(rel)))
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
+		return "", false
+	}
+	for _, part := range strings.Split(clean, "/") {
+		if part == "" || strings.HasPrefix(part, ".") {
+			return "", false
+		}
+	}
+	return clean, true
+}
+
 func zipDirectory(source string, writer io.Writer) error {
 	zipWriter := zip.NewWriter(writer)
 	defer zipWriter.Close()
@@ -94,51 +173,49 @@ func zipDirectory(source string, writer io.Writer) error {
 			return nil
 		}
 
-		// Skip hidden files/directories (starting with .)
-		if strings.HasPrefix(filepath.Base(path), ".") {
-			if info.IsDir() {
+		relPath, err := filepath.Rel(source, path)
+		if err != nil {
+			return err
+		}
+		relSlash := filepath.ToSlash(relPath)
+
+		if info.IsDir() {
+			if !isStoryDir(relSlash) {
 				return filepath.SkipDir
 			}
-			return nil
+		} else {
+			if !info.Mode().IsRegular() || !IsStoryPath(relSlash) {
+				return nil
+			}
 		}
 
 		header, err := zip.FileInfoHeader(info)
 		if err != nil {
 			return err
 		}
-
-		// Make sure the path is relative to the source
-		relPath, err := filepath.Rel(source, path)
-		if err != nil {
-			return err
-		}
-
-		// Normalize paths to forward slashes for ZIP
-		header.Name = filepath.ToSlash(relPath)
-
-		fmt.Printf("Zipping: %s\n", header.Name)
-
+		header.Name = relSlash
 		if info.IsDir() {
 			header.Name += "/"
 		} else {
 			header.Method = zip.Deflate
 		}
 
+		fmt.Printf("Zipping: %s\n", header.Name)
+
 		w, err := zipWriter.CreateHeader(header)
 		if err != nil {
 			return err
 		}
-
 		if !info.IsDir() {
 			f, err := os.Open(path)
 			if err != nil {
 				return err
 			}
 			defer f.Close()
-			_, err = io.Copy(w, f)
-			return err
+			if _, err := io.Copy(w, f); err != nil {
+				return err
+			}
 		}
-
 		return nil
 	})
 }

@@ -1,0 +1,13 @@
+Clock room.
+! run
+    : set &t0 time_ms
+    : set &t1 time_ms
+    ? = &t0 -1
+        ? = &t1 -1
+            TIME_OK
+    ~
+        ? >= &t1 &t0
+            TIME_OK
+    TIME_DONE
+! quit
+    : quit

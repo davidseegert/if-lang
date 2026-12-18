@@ -1,0 +1,20 @@
+Target flags room.
+! run
+    : set &n 0
+    ? $_go
+        : set &n + &n 1
+    ? $_js
+        : set &n + &n 1
+    ? $_c
+        : set &n + &n 1
+    ? $_z
+        : set &n + &n 1
+    ? $_glulx
+        : set &n + &n 1
+    ? $_mud
+        : set &n + &n 1
+    ? = &n 1
+        TARGET_OK
+    TARGET_DONE
+! quit
+    : quit

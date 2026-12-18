@@ -3,6 +3,8 @@ package engine
 import (
 	"path/filepath"
 	"strings"
+
+	"seegert.org/interactive-fiction/pkg/ir"
 )
 
 type room struct {
@@ -554,18 +556,17 @@ func (e *Engine) loadFileAbstractionInternal(fileContent string, roomName string
 		}
 
 		if strings.HasPrefix(words[0].Value, "^") {
-			wordName := ""
-			if words[0].Value == "^" {
-				if len(words) >= 2 {
-					wordName = words[1].Value
-				}
-			} else {
-				wordName = words[0].Value[1:]
+			tokValues := make([]string, len(words))
+			for ti, tok := range words {
+				tokValues[ti] = tok.Value
 			}
+			wordName, params, variadic, _, _ := ir.ParseWordHeader(tokValues)
 			if wordName != "" {
 				low := strings.ToLower(wordName)
 				wd := wordDef{
 					Name:        low,
+					Params:      params,
+					Variadic:    variadic,
 					Line:        i,
 					Indentation: indentation,
 				}

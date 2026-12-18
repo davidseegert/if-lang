@@ -61,6 +61,11 @@ const (
 	sysName       = 8
 	sysRoomName   = 9
 	sysObjectName = 10
+	sysGo         = 11
+	sysJS         = 12
+	sysC          = 13
+	sysZ          = 14
+	sysGlulx      = 15
 )
 
 type varScopeSpec struct {
@@ -587,6 +592,9 @@ func (c *compiler) collectAll() {
 		if wb.ObjName != "" {
 			oid = c.internObjName(wb.ObjName)
 		}
+		for _, p := range wb.Params {
+			c.internTempSlot(p.VarName)
+		}
 		c.collectFromNodes(rid, oid, wb.Body)
 	}
 	for _, cb := range c.proj.Callbacks {
@@ -834,7 +842,7 @@ func (c *compiler) collectVarToken(roomID, objNameID int, tok string) {
 		c.internTempSlot(tok)
 		return
 	}
-	if tok == "$_mud" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" {
+	if tok == "$_mud" || tok == "$_go" || tok == "$_js" || tok == "$_c" || tok == "$_z" || tok == "$_glulx" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" {
 		return
 	}
 	if strings.HasSuffix(tok, "$_name") {
@@ -1277,7 +1285,7 @@ func (c *compiler) emitNodes(b *strings.Builder, indent string, roomID, objNameI
 
 		case ir.ScriptNode:
 			if x.ClearStack {
-				b.WriteString(indent + "g_sp = 0;\n")
+				b.WriteString(indent + "g_sp = g_stack_base;\n")
 			}
 			c.emitTokens(b, indent, roomID, objNameID, x.Tokens)
 
@@ -1370,7 +1378,7 @@ func (c *compiler) emitNodes(b *strings.Builder, indent string, roomID, objNameI
 			if x.Prompt != nil {
 				c.emitNodes(b, indent, roomID, objNameID, []ir.Node{*x.Prompt})
 			}
-			b.WriteString(indent + "g_sp = 0;\n")
+			b.WriteString(indent + "g_sp = g_stack_base;\n")
 			switch x.Spec.Type {
 			case "text":
 				b.WriteString(indent + "rt_word_input();\n")
@@ -1421,9 +1429,9 @@ func (c *compiler) emitNodes(b *strings.Builder, indent string, roomID, objNameI
 					c.fnDecls.WriteString("int " + condFn + "(void);\n")
 					var cb strings.Builder
 					cb.WriteString("int " + condFn + "(void) {\n")
-					cb.WriteString("    int saved_sp = g_sp;\n    int res;\n    g_sp = 0;\n")
+					cb.WriteString("    int saved_sp = g_sp;\n    int saved_base = g_stack_base;\n    int res;\n    g_stack_base = g_sp;\n")
 					c.emitTokens(&cb, "    ", roomID, objNameID, opt.CondTokens)
-					cb.WriteString("    res = rt_pop_bool();\n    g_sp = saved_sp;\n    return res;\n}\n\n")
+					cb.WriteString("    res = rt_pop_bool();\n    g_sp = saved_sp;\n    g_stack_base = saved_base;\n    return res;\n}\n\n")
 					c.fnDefs.WriteString(cb.String())
 				}
 				c.fnCounter++
@@ -1491,7 +1499,7 @@ func (c *compiler) emitWord(b *strings.Builder, indent string, roomID, objNameID
 	case "look":
 		b.WriteString(indent + "rt_word_look();\n")
 	case "stack_clear":
-		b.WriteString(indent + "g_sp = 0;\n")
+		b.WriteString(indent + "g_sp = g_stack_base;\n")
 	case "break":
 		if len(c.loopStack) > 0 {
 			top := c.loopStack[len(c.loopStack)-1]
@@ -1528,7 +1536,7 @@ func (c *compiler) emitWord(b *strings.Builder, indent string, roomID, objNameID
 	case "stack":
 		b.WriteString(indent + "rt_word_stack();\n")
 	case "stack_size":
-		b.WriteString(indent + "rt_push_num((double)g_sp);\n")
+		b.WriteString(indent + "rt_push_num((double)(g_sp - g_stack_base));\n")
 	case "dup":
 		b.WriteString(indent + "rt_word_dup();\n")
 	case "drop":
@@ -1571,6 +1579,8 @@ func (c *compiler) emitWord(b *strings.Builder, indent string, roomID, objNameID
 		b.WriteString(indent + "rt_word_floor();\n")
 	case "abs":
 		b.WriteString(indent + "rt_word_abs();\n")
+	case "time_ms":
+		b.WriteString(indent + "rt_word_time_ms();\n")
 	case "random":
 		b.WriteString(indent + "rt_word_random();\n")
 	case "pick":
@@ -1739,6 +1749,26 @@ func (c *compiler) emitPushVarRef(b *strings.Builder, indent string, roomID, obj
 	}
 	if tok == "$_mud" {
 		b.WriteString(fmt.Sprintf("%srt_push_ref(%d, %d);\n", indent, tySysVar, sysMud<<16))
+		return
+	}
+	if tok == "$_go" {
+		b.WriteString(fmt.Sprintf("%srt_push_ref(%d, %d);\n", indent, tySysVar, sysGo<<16))
+		return
+	}
+	if tok == "$_js" {
+		b.WriteString(fmt.Sprintf("%srt_push_ref(%d, %d);\n", indent, tySysVar, sysJS<<16))
+		return
+	}
+	if tok == "$_c" {
+		b.WriteString(fmt.Sprintf("%srt_push_ref(%d, %d);\n", indent, tySysVar, sysC<<16))
+		return
+	}
+	if tok == "$_z" {
+		b.WriteString(fmt.Sprintf("%srt_push_ref(%d, %d);\n", indent, tySysVar, sysZ<<16))
+		return
+	}
+	if tok == "$_glulx" {
+		b.WriteString(fmt.Sprintf("%srt_push_ref(%d, %d);\n", indent, tySysVar, sysGlulx<<16))
 		return
 	}
 	if tok == "$_room" {

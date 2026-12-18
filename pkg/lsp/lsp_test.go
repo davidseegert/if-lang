@@ -29,6 +29,9 @@ func TestLSPWorkflow(t *testing.T) {
 	kitchenPath := filepath.Join(roomsDir, "kitchen.if")
 	_ = os.WriteFile(kitchenPath, []byte("A warm kitchen.\n@ Key\n    A brass key.\n"), 0644)
 
+	wordsPath := filepath.Join(wordsDir, "heal.if")
+	_ = os.WriteFile(wordsPath, []byte("^ heal <number&amount>\n    : print &amount\n^ sum_all &head ...\n    : print &head\n"), 0644)
+
 	hallPath := filepath.Join(roomsDir, "hall.if")
 	hallText := strings.Join([]string{
 		"The grand hall.",
@@ -39,6 +42,9 @@ func TestLSPWorkflow(t *testing.T) {
 		"! north",
 		"    : goto #kitchen",
 		"    : goto #missing_room",
+		"! cast",
+		"    : heal 5",
+		"    : sum_all 1 2",
 	}, "\n")
 	_ = os.WriteFile(hallPath, []byte(hallText), 0644)
 
@@ -113,6 +119,28 @@ func TestLSPWorkflow(t *testing.T) {
 		},
 	})
 
+	// 6.5 hover on custom word `heal`
+	sendRPC(t, &inBuf, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      7,
+		"method":  "textDocument/hover",
+		"params": map[string]any{
+			"textDocument": map[string]any{"uri": hallURI},
+			"position":     map[string]any{"line": 9, "character": 7},
+		},
+	})
+
+	// 6.6 hover on variadic custom word `sum_all`
+	sendRPC(t, &inBuf, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      8,
+		"method":  "textDocument/hover",
+		"params": map[string]any{
+			"textDocument": map[string]any{"uri": hallURI},
+			"position":     map[string]any{"line": 10, "character": 7},
+		},
+	})
+
 	// 7. shutdown & exit
 	sendRPC(t, &inBuf, map[string]any{
 		"jsonrpc": "2.0",
@@ -136,6 +164,8 @@ func TestLSPWorkflow(t *testing.T) {
 	gotHover := false
 	gotDefinition := false
 	gotSymbols := false
+	gotCustomWordHover := false
+	gotVariadicHover := false
 
 	for {
 		raw, err := outTransport.ReadMessage()
@@ -187,6 +217,18 @@ func TestLSPWorkflow(t *testing.T) {
 			if len(syms) >= 2 && syms[0].Name == "Lamp" && len(syms[0].Children) == 1 {
 				gotSymbols = true
 			}
+		case 7: // custom word hover
+			var h Hover
+			_ = json.Unmarshal(env.Result, &h)
+			if strings.Contains(h.Contents.Value, "^ heal <number&amount>") {
+				gotCustomWordHover = true
+			}
+		case 8: // variadic custom word hover
+			var h Hover
+			_ = json.Unmarshal(env.Result, &h)
+			if strings.Contains(h.Contents.Value, "^ sum_all &head ...") {
+				gotVariadicHover = true
+			}
 		}
 	}
 
@@ -204,5 +246,11 @@ func TestLSPWorkflow(t *testing.T) {
 	}
 	if !gotSymbols {
 		t.Errorf("expected hierarchical document symbols")
+	}
+	if !gotCustomWordHover {
+		t.Errorf("expected custom word hover with parameter signature")
+	}
+	if !gotVariadicHover {
+		t.Errorf("expected variadic custom word hover with '...' signature")
 	}
 }

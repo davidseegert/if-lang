@@ -213,17 +213,19 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 	}
 
 	proj := &GameProject{
-		GameDir:         gameDir,
-		Config:          make(map[string]string),
-		GlobalVars:      make(map[string]string),
-		Aliases:         make(map[string]string),
-		IgnoreSet:       make(map[string]bool),
-		Rooms:           make(map[string]*RoomDef),
-		GlobalObjects:   make(map[string]*ObjectDef),
-		MessageHandlers: make(map[string][]Node),
-		CustomWords:     make(map[string][]Node),
-		Callbacks:       make(map[string][]Node),
-		Language:        "EN",
+		GameDir:            gameDir,
+		Config:             make(map[string]string),
+		GlobalVars:         make(map[string]string),
+		Aliases:            make(map[string]string),
+		IgnoreSet:          make(map[string]bool),
+		Rooms:              make(map[string]*RoomDef),
+		GlobalObjects:      make(map[string]*ObjectDef),
+		MessageHandlers:    make(map[string][]Node),
+		CustomWords:        make(map[string][]Node),
+		CustomWordParams:   make(map[string][]WordParam),
+		CustomWordVariadic: make(map[string]bool),
+		Callbacks:          make(map[string][]Node),
+		Language:           "EN",
 	}
 
 	// 1. Config: config.if and config/*.if
@@ -254,6 +256,10 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 	if lang, ok := proj.Config["_language"]; ok && lang != "" {
 		proj.Language = strings.ToUpper(strings.TrimSpace(lang))
 	}
+	// Resolve the project identity once so every target (Go engine, C, JS,
+	// Z-code, Glulx) sees the same effective $ _id: configured value or a
+	// stable short-hash fallback.
+	proj.Config["_id"] = EffectiveGameID(proj)
 
 	// 2. Global variables: variables.if
 	if content, err := readNormalizedFile(filepath.Join(gameDir, "variables.if")); err == nil {
@@ -446,7 +452,7 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 			proj.GlobalObjects[key] = &obj
 		}
 		if len(objs) == 0 && fallbackName != "" {
-			wMap, wOrder, err := collectWordMap(words, "object @"+fallbackName)
+			wMap, wParams, wVariadic, wOrder, err := collectWordMap(words, "object @"+fallbackName)
 			if err != nil {
 				return err
 			}
@@ -458,6 +464,8 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 				TempVariables: tempVars,
 				Commands:      cmds,
 				Words:         wMap,
+				WordParams:    wParams,
+				WordVariadic:  wVariadic,
 				WordOrder:     wOrder,
 				IsGlobal:      true,
 			}
@@ -551,6 +559,12 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 				return err
 			}
 			proj.CustomWords[low] = wd.Body
+			if len(wd.Params) > 0 {
+				proj.CustomWordParams[low] = wd.Params
+			}
+			if wd.Variadic {
+				proj.CustomWordVariadic[low] = true
+			}
 			proj.CustomWordOrder = append(proj.CustomWordOrder, low)
 		}
 		return nil
@@ -676,22 +690,30 @@ func filterSystemCommands(cmds []CommandDef) []CommandDef {
 	return out
 }
 
-func collectWordMap(words []WordDef, scopeDesc string) (map[string][]Node, []string, error) {
+func collectWordMap(words []WordDef, scopeDesc string) (map[string][]Node, map[string][]WordParam, map[string]bool, []string, error) {
 	if len(words) == 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
 	wMap := make(map[string][]Node, len(words))
+	wParams := make(map[string][]WordParam, len(words))
+	wVariadic := make(map[string]bool)
 	var order []string
 	seen := make(map[string]bool)
 	for _, wd := range words {
 		low := strings.ToLower(wd.Name)
 		if err := validateWordName(wd.Name, scopeDesc, seen); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 		wMap[low] = wd.Body
+		if len(wd.Params) > 0 {
+			wParams[low] = wd.Params
+		}
+		if wd.Variadic {
+			wVariadic[low] = true
+		}
 		order = append(order, low)
 	}
-	return wMap, order, nil
+	return wMap, wParams, wVariadic, order, nil
 }
 
 func validateObjectWords(obj *ObjectDef, scopeDesc string) error {
@@ -709,6 +731,8 @@ func parseRoomContent(roomName, content string, keepProtocol bool) (*RoomDef, er
 	body, vars, tempVars, cmds, objs, words := p.parseSection(0, true, true, true, nil)
 	var onEnter, onExit []Node
 	wMap := make(map[string][]Node)
+	wParams := make(map[string][]WordParam)
+	wVariadic := make(map[string]bool)
 	var wOrder []string
 	seen := make(map[string]bool)
 	for _, wd := range words {
@@ -725,6 +749,12 @@ func parseRoomContent(roomName, content string, keepProtocol bool) (*RoomDef, er
 			continue
 		}
 		wMap[low] = wd.Body
+		if len(wd.Params) > 0 {
+			wParams[low] = wd.Params
+		}
+		if wd.Variadic {
+			wVariadic[low] = true
+		}
 		wOrder = append(wOrder, low)
 	}
 	playerCmds := filterSystemCommands(cmds)
@@ -744,6 +774,8 @@ func parseRoomContent(roomName, content string, keepProtocol bool) (*RoomDef, er
 		TempVariables: tempVars,
 		Commands:      playerCmds,
 		Words:         wMap,
+		WordParams:    wParams,
+		WordVariadic:  wVariadic,
 		WordOrder:     wOrder,
 		Objects:       objs,
 	}, nil
@@ -1261,12 +1293,22 @@ func (p *fileParser) parseObjectBlock(headerIdx int, end int, headerLine string,
 	}
 
 	var wMap map[string][]Node
+	var wParams map[string][]WordParam
+	var wVariadic map[string]bool
 	var wOrder []string
 	if len(words) > 0 {
 		wMap = make(map[string][]Node, len(words))
+		wParams = make(map[string][]WordParam, len(words))
+		wVariadic = make(map[string]bool)
 		for _, wd := range words {
 			low := strings.ToLower(wd.Name)
 			wMap[low] = wd.Body
+			if len(wd.Params) > 0 {
+				wParams[low] = wd.Params
+			}
+			if wd.Variadic {
+				wVariadic[low] = true
+			}
 			wOrder = append(wOrder, low)
 		}
 	}
@@ -1286,20 +1328,17 @@ func (p *fileParser) parseObjectBlock(headerIdx int, end int, headerLine string,
 		TempVariables: tempVars,
 		Commands:      cmds,
 		Words:         wMap,
+		WordParams:    wParams,
+		WordVariadic:  wVariadic,
 		WordOrder:     wOrder,
 	}, bodyEnd
 }
 
 func (p *fileParser) parseWordBlock(headerIdx int, end int, wordIndent int, tokens []string) (WordDef, int) {
-	wordName := ""
-	if len(tokens) > 0 {
-		if tokens[0] == "^" {
-			if len(tokens) >= 2 {
-				wordName = tokens[1]
-			}
-		} else if strings.HasPrefix(tokens[0], "^") {
-			wordName = tokens[0][1:]
-		}
+	wordName, params, variadic, _, _ := ParseWordHeader(tokens)
+	span := p.lineSpan(headerIdx)
+	for i := range params {
+		params[i].Span = span
 	}
 	bodyStart := headerIdx + 1
 	_, bodyEnd := p.collectIndentedRange(bodyStart, wordIndent)
@@ -1308,9 +1347,11 @@ func (p *fileParser) parseWordBlock(headerIdx int, end int, wordIndent int, toke
 	}
 	bodyNodes, _, _, _, _, _, _ := p.parseBlock(bodyStart, bodyEnd, true, false, false, false, nil)
 	return WordDef{
-		Name:   strings.ToLower(wordName),
-		Body:   bodyNodes,
-		Source: p.source,
+		Name:     strings.ToLower(wordName),
+		Params:   params,
+		Variadic: variadic,
+		Body:     bodyNodes,
+		Source:   p.source,
 	}, bodyEnd
 }
 

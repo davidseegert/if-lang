@@ -67,6 +67,11 @@ const (
 	sysName       = 8
 	sysRoomName   = 9
 	sysObjectName = 10
+	sysGo         = 11
+	sysJS         = 12
+	sysC          = 13
+	sysZ          = 14
+	sysGlulx      = 15
 )
 
 const (
@@ -128,6 +133,8 @@ const (
 	gValidCount     = 45
 	gBestRmScore    = 46
 	gBestRmCmd      = 47
+	gStackBase      = 48
+	gParamSP        = 49
 )
 
 type varScopeSpec struct {
@@ -1004,6 +1011,9 @@ func (c *compiler) collectAll() {
 		if wb.ObjName != "" {
 			oid = c.internObjName(wb.ObjName)
 		}
+		for _, p := range wb.Params {
+			c.internTempSlot(p.VarName)
+		}
 		c.collectWordsAndVarsFromNodes(rid, oid, wb.Body)
 	}
 	for _, cb := range c.proj.Callbacks {
@@ -1280,7 +1290,7 @@ func (c *compiler) collectVarToken(roomID, objNameID uint16, tok string) {
 		c.internTempSlot(tok)
 		return
 	}
-	if tok == "$_mud" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" {
+	if tok == "$_mud" || tok == "$_go" || tok == "$_js" || tok == "$_c" || tok == "$_z" || tok == "$_glulx" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" {
 		return
 	}
 	if strings.HasSuffix(tok, "$_name") {
@@ -1726,7 +1736,7 @@ func (c *compiler) emitNodes(rb *RoutineBuilder, roomID, objNameID uint16, nodes
 			c.emitTextNode(rb, roomID, objNameID, x)
 		case ir.ScriptNode:
 			if x.ClearStack {
-				rb.Store(GlobalVar(gSP), Imm(0))
+				rb.Store(GlobalVar(gSP), Var(GlobalVar(gStackBase)))
 			}
 			c.emitScriptTokens(rb, roomID, objNameID, x.Tokens)
 		case ir.VarDefNode:
@@ -1743,7 +1753,7 @@ func (c *compiler) emitNodes(rb *RoutineBuilder, roomID, objNameID uint16, nodes
 			if x.Prompt != nil {
 				c.emitTextNode(rb, roomID, objNameID, *x.Prompt)
 			}
-			rb.Store(GlobalVar(gSP), Imm(0))
+			rb.Store(GlobalVar(gSP), Var(GlobalVar(gStackBase)))
 			switch x.Spec.Type {
 			case "text":
 				rb.Call1N(SymPacked("rt_word_input"))
@@ -1903,12 +1913,14 @@ func (c *compiler) emitChoiceNode(rb *RoutineBuilder, roomID, objNameID uint16, 
 		if len(opt.CondTokens) > 0 {
 			c.guardCounter++
 			condSym = fmt.Sprintf("choice_cond_%d", c.guardCounter)
-			crb := NewRoutineBuilder(condSym, 2, c.zscii)
+			crb := NewRoutineBuilder(condSym, 3, c.zscii)
 			crb.Store(LocalVar(1), Var(GlobalVar(gSP)))
-			crb.Store(GlobalVar(gSP), Imm(0))
+			crb.Store(LocalVar(2), Var(GlobalVar(gStackBase)))
+			crb.Store(GlobalVar(gStackBase), Var(GlobalVar(gSP)))
 			c.emitScriptTokens(crb, roomID, objNameID, opt.CondTokens)
 			crb.Call1S(SymPacked("rt_pop_bool"), LocalVar(0))
 			crb.Store(GlobalVar(gSP), Var(LocalVar(1)))
+			crb.Store(GlobalVar(gStackBase), Var(LocalVar(2)))
 			crb.Ret(Var(LocalVar(0)))
 			c.routines = append(c.routines, crb)
 		}
@@ -1978,7 +1990,7 @@ func (c *compiler) emitScriptWord(rb *RoutineBuilder, roomID, objNameID uint16, 
 	case "look":
 		rb.Call1N(SymPacked("rt_word_look"))
 	case "stack_clear":
-		rb.Store(GlobalVar(gSP), Imm(0))
+		rb.Store(GlobalVar(gSP), Var(GlobalVar(gStackBase)))
 	case "break":
 		if len(c.loopStack) > 0 {
 			top := c.loopStack[len(c.loopStack)-1]
@@ -2018,7 +2030,8 @@ func (c *compiler) emitScriptWord(rb *RoutineBuilder, roomID, objNameID uint16, 
 	case "stack":
 		rb.Call1N(SymPacked("rt_word_stack"))
 	case "stack_size":
-		rb.CallN(SymPacked("rt_push"), Imm(tyInt), Var(GlobalVar(gSP)))
+		rb.Sub(Var(GlobalVar(gSP)), Var(GlobalVar(gStackBase)), GlobalVar(gScratch1))
+		rb.CallN(SymPacked("rt_push"), Imm(tyInt), Var(GlobalVar(gScratch1)))
 	case "dup":
 		rb.Call1N(SymPacked("rt_word_dup"))
 	case "drop":
@@ -2061,6 +2074,8 @@ func (c *compiler) emitScriptWord(rb *RoutineBuilder, roomID, objNameID uint16, 
 		rb.Call1N(SymPacked("rt_word_floor"))
 	case "abs":
 		rb.Call1N(SymPacked("rt_word_abs"))
+	case "time_ms":
+		rb.Call1N(SymPacked("rt_word_time_ms"))
 	case "random":
 		rb.Call1N(SymPacked("rt_word_random"))
 	case "pick":
@@ -2233,6 +2248,26 @@ func (c *compiler) emitPushVarRef(rb *RoutineBuilder, roomID, objNameID uint16, 
 	}
 	if tok == "$_mud" {
 		rb.CallN(SymPacked("rt_push"), Imm(tySysVar), Imm(sysMud<<12))
+		return
+	}
+	if tok == "$_go" {
+		rb.CallN(SymPacked("rt_push"), Imm(tySysVar), Imm(sysGo<<12))
+		return
+	}
+	if tok == "$_js" {
+		rb.CallN(SymPacked("rt_push"), Imm(tySysVar), Imm(sysJS<<12))
+		return
+	}
+	if tok == "$_c" {
+		rb.CallN(SymPacked("rt_push"), Imm(tySysVar), Imm(sysC<<12))
+		return
+	}
+	if tok == "$_z" {
+		rb.CallN(SymPacked("rt_push"), Imm(tySysVar), Imm(sysZ<<12))
+		return
+	}
+	if tok == "$_glulx" {
+		rb.CallN(SymPacked("rt_push"), Imm(tySysVar), Imm(sysGlulx<<12))
 		return
 	}
 	if tok == "$_room" {

@@ -1088,6 +1088,15 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 		}
 		return "false", true
 	}
+	if variableName == "$_go" {
+		if e.MudMode {
+			return "false", true
+		}
+		return "true", true
+	}
+	if variableName == "$_js" || variableName == "$_c" || variableName == "$_z" || variableName == "$_glulx" {
+		return "false", true
+	}
 	if variableName == "$_input" {
 		return strconv.Quote(e.LastInput), true
 	}

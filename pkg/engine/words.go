@@ -6,8 +6,24 @@ import (
 	"math/rand"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
+
+// Monotonic millisecond clock backing the time_ms word. Tests may replace
+// clockNow to make elapsed-time calculations deterministic.
+var (
+	clockNow    = time.Now
+	clockOrigin = clockNow()
+)
+
+func monotonicMillis() int64 {
+	d := clockNow().Sub(clockOrigin)
+	if d < 0 {
+		return 0
+	}
+	return d.Milliseconds()
+}
 
 func (e *Engine) executeRoomLifecycle(roomRef, hookName string) {
 	if roomRef == "" || strings.EqualFold(roomRef, "#_hidden") {
@@ -421,6 +437,10 @@ func (e *Engine) RegisterWords() {
 	e.registerWord("abs", func(e *Engine) {
 		a := e.stackPopNumber()
 		e.stackPushNumber(math.Abs(a))
+	})
+
+	e.registerWord("time_ms", func(e *Engine) {
+		e.stackPushNumber(float64(monotonicMillis()))
 	})
 
 	e.registerWord("pick", func(e *Engine) {

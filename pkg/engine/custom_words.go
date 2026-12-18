@@ -4,18 +4,24 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"seegert.org/interactive-fiction/pkg/ir"
 )
 
 type wordDef struct {
 	Name        string
+	Params      []ir.WordParam
+	Variadic    bool
 	Line        int // 1-based line number of the ^ header
 	Indentation int
 }
 
 type wordEntry struct {
-	section string
-	path    string
-	line    int // 1-based line number of the ^ header
+	section  string
+	path     string
+	line     int // 1-based line number of the ^ header
+	params   []ir.WordParam
+	variadic bool
 }
 
 // ValidCallbackNames lists all recognized global lifecycle callback names (leading underscore).
@@ -244,9 +250,11 @@ func (e *Engine) loadGlobalWords() {
 					continue
 				}
 				cbMap[low] = wordEntry{
-					section: getWordSectionByLine(content, w.Line),
-					path:    fullPath,
-					line:    w.Line,
+					section:  getWordSectionByLine(content, w.Line),
+					path:     fullPath,
+					line:     w.Line,
+					params:   w.Params,
+					variadic: w.Variadic,
 				}
 				continue
 			}
@@ -259,9 +267,11 @@ func (e *Engine) loadGlobalWords() {
 				continue
 			}
 			wordsMap[low] = wordEntry{
-				section: getWordSectionByLine(content, w.Line),
-				path:    fullPath,
-				line:    w.Line,
+				section:  getWordSectionByLine(content, w.Line),
+				path:     fullPath,
+				line:     w.Line,
+				params:   w.Params,
+				variadic: w.Variadic,
 			}
 		}
 	}
@@ -316,9 +326,11 @@ func (e *Engine) findWordInObjectAndParents(obj object, objFileData, objFilePath
 			}
 			return resolvedCustomWord{
 				entry: wordEntry{
-					section: getWordSectionByLine(objFileData, w.Line),
-					path:    objFilePath,
-					line:    w.Line,
+					section:  getWordSectionByLine(objFileData, w.Line),
+					path:     objFilePath,
+					line:     w.Line,
+					params:   w.Params,
+					variadic: w.Variadic,
 				},
 				switchCtx:    true,
 				targetRoom:   roomRef,
@@ -350,9 +362,11 @@ func (e *Engine) findWordInObjectAndParents(obj object, objFileData, objFilePath
 					}
 					return resolvedCustomWord{
 						entry: wordEntry{
-							section: getWordSectionByLine(string(parentData), w.Line),
-							path:    parentPath,
-							line:    w.Line,
+							section:  getWordSectionByLine(string(parentData), w.Line),
+							path:     parentPath,
+							line:     w.Line,
+							params:   w.Params,
+							variadic: w.Variadic,
 						},
 						switchCtx:    true,
 						targetRoom:   roomRef,
@@ -392,9 +406,11 @@ func (e *Engine) findRoomWord(roomRef, wordName string) (resolvedCustomWord, boo
 		if strings.EqualFold(w.Name, low) {
 			return resolvedCustomWord{
 				entry: wordEntry{
-					section: getWordSectionByLine(roomData, w.Line),
-					path:    roomPath,
-					line:    w.Line,
+					section:  getWordSectionByLine(roomData, w.Line),
+					path:     roomPath,
+					line:     w.Line,
+					params:   w.Params,
+					variadic: w.Variadic,
 				},
 				switchCtx:    true,
 				targetRoom:   roomRef,
@@ -529,9 +545,85 @@ func (e *Engine) resolveParsedWordTarget(pt parsedWordTarget) (resolvedCustomWor
 	}
 }
 
-// executeResolvedCustomWord runs a resolved custom word, switching script context if scoped
-// and isolating flowReturn so `return` exits only the called word.
+func matchesWordParamType(val string, t ir.WordParamType) bool {
+	switch t {
+	case ir.WordParamAny:
+		return true
+	case ir.WordParamNumber, ir.WordParamFloat:
+		return isNumber(val)
+	case ir.WordParamInteger:
+		return isInteger(val)
+	case ir.WordParamString:
+		return isString(val)
+	case ir.WordParamBoolean:
+		return isBoolean(val)
+	case ir.WordParamRoom:
+		return isRoom(val)
+	case ir.WordParamObject:
+		return isObject(val)
+	case ir.WordParamWord:
+		return isWordReference(val)
+	default:
+		return false
+	}
+}
+
+// executeResolvedCustomWord runs a resolved custom word with its own isolated stack,
+// binding any declared input variables (with type checking & save/restore) and
+// appending any leftover items on the word's stack back onto the caller's stack.
 func (e *Engine) executeResolvedCustomWord(res resolvedCustomWord) {
+	type savedTemp struct {
+		name    string
+		val     string
+		existed bool
+	}
+	var savedTemps []savedTemp
+	restoreTemps := func() {
+		for i := len(savedTemps) - 1; i >= 0; i-- {
+			st := savedTemps[i]
+			if st.existed {
+				e.TempVariables[st.name] = st.val
+			} else {
+				delete(e.TempVariables, st.name)
+			}
+		}
+	}
+
+	pcount := len(res.entry.params)
+	if len(e.Stack) < pcount {
+		e.i18nError(ErrorStackEmpty)
+		return
+	}
+	if res.entry.variadic {
+		remEnd := len(e.Stack) - pcount
+		for i := 0; i < remEnd; i++ {
+			elem := e.Stack[i]
+			if !isError(elem) && (isTempVariableReference(elem) || isVariableReference(elem)) {
+				e.Stack[i] = e.resolveValue(elem)
+			}
+		}
+	}
+	if pcount > 0 {
+		savedTemps = make([]savedTemp, 0, pcount)
+		for _, p := range res.entry.params {
+			val := e.stackPopVariableResolved()
+			if p.Type != ir.WordParamAny && !matchesWordParamType(val, p.Type) {
+				e.i18nError(ErrorTypeMismatch, p.Type.Label(), getDataType(val), val)
+				restoreTemps()
+				return
+			}
+			oldVal, existed := e.TempVariables[p.VarName]
+			savedTemps = append(savedTemps, savedTemp{name: p.VarName, val: oldVal, existed: existed})
+			e.TempVariables[p.VarName] = val
+		}
+	}
+
+	var savedStack []string
+	if !res.entry.variadic {
+		savedStack = e.Stack
+		e.Stack = []string{}
+	}
+
 	oldRoom := e.CurrentRoomName()
 	oldObj := e.CurrentObjectName
 	if res.switchCtx {
@@ -551,6 +643,11 @@ func (e *Engine) executeResolvedCustomWord(res resolvedCustomWord) {
 	}
 	if res.switchCtx {
 		e.SetScriptContext(oldRoom, oldObj)
+	}
+
+	restoreTemps()
+	if !res.entry.variadic {
+		e.Stack = append(savedStack, e.Stack...)
 	}
 }
 

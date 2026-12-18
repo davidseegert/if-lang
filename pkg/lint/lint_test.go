@@ -377,3 +377,60 @@ func TestCallbacksInWordsValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestWordParamsLintAndArity(t *testing.T) {
+	tmpDir := t.TempDir()
+	roomsDir := filepath.Join(tmpDir, "rooms")
+	wordsDir := filepath.Join(tmpDir, "words")
+	_ = os.MkdirAll(roomsDir, 0755)
+	_ = os.MkdirAll(wordsDir, 0755)
+
+	_ = os.WriteFile(filepath.Join(wordsDir, "math.if"), []byte("^ add2 <number&a> &b\n    : + &a &b\n^ sum_all ...\n    : stack_size\n^ head_rest &a ...\n    : + &a 1\n"), 0644)
+	_ = os.WriteFile(filepath.Join(roomsDir, "_main.if"), []byte("Main.\n! ok\n    : print add2 3 4\n    : print sum_all\n    : print sum_all 1 2\n    : print head_rest 5 6\n"), 0644)
+
+	idx := NewIndex(tmpDir)
+	diags, err := idx.ValidateWorkspace()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(diags) != 0 {
+		t.Fatalf("expected 0 diagnostics for valid word params, got %+v", diags)
+	}
+	cw, ok := idx.Words["add2"]
+	if !ok || len(cw.Params) != 2 || cw.Variadic {
+		t.Fatalf("expected add2 indexed with 2 params (non-variadic), got %+v", cw)
+	}
+	sv, ok := idx.Words["sum_all"]
+	if !ok || len(sv.Params) != 0 || !sv.Variadic {
+		t.Fatalf("expected sum_all indexed as variadic with 0 fixed params, got %+v", sv)
+	}
+	hr, ok := idx.Words["head_rest"]
+	if !ok || len(hr.Params) != 1 || !hr.Variadic {
+		t.Fatalf("expected head_rest indexed as variadic with 1 fixed param, got %+v", hr)
+	}
+
+	// Underflow on fixed & variadic-with-head custom word calls
+	undDiags := idx.ValidateDocument(filepath.Join(roomsDir, "_main.if"), "Main.\n! bad\n    : print add2 3\n    : print head_rest\n")
+	if len(undDiags) != 2 || undDiags[0].Code != "stack-underflow" || undDiags[1].Code != "stack-underflow" {
+		t.Errorf("expected 2 stack-underflow diagnostics, got %+v", undDiags)
+	}
+
+	// Invalid, duplicate, variadic placement, and callback params
+	badWordDiags := idx.ValidateDocument(filepath.Join(wordsDir, "bad.if"), strings.Join([]string{
+		"^ _load &x",
+		"    Bad.",
+		"^ _after_input ...",
+		"    Bad.",
+		"^ f1 $bad <badtype&y> &x &x",
+		"    : print &x",
+		"^ f2 ... &after ...",
+		"    : stack_size",
+	}, "\n"))
+	codes := map[string]int{}
+	for _, d := range badWordDiags {
+		codes[d.Code]++
+	}
+	if codes["callback-params"] != 2 || codes["invalid-word-param"] != 4 || codes["duplicate-word-param"] != 1 {
+		t.Errorf("unexpected param diagnostic codes: %+v (%+v)", codes, badWordDiags)
+	}
+}

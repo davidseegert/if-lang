@@ -587,3 +587,24 @@ q
 		t.Fatalf("differential mismatch!\n=== Go Engine ===\n%s\n=== Z-Machine ===\n%s", norm(goOut), norm(zOut))
 	}
 }
+
+func TestZCodeTargetFlags(t *testing.T) {
+	dir := writeTestProject(t, map[string]string{
+		"config.if": "$ _prompt \"> \"\n$ _start_room \"#_main\"\n",
+		"rooms/_main.if": `Target room.
+! flags
+    GO= $_go JS= $_js C= $_c Z= $_z GLULX= $_glulx MUD= $_mud
+! quit
+    : quit
+`,
+	})
+	res, err := Compile(CompileOptions{GameDir: dir})
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	out := runZVM(t, res.StoryBytes, "flags\nquit\n")
+	want := "GO= false JS= false C= false Z= true GLULX= false MUD= false"
+	if !strings.Contains(out, want) {
+		t.Fatalf("expected Z-code target flags %q, got:\n%s", want, out)
+	}
+}

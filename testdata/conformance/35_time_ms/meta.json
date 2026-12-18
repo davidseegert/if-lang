@@ -1,0 +1,6 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "TIME_OK"
+  ]
+}

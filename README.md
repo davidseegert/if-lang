@@ -43,7 +43,7 @@ Write your story once in `.if` files and run or compile it across multiple targe
 | **Glulx (`.ulx`)** | `if-glulx` / `if --glulx` | Modern IF interpreters (32-bit + floats) | Direct Go compiler emitting **Glulx 3.1.2** binaries with Glk 0.7.5 Unicode I/O, 32-bit integers, IEEE-754 floats, full-memory `@save`/`@restore`/`@restart`, and no 64 KB RAM cap. |
 | **ANSI C89** | `if-c` / `if --c` | Maximum native portability | Self-contained, dependency-free **C89** transpiler (`cc -std=c89 -pedantic -Wall -Wextra -Werror game.c -lm`) compiling to native binaries on Linux, macOS, Windows, BSD, DOS, and embedded targets. |
 | **ES5 JavaScript (UMD)** | `if-js` / `if --js` | Browsers, `file://`, Node.js, embedded VMs | Compiles `.if` stories into a zero-dependency **ES5 UMD** `game.js` (and optional bundled HTML player sharing `pkg/web`'s shell) with `localStorage` or host-injected JSON saves. |
-| **Web Server (HTML/Multimedia)** | `if-server` / `if --server` | Rich browser & graphic-novel games | Hosted HTTP REST API + vanilla HTML/JS/CSS client with split-screen graphics (`[[SHOW_CANVAS]]`, `[[IMAGE]]`, `[[CLEAR_CANVAS]]`), looping music & SFX (`[[PLAY_MUSIC]]`, `[[PLAY_SOUND]]`), and clickable choice buttons (`[[CHOICE_START]]`). |
+| **Web Server (HTML/Multimedia)** | `if-server` / `if --server` | Rich browser & visual-novel games | Hosted HTTP REST API + vanilla HTML/JS/CSS client with split-screen graphics (`[[SHOW_CANVAS]]`, `[[IMAGE]]`, `[[CLEAR_CANVAS]]`), looping music & SFX (`[[PLAY_MUSIC]]`, `[[PLAY_SOUND]]`), and clickable choice buttons (`[[CHOICE_START]]`). |
 | **WebAssembly** | `if-wasm` | Static web hosting | Runs the full engine + HTML/multimedia UI client-side in the browser with `localStorage` saves and encrypted `assets.blob`. |
 | **Multiplayer MUD** | `if-mud-server` / `if-mud-client` | Shared-world multiplayer | Session-based REST server + terminal client with user accounts, password hashing, room broadcasts, `say`/`do`/`'` emotes, and `@user` whispers. |
 | **Developer Tooling** | `if --check`, `if --new`, `if-lsp` | Authoring & CI | Static story linter (broken links, stack underflows, unknown words), project scaffolder, and stdio LSP server for [if-vscode](https://github.com/davidseegert/if-vscode). |
@@ -155,6 +155,7 @@ go build -ldflags="-s -w" -o if-lsp ./cmd/if-lsp
 | Repository | Description |
 | :--- | :--- |
 | [**if-lang**](https://github.com/davidseegert/if-lang) | Core Interactive Fiction (`.if`) engine, compilers (C, JS, Z-code, Glulx, WASM), CLI/Web/MUD servers, linter, and LSP |
+| [**if-demos**](https://github.com/davidseegert/if-demos) | Playable demo games built with IF (Kontor, Duskhollow, Batavia, Neon Rain, Rabenstein, Visual Novel, Shadow of Eldermere) |
 | [**if-ai**](https://github.com/davidseegert/if-ai) | Optional zero-dependency AI intent-resolution sidecar for native `if-lang` hosts |
 | [**if-vscode**](https://github.com/davidseegert/if-vscode) | VS Code extension with syntax highlighting and bundled `if-lsp` language server |
 | [**if-zed**](https://github.com/davidseegert/if-zed) | Zed editor extension with tree-sitter grammar and syntax highlighting |

@@ -117,6 +117,9 @@ func Run(args []string) {
 	cleanPort := strings.TrimPrefix(*port, ":")
 
 	webIO := NewWebIO()
+	var metaMu sync.RWMutex
+	var metaID, metaTitle string
+	metaReady := make(chan struct{})
 
 	go func() {
 		time.Sleep(100 * time.Millisecond)
@@ -124,6 +127,11 @@ func Run(args []string) {
 		if err != nil {
 			log.Fatalf("Initialization failed: %v", err)
 		}
+		metaMu.Lock()
+		metaID = e.GameID()
+		metaTitle = e.GetConfig("_title", "")
+		metaMu.Unlock()
+		close(metaReady)
 		e.SetDebug(debug)
 		ai.AttachIfConfigured(e)
 		if engine.DevMode && logMode != engine.LogModeOff {
@@ -136,6 +144,21 @@ func Run(args []string) {
 
 	mux := http.NewServeMux()
 	mux.Handle("/", web.NewFileServer(*gameDir))
+
+	mux.HandleFunc("/api/meta", func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-metaReady:
+		case <-time.After(3 * time.Second):
+		}
+		metaMu.RLock()
+		id, title := metaID, metaTitle
+		metaMu.RUnlock()
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{
+			"id":    id,
+			"title": title,
+		})
+	})
 
 	mux.HandleFunc("/api/output", func(w http.ResponseWriter, r *http.Request) {
 		out := webIO.FlushOutput()

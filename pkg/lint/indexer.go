@@ -74,15 +74,32 @@ const (
 
 // SymbolDef holds metadata and source location for a defined symbol.
 type SymbolDef struct {
-	Name          string      `json:"name"`
-	Kind          SymbolKind  `json:"kind"`
-	Detail        string      `json:"detail"`
-	Documentation string      `json:"documentation"`
-	Location      Location    `json:"location"`
-	EndLine       int         `json:"endLine"`
-	Scope         string      `json:"scope"` // "global" or room name
-	Parent        string      `json:"parent,omitempty"`
-	Children      []SymbolDef `json:"children,omitempty"`
+	Name          string         `json:"name"`
+	Kind          SymbolKind     `json:"kind"`
+	Detail        string         `json:"detail"`
+	Documentation string         `json:"documentation"`
+	Location      Location       `json:"location"`
+	EndLine       int            `json:"endLine"`
+	Scope         string         `json:"scope"` // "global" or room name
+	Parent        string         `json:"parent,omitempty"`
+	Params        []ir.WordParam `json:"params,omitempty"`
+	Variadic      bool           `json:"variadic,omitempty"`
+	Children      []SymbolDef    `json:"children,omitempty"`
+}
+
+func formatWordParamsSig(wordName string, params []ir.WordParam, variadic bool) string {
+	if len(params) == 0 && !variadic {
+		return "^ " + wordName
+	}
+	parts := make([]string, 0, len(params)+3)
+	parts = append(parts, "^", wordName)
+	for _, p := range params {
+		parts = append(parts, p.Raw)
+	}
+	if variadic {
+		parts = append(parts, "...")
+	}
+	return strings.Join(parts, " ")
 }
 
 // Index holds the workspace symbol index for a .if game directory.
@@ -456,14 +473,27 @@ func ParseDocumentSymbols(filePath, content string, scope string) []SymbolDef {
 
 		case "^":
 			if len(tokens) >= 2 {
-				wName := tokens[1].Value
+				tokVals := make([]string, len(tokens))
+				for ti, tok := range tokens {
+					tokVals[ti] = tok.Value
+				}
+				wName, params, variadic, _, _ := ir.ParseWordHeader(tokVals)
+				if wName == "" {
+					wName = tokens[1].Value
+				}
+				detail := "Custom Word"
+				if len(params) > 0 || variadic {
+					detail = "Custom Word (" + formatWordParamsSig(wName, params, variadic) + ")"
+				}
 				sym := SymbolDef{
 					Name:     "^ " + wName,
 					Kind:     SymbolWord,
-					Detail:   "Custom Word",
-					Location: Location{File: filePath, Line: lineIdx, StartCol: tokens[0].StartCol, EndCol: tokens[1].EndCol},
+					Detail:   detail,
+					Location: Location{File: filePath, Line: lineIdx, StartCol: tokens[0].StartCol, EndCol: tokens[len(tokens)-1].EndCol},
 					EndLine:  lineIdx,
 					Scope:    scope,
+					Params:   params,
+					Variadic: variadic,
 				}
 				if currentObj != nil && indent > currentObjIndent {
 					currentObj.Children = append(currentObj.Children, sym)
@@ -547,22 +577,24 @@ func (idx *Index) indexFileSymbols(filePath, content, scope string) {
 
 		prefix := tokens[0].Value
 		if strings.HasPrefix(prefix, "^") {
-			wordName := ""
+			tokVals := make([]string, len(tokens))
+			for ti, tok := range tokens {
+				tokVals[ti] = tok.Value
+			}
+			wordName, params, variadic, _, _ := ir.ParseWordHeader(tokVals)
 			tokStart := tokens[0].StartCol
 			tokEnd := tokens[0].EndCol
 			if prefix == "^" && len(tokens) >= 2 {
-				wordName = tokens[1].Value
 				tokStart = tokens[1].StartCol
 				tokEnd = tokens[1].EndCol
-			} else if len(prefix) > 1 {
-				wordName = prefix[1:]
 			}
 			if wordName != "" {
 				norm := NormalizeKey(wordName)
 				wordScope := scope
 				isGlobalCallback := scope == "global" && currentObjName == "" && ir.ValidCallbackNames[norm]
 				isRoomLifecycle := scope != "global" && currentObjName == "" && (norm == "_enter" || norm == "_exit")
-				detail := "Custom Word (" + filepath.Base(filePath) + ")"
+				sig := formatWordParamsSig(wordName, params, variadic)
+				detail := "Custom Word (" + sig + " — " + filepath.Base(filePath) + ")"
 				if isGlobalCallback {
 					detail = "Callback (" + filepath.Base(filePath) + ")"
 				} else if currentObjName != "" && indent > currentObjIndent {
@@ -572,8 +604,14 @@ func (idx *Index) indexFileSymbols(filePath, content, scope string) {
 						wordScope = "@" + NormalizeKey(currentObjName)
 					}
 					detail = "Object Word (" + wordScope + "^" + wordName + ")"
+					if len(params) > 0 || variadic {
+						detail += " `" + sig + "`"
+					}
 				} else if scope != "global" {
 					detail = "Room Word (#" + scope + "^" + wordName + ")"
+					if len(params) > 0 || variadic {
+						detail += " `" + sig + "`"
+					}
 				}
 				sym := SymbolDef{
 					Name:          wordName,
@@ -582,6 +620,8 @@ func (idx *Index) indexFileSymbols(filePath, content, scope string) {
 					Documentation: extractSectionPreview(lines, lineIdx),
 					Location:      Location{File: filePath, Line: lineIdx, StartCol: tokStart, EndCol: tokEnd},
 					Scope:         wordScope,
+					Params:        params,
+					Variadic:      variadic,
 				}
 				if isGlobalCallback {
 					idx.Callbacks[norm] = sym

@@ -380,3 +380,24 @@ func TestCGenSysInputCaseAndReadOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestCGenTargetFlags(t *testing.T) {
+	gameDir := writeTestProject(t, map[string]string{
+		"config.if": "$ _prompt \"> \"\n$ _start_room \"#_main\"\n",
+		"rooms/_main.if": `Target room.
+! flags
+    GO= $_go JS= $_js C= $_c Z= $_z GLULX= $_glulx MUD= $_mud
+! quit
+    : quit
+`,
+	})
+	res, err := Compile(CompileOptions{GameDir: gameDir})
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	out := compileAndRunC(t, res.CSource, t.TempDir(), "flags\nquit\n")
+	want := "GO= false JS= false C= true Z= false GLULX= false MUD= false"
+	if !strings.Contains(out, want) {
+		t.Fatalf("expected C target flags %q, got:\n%s", want, out)
+	}
+}

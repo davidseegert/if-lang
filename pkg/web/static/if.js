@@ -245,21 +245,80 @@
         };
     }
 
+    function decodeBase64Bytes(b64) {
+        var bin = atob(b64);
+        var bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) {
+            bytes[i] = bin.charCodeAt(i);
+        }
+        return bytes;
+    }
+
+    function loadWasmBase64Script() {
+        return new Promise(function (resolve, reject) {
+            if (typeof window.IF_WASM_B64 === 'string') {
+                resolve(window.IF_WASM_B64);
+                return;
+            }
+            var script = document.createElement('script');
+            script.src = 'if-wasm.b64.js';
+            script.onload = function () {
+                if (typeof window.IF_WASM_B64 === 'string') {
+                    resolve(window.IF_WASM_B64);
+                } else {
+                    reject(new Error('if-wasm.b64.js did not provide embedded WASM data'));
+                }
+            };
+            script.onerror = function () {
+                reject(new Error('Failed to load if-wasm.b64.js'));
+            };
+            document.head.appendChild(script);
+        });
+    }
+
     function createWasmDriver(wasmUrl) {
         var url = wasmUrl || 'if-wasm.wasm';
         return {
             start: function (ui) {
                 var go = new Go();
-                var instantiatePromise;
-                if (typeof WebAssembly.instantiateStreaming === 'function') {
-                    instantiatePromise = WebAssembly.instantiateStreaming(fetch(url), go.importObject);
-                } else {
-                    instantiatePromise = fetch(url).then(function (res) {
+                function instantiateFromFetch() {
+                    if (typeof WebAssembly.instantiateStreaming === 'function') {
+                        return WebAssembly.instantiateStreaming(fetch(url), go.importObject).catch(function () {
+                            return fetch(url).then(function (res) {
+                                if (!res.ok) {
+                                    throw new Error('HTTP ' + res.status);
+                                }
+                                return res.arrayBuffer();
+                            }).then(function (buf) {
+                                return WebAssembly.instantiate(buf, go.importObject);
+                            });
+                        });
+                    }
+                    return fetch(url).then(function (res) {
+                        if (!res.ok) {
+                            throw new Error('HTTP ' + res.status);
+                        }
                         return res.arrayBuffer();
                     }).then(function (buf) {
                         return WebAssembly.instantiate(buf, go.importObject);
                     });
                 }
+                function instantiateFromBase64() {
+                    return loadWasmBase64Script().then(function (b64) {
+                        var bytes = decodeBase64Bytes(b64);
+                        window.IF_WASM_B64 = null;
+                        return WebAssembly.instantiate(bytes, go.importObject);
+                    });
+                }
+                var isFile = window.location && window.location.protocol === 'file:';
+                var instantiatePromise = (isFile ? instantiateFromBase64() : instantiateFromFetch()).catch(function (err) {
+                    if (isFile) {
+                        throw err;
+                    }
+                    return instantiateFromBase64().catch(function () {
+                        throw err;
+                    });
+                });
                 instantiatePromise.then(function (result) {
                     go.run(result.instance);
                     wasmInit(ui.onOutput, ui.onChoices, ui.onClearChoices);
@@ -277,11 +336,45 @@
         };
     }
 
+    function shortHash(str) {
+        var h = 2166136261;
+        for (var i = 0; i < str.length; i++) {
+            h ^= str.charCodeAt(i);
+            h = (h * 16777619) >>> 0;
+        }
+        var hex = h.toString(16);
+        while (hex.length < 8) {
+            hex = '0' + hex;
+        }
+        return hex;
+    }
+
+    function clearSessionStorage(gameId) {
+        if (!gameId) {
+            return;
+        }
+        if (typeof window !== 'undefined' && typeof window.IF_CLEAR_SESSION_STORAGE === 'function') {
+            try {
+                window.IF_CLEAR_SESSION_STORAGE(gameId);
+                return;
+            } catch (e) { }
+        }
+        try {
+            var prefix = 'if:' + gameId + ':';
+            for (var i = sessionStorage.length - 1; i >= 0; i--) {
+                var key = sessionStorage.key(i);
+                if (key && key.indexOf(prefix) === 0) {
+                    sessionStorage.removeItem(key);
+                }
+            }
+        } catch (e) { }
+    }
+
     function createJsDriver(gameFactory, opts) {
         var options = opts || {};
         var game = null;
         var gameId = (gameFactory && gameFactory.meta && gameFactory.meta.id) ? gameFactory.meta.id : 'default';
-        var prefix = 'if_js:' + gameId + ':';
+        var prefix = 'if:' + gameId + ':js:';
         var memFallback = {};
 
         var defaultStorage = {
@@ -367,6 +460,34 @@
             return;
         }
 
+        // Only server-driven sessions (whose engine state survives a page
+        // reload) should persist transcript/choices in sessionStorage. Fresh
+        // WASM/JS sessions always start a new game, and keys must be scoped to
+        // the game's $ _id so demos sharing an origin cannot leak into each
+        // other.
+        var persistSession = opts.persistSession !== false;
+        var resolvedGameId = opts.gameId || '';
+        if (!resolvedGameId && typeof window !== 'undefined') {
+            if (window.IFGame && window.IFGame.meta && window.IFGame.meta.id) {
+                resolvedGameId = window.IFGame.meta.id;
+            } else if (window.IF_GAME_ID) {
+                resolvedGameId = window.IF_GAME_ID;
+            }
+        }
+        if (!resolvedGameId) {
+            var pathSeed = (typeof location !== 'undefined' && location.pathname) ? location.pathname : 'default';
+            resolvedGameId = shortHash(pathSeed);
+        }
+        if (typeof window !== 'undefined' && !window.IF_GAME_ID) {
+            window.IF_GAME_ID = resolvedGameId;
+        }
+        var pageKey = 'if:' + resolvedGameId + ':session:';
+        var transcriptKey = pageKey + 'transcript';
+        var choicesKey = pageKey + 'choices';
+        if (!persistSession) {
+            clearSessionStorage(resolvedGameId);
+        }
+
         var choiceContainer = document.getElementById('choices') || document.getElementById('choice-container');
         var formElement = document.getElementById('form');
         var loading = document.getElementById('loading');
@@ -409,8 +530,11 @@
         }
 
         function saveTranscript() {
+            if (!persistSession) {
+                return;
+            }
             try {
-                sessionStorage.setItem('if_transcript', output.textContent);
+                sessionStorage.setItem(transcriptKey, output.textContent);
             } catch (e) { }
         }
 
@@ -573,9 +697,11 @@
                     input.focus();
                 }
             }
-            try {
-                sessionStorage.removeItem('if_choices');
-            } catch (e) { }
+            if (persistSession) {
+                try {
+                    sessionStorage.removeItem(choicesKey);
+                } catch (e) { }
+            }
         }
 
         function renderChoices(options, save) {
@@ -607,9 +733,9 @@
             }
             removeClass(choiceContainer, 'hidden');
             scrollToBottom();
-            if (save) {
+            if (save && persistSession) {
                 try {
-                    sessionStorage.setItem('if_choices', JSON.stringify(options));
+                    sessionStorage.setItem(choicesKey, JSON.stringify(options));
                 } catch (e) { }
             }
         }
@@ -617,20 +743,22 @@
         window.renderChoices = renderChoices;
         window.clearChoices = clearChoices;
 
-        try {
-            var savedTranscript = sessionStorage.getItem('if_transcript');
-            if (savedTranscript) {
-                output.appendChild(document.createTextNode(savedTranscript));
-                scrollToBottom();
-            }
-            var savedChoices = sessionStorage.getItem('if_choices');
-            if (savedChoices) {
-                var parsedChoices = JSON.parse(savedChoices);
-                if (parsedChoices && parsedChoices.length > 0) {
-                    renderChoices(parsedChoices, false);
+        if (persistSession) {
+            try {
+                var savedTranscript = sessionStorage.getItem(transcriptKey);
+                if (savedTranscript) {
+                    output.appendChild(document.createTextNode(savedTranscript));
+                    scrollToBottom();
                 }
-            }
-        } catch (e) { }
+                var savedChoices = sessionStorage.getItem(choicesKey);
+                if (savedChoices) {
+                    var parsedChoices = JSON.parse(savedChoices);
+                    if (parsedChoices && parsedChoices.length > 0) {
+                        renderChoices(parsedChoices, false);
+                    }
+                }
+            } catch (e) { }
+        }
 
         function handleOutput(text) {
             if (!text) {
@@ -788,7 +916,8 @@
         registerTagParser: registerTagParser,
         createServerDriver: createServerDriver,
         createWasmDriver: createWasmDriver,
-        createJsDriver: createJsDriver
+        createJsDriver: createJsDriver,
+        clearSessionStorage: clearSessionStorage
     };
 
     window.IFShell = IFShell;
@@ -806,13 +935,33 @@
         }
     }
 
+    function bootServerMode() {
+        function start(id) {
+            if (id) {
+                window.IF_GAME_ID = id;
+            }
+            mount(createServerDriver(), { persistSession: true, gameId: id || window.IF_GAME_ID || '' });
+        }
+        if (typeof fetch === 'function') {
+            fetch('/api/meta').then(function (r) {
+                return r.ok ? r.json() : null;
+            }).then(function (meta) {
+                start(meta && meta.id ? meta.id : '');
+            }).catch(function () {
+                start('');
+            });
+        } else {
+            start('');
+        }
+    }
+
     if (!window.IF_MANUAL_BOOT) {
         if (typeof window.IFGame === 'object' && window.IFGame && typeof window.IFGame.create === 'function') {
-            mount(createJsDriver(window.IFGame));
+            mount(createJsDriver(window.IFGame), { persistSession: false, gameId: (window.IFGame.meta && window.IFGame.meta.id) || '' });
         } else if (typeof window.Go === 'function') {
-            mount(createWasmDriver(window.IF_WASM_URL || 'if-wasm.wasm'));
+            mount(createWasmDriver(window.IF_WASM_URL || 'if-wasm.wasm'), { persistSession: false, gameId: window.IF_GAME_ID || '' });
         } else {
-            mount(createServerDriver());
+            bootServerMode();
         }
     }
 })();

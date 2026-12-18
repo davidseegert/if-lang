@@ -299,6 +299,48 @@ process.stdout.write(JSON.stringify({
 	}
 }
 
+func TestEmptyCallbackBodyStartsCleanly(t *testing.T) {
+	dir := writeTestProject(t, map[string]string{
+		"rooms/_main.if":         "Start room.\n",
+		"words/_before_input.if": "^ _before_input\n    ' comment-only callback body\n",
+	})
+	res, err := Compile(CompileOptions{GameDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res.JSSource, `"_before_input":null`) {
+		t.Fatalf("empty callback body must not serialize as null")
+	}
+	if !strings.Contains(res.JSSource, `"callbacks":{"_before_input":`) {
+		t.Fatalf("expected _before_input callback in generated data")
+	}
+
+	workDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workDir, "game.js"), []byte(res.JSSource), 0644); err != nil {
+		t.Fatal(err)
+	}
+	script := `const IFGame = require('./game.js');
+var out = '';
+var g = IFGame.create({
+    stripProtocol: true,
+    onOutput: function (s) { out += s; }
+});
+g.start();
+process.stdout.write(JSON.stringify({ out: out, waiting: g.isWaiting() }));
+`
+	out := runNodeScript(t, workDir, script)
+	var parsed struct {
+		Out     string `json:"out"`
+		Waiting string `json:"waiting"`
+	}
+	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatalf("unmarshal: %v (%s)", err, out)
+	}
+	if !strings.Contains(parsed.Out, "Start room.") || parsed.Waiting != "cmd" {
+		t.Fatalf("unexpected start result: %+v", parsed)
+	}
+}
+
 func TestInventoryPrintDisplayNameSpaces(t *testing.T) {
 	dir := writeTestProject(t, map[string]string{
 		"rooms/_main.if": "Start room.\n! inv\n    : player_inventory_print\n! quit\n    : quit\n@ brass_lamp\n    ! take\n        : player_take @brass_lamp\n        Took lamp.\n",
@@ -612,5 +654,81 @@ process.stdout.write(out);
 		if !strings.Contains(out, want) {
 			t.Errorf("expected %q in output, got:\n%s", want, out)
 		}
+	}
+}
+
+func TestJSGenTimeMsHostNow(t *testing.T) {
+	dir := writeTestProject(t, map[string]string{
+		"config.if": "$ _prompt \"> \"\n$ _start_room \"#_main\"\n",
+		"rooms/_main.if": `Clock room
+! times
+    : set &t0 time_ms
+    : set &t1 time_ms
+    T0: &t0 T1: &t1
+! quit
+    : quit
+`,
+	})
+	res, err := Compile(CompileOptions{GameDir: dir})
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	workDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workDir, "game.js"), []byte(res.JSSource), 0644); err != nil {
+		t.Fatal(err)
+	}
+	script := `const IFGame = require('./game.js');
+var out = '';
+var values = [1000, 1250];
+var idx = 0;
+var g = IFGame.create({
+    stripProtocol: true,
+    onOutput: function (s) { out += s; },
+    now: function () { var v = values[idx % values.length]; idx++; return v; }
+});
+g.start();
+g.sendInput('times');
+g.sendInput('quit');
+process.stdout.write(out);
+`
+	out := runNodeScript(t, workDir, script)
+	if !strings.Contains(out, "T0: 0 T1: 250") {
+		t.Fatalf("expected host.now-driven clock T0: 0 T1: 250, got:\n%s", out)
+	}
+}
+
+func TestJSGenTargetFlags(t *testing.T) {
+	dir := writeTestProject(t, map[string]string{
+		"config.if": "$ _prompt \"> \"\n$ _start_room \"#_main\"\n",
+		"rooms/_main.if": `Target room.
+! flags
+    GO= $_go JS= $_js C= $_c Z= $_z GLULX= $_glulx MUD= $_mud
+! quit
+    : quit
+`,
+	})
+	res, err := Compile(CompileOptions{GameDir: dir})
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	workDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workDir, "game.js"), []byte(res.JSSource), 0644); err != nil {
+		t.Fatal(err)
+	}
+	script := `const IFGame = require('./game.js');
+var out = '';
+var g = IFGame.create({
+    stripProtocol: true,
+    onOutput: function (s) { out += s; }
+});
+g.start();
+g.sendInput('flags');
+g.sendInput('quit');
+process.stdout.write(out);
+`
+	out := runNodeScript(t, workDir, script)
+	want := "GO= false JS= true C= false Z= false GLULX= false MUD= false"
+	if !strings.Contains(out, want) {
+		t.Fatalf("expected JS target flags %q, got:\n%s", want, out)
 	}
 }

@@ -66,6 +66,11 @@ const (
 	sysName       = 9
 	sysRoomName   = 10
 	sysObjectName = 11
+	sysGo         = 12
+	sysJS         = 13
+	sysC          = 14
+	sysZ          = 15
+	sysGlulx      = 16
 )
 
 // Memory pool capacities for BSS arrays.
@@ -640,6 +645,9 @@ func (c *compiler) scanProjectForVars() {
 		if wb.ObjName != "" {
 			oid = c.internObjName(wb.ObjName)
 		}
+		for _, p := range wb.Params {
+			c.internTempSlot(p.VarName)
+		}
 		c.scanNodesForVars(rid, oid, wb.Body)
 	}
 	cbNames := make([]string, 0, len(c.proj.Callbacks))
@@ -907,7 +915,7 @@ func (c *compiler) scanVarToken(roomID, objNameID int, tok string) {
 		c.internTempSlot(tok)
 		return
 	}
-	if tok == "$_mud" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" {
+	if tok == "$_mud" || tok == "$_go" || tok == "$_js" || tok == "$_c" || tok == "$_z" || tok == "$_glulx" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" {
 		return
 	}
 	if strings.HasSuffix(tok, "$_name") {
@@ -1441,7 +1449,7 @@ func (c *compiler) emitNodes(fb *FuncBuilder, roomID, objNameID int, nodes []ir.
 
 		case ir.ScriptNode:
 			if x.ClearStack {
-				fb.Copy(Zero(), Addr("g_sp"))
+				fb.Copy(Addr("g_stack_base"), Addr("g_sp"))
 			}
 			c.emitTokens(fb, roomID, objNameID, x.Tokens)
 
@@ -1488,7 +1496,7 @@ func (c *compiler) emitNodes(fb *FuncBuilder, roomID, objNameID int, nodes []ir.
 			if x.Prompt != nil {
 				c.emitNodes(fb, roomID, objNameID, []ir.Node{*x.Prompt})
 			}
-			fb.Copy(Zero(), Addr("g_sp"))
+			fb.Copy(Addr("g_stack_base"), Addr("g_sp"))
 			switch x.Spec.Type {
 			case "text":
 				fb.CallF("rt_word_input", Discard())
@@ -1537,9 +1545,14 @@ func (c *compiler) emitNodes(fb *FuncBuilder, roomID, objNameID int, nodes []ir.
 				if len(opt.CondTokens) > 0 {
 					c.fnCounter++
 					condFn = fmt.Sprintf("if_choice_cond_%d", c.fnCounter)
-					cfb := NewFuncBuilder(condFn, 1)
+					cfb := NewFuncBuilder(condFn, 3)
+					cfb.Copy(Addr("g_sp"), Local(1))
+					cfb.Copy(Addr("g_stack_base"), Local(2))
+					cfb.Copy(Local(1), Addr("g_stack_base"))
 					c.emitTokens(cfb, roomID, objNameID, opt.CondTokens)
 					cfb.CallF("rt_pop_bool", Local(0))
+					cfb.Copy(Local(1), Addr("g_sp"))
+					cfb.Copy(Local(2), Addr("g_stack_base"))
 					cfb.Return(Local(0))
 					c.asm.AddFunc(cfb)
 				}
@@ -1659,7 +1672,7 @@ func (c *compiler) emitWord(fb *FuncBuilder, roomID, objNameID int, word string)
 	case "look":
 		fb.CallF("rt_word_look", Discard())
 	case "stack_clear":
-		fb.Copy(Zero(), Addr("g_sp"))
+		fb.Copy(Addr("g_stack_base"), Addr("g_sp"))
 	case "dup":
 		fb.CallF("rt_word_dup", Discard())
 	case "drop":
@@ -1706,7 +1719,7 @@ func (c *compiler) emitWord(fb *FuncBuilder, roomID, objNameID int, word string)
 	case "stack":
 		fb.CallF("rt_word_stack", Discard())
 	case "stack_size":
-		fb.CallFII("rt_push", Imm(tyNum), Addr("g_sp"), Discard())
+		fb.CallF("rt_word_stack_size", Discard())
 	case "print":
 		fb.CallF("rt_print_popped", Discard())
 	case "not":
@@ -1741,6 +1754,8 @@ func (c *compiler) emitWord(fb *FuncBuilder, roomID, objNameID int, word string)
 		fb.CallF("rt_word_floor", Discard())
 	case "abs":
 		fb.CallF("rt_word_abs", Discard())
+	case "time_ms":
+		fb.CallF("rt_word_time_ms", Discard())
 	case "pick":
 		fb.CallF("rt_word_pick", Discard())
 	case "str_concat":
@@ -1909,6 +1924,26 @@ func (c *compiler) emitPushVarRef(fb *FuncBuilder, roomID, objNameID int, tok st
 	}
 	if tok == "$_mud" {
 		fb.CallFII("rt_push", Imm(tySysVar), ImmU32(sysMud<<16), Discard())
+		return
+	}
+	if tok == "$_go" {
+		fb.CallFII("rt_push", Imm(tySysVar), ImmU32(sysGo<<16), Discard())
+		return
+	}
+	if tok == "$_js" {
+		fb.CallFII("rt_push", Imm(tySysVar), ImmU32(sysJS<<16), Discard())
+		return
+	}
+	if tok == "$_c" {
+		fb.CallFII("rt_push", Imm(tySysVar), ImmU32(sysC<<16), Discard())
+		return
+	}
+	if tok == "$_z" {
+		fb.CallFII("rt_push", Imm(tySysVar), ImmU32(sysZ<<16), Discard())
+		return
+	}
+	if tok == "$_glulx" {
+		fb.CallFII("rt_push", Imm(tySysVar), ImmU32(sysGlulx<<16), Discard())
 		return
 	}
 	if tok == "$_room" {
@@ -2400,6 +2435,11 @@ func (c *compiler) emitDataTables() {
 	wdObj := make([]uint32, nd+1)
 	wdName := make([]uint32, nd+1)
 	wdSwitch := make([]uint32, nd+1)
+	wdPStart := make([]uint32, nd+1)
+	wdPCount := make([]uint32, nd+1)
+	wdVariadic := make([]uint32, nd+1)
+	var wpSlot []uint32
+	var wpType []uint32
 	for i, d := range c.wordReg.Dispatches {
 		wdFn[i+1] = c.wordBodyFns[d.BodyID-1]
 		wdScope[i+1] = uint32(d.ScopeKind)
@@ -2413,6 +2453,20 @@ func (c *compiler) emitDataTables() {
 		if d.SwitchCtx {
 			wdSwitch[i+1] = 1
 		}
+		wb := c.wordReg.Bodies[d.BodyID-1]
+		wdPStart[i+1] = uint32(len(wpSlot))
+		wdPCount[i+1] = uint32(len(wb.Params))
+		if wb.Variadic {
+			wdVariadic[i+1] = 1
+		}
+		for _, p := range wb.Params {
+			wpSlot = append(wpSlot, uint32(c.internTempSlot(p.VarName)))
+			wpType = append(wpType, uint32(p.Type))
+		}
+	}
+	if len(wpSlot) == 0 {
+		wpSlot = []uint32{0}
+		wpType = []uint32{0}
 	}
 	c.asm.AddROMSymTable("wd_fn", wdFn)
 	c.asm.AddROMWords("wd_scope", wdScope)
@@ -2420,6 +2474,11 @@ func (c *compiler) emitDataTables() {
 	c.asm.AddROMWords("wd_obj", wdObj)
 	c.asm.AddROMWords("wd_name", wdName)
 	c.asm.AddROMWords("wd_switch", wdSwitch)
+	c.asm.AddROMWords("wd_pstart", wdPStart)
+	c.asm.AddROMWords("wd_pcount", wdPCount)
+	c.asm.AddROMWords("wd_variadic", wdVariadic)
+	c.asm.AddROMWords("wp_slot", wpSlot)
+	c.asm.AddROMWords("wp_type", wpType)
 
 	// 8. Choice options
 	if len(c.choices) == 0 {
@@ -2454,7 +2513,7 @@ func (c *compiler) emitDataTables() {
 
 	// 9. Mutable BSS state (zeroed on load and @restart, snapshot by @save)
 	scalars := []string{
-		"g_sp", "g_cur_room", "g_ctx_room", "g_ctx_obj", "g_focus_obj", "g_flow_sig",
+		"g_sp", "g_stack_base", "g_param_sp", "g_cur_room", "g_ctx_room", "g_ctx_obj", "g_focus_obj", "g_flow_sig",
 		"g_ovf_count", "g_loop_depth", "g_loop_pool_top",
 		"g_need_space", "g_has_choice", "g_choice_start", "g_choice_count",
 		"g_quit", "g_main_win", "g_inp_count", "g_inp_raw_str",
@@ -2476,6 +2535,8 @@ func (c *compiler) emitDataTables() {
 
 	c.asm.AddBSSWords("if_stack_ty", stackCap)
 	c.asm.AddBSSWords("if_stack_val", stackCap)
+	c.asm.AddBSSWords("param_save_ty", 256)
+	c.asm.AddBSSWords("param_save_val", 256)
 	c.asm.AddBSSWords("persist_ty", maxInt(1, len(c.persistSpecs)))
 	c.asm.AddBSSWords("persist_val", maxInt(1, len(c.persistSpecs)))
 	c.asm.AddBSSWords("temp_ty", maxInt(1, len(c.tempList)))

@@ -35,6 +35,8 @@ func (c *compiler) emitDynamicAndStaticTables() {
 	// 1. Dynamic RAM allocations
 	c.addrValType = sa.AllocDynamic("VAL_TYPE", stackCap, 1)
 	c.addrValData = sa.AllocDynamic("VAL_DATA", stackCap*2, 2)
+	sa.AllocDynamic("PARAM_SAVE_TY", 64, 1)
+	sa.AllocDynamic("PARAM_SAVE_VAL", 64*2, 2)
 
 	numPersist := len(c.persistSpecs)
 	if numPersist == 0 {
@@ -348,10 +350,39 @@ func (c *compiler) emitDynamicAndStaticTables() {
 		sa.WriteStaticU16(offObjStateSort+i*2, uint16(s))
 	}
 
-	// WORD_DISPATCH_TABLE (1-based, stride 6 words = 12 bytes: fn_paddr, scope_kind, room_id, obj_id, name_id, switch_ctx)
-	offWD := sa.AllocStaticZero("WORD_DISPATCH_TABLE", (len(c.wordReg.Dispatches)+1)*12, 2)
+	// WORD_PARAM_TABLE (stride 2 words = 4 bytes: temp_slot, param_type)
+	// WORD_DISPATCH_TABLE (1-based, stride 8 words = 16 bytes: fn_paddr, scope_kind, room_id, obj_id, name_id, switch_ctx, param_start, param_count)
+	type zWordParam struct {
+		slot  uint16
+		ptype uint16
+	}
+	var flatParams []zWordParam
+	dPStart := make([]uint16, len(c.wordReg.Dispatches))
+	dPCount := make([]uint16, len(c.wordReg.Dispatches))
 	for i, d := range c.wordReg.Dispatches {
-		base := (i + 1) * 12
+		wb := c.wordReg.Bodies[d.BodyID-1]
+		dPStart[i] = uint16(len(flatParams))
+		dPCount[i] = uint16(len(wb.Params))
+		for _, p := range wb.Params {
+			flatParams = append(flatParams, zWordParam{
+				slot:  c.internTempSlot(p.VarName),
+				ptype: uint16(p.Type),
+			})
+		}
+	}
+	numWP := len(flatParams)
+	if numWP == 0 {
+		numWP = 1
+	}
+	offWP := sa.AllocStaticZero("WORD_PARAM_TABLE", numWP*4, 2)
+	for i, fp := range flatParams {
+		sa.WriteStaticU16(offWP+i*4+0, fp.slot)
+		sa.WriteStaticU16(offWP+i*4+2, fp.ptype)
+	}
+
+	offWD := sa.AllocStaticZero("WORD_DISPATCH_TABLE", (len(c.wordReg.Dispatches)+1)*16, 2)
+	for i, d := range c.wordReg.Dispatches {
+		base := (i + 1) * 16
 		sa.PatchStaticSymbol(offWD+base+0, c.wordBodySyms[d.BodyID-1], true)
 		sa.WriteStaticU16(offWD+base+2, uint16(d.ScopeKind))
 		if d.RoomName != "" {
@@ -361,9 +392,18 @@ func (c *compiler) emitDynamicAndStaticTables() {
 			sa.WriteStaticU16(offWD+base+6, c.internObjName(d.ObjName))
 		}
 		sa.WriteStaticU16(offWD+base+8, uint16(d.NameID))
+		flags := uint16(0)
 		if d.SwitchCtx {
-			sa.WriteStaticU16(offWD+base+10, 1)
+			flags |= 1
 		}
+		if c.wordReg.Bodies[d.BodyID-1].Variadic {
+			flags |= 2
+		}
+		if flags != 0 {
+			sa.WriteStaticU16(offWD+base+10, flags)
+		}
+		sa.WriteStaticU16(offWD+base+12, dPStart[i])
+		sa.WriteStaticU16(offWD+base+14, dPCount[i])
 	}
 
 	c.offRoomLabelStr = sa.AllocStaticZero("ROOM_LABEL_STR", (len(c.rooms)+1)*2, 2)
@@ -534,7 +574,7 @@ func (c *compiler) emitRtStackAndResolve() {
 	// rt_pop_raw() -> sets G_TMP_TYPE, G_TMP_VAL
 	c.addRt("rt_pop_raw", 1, func(rb *RoutineBuilder) {
 		nonEmpty := rb.NewLabel("ne")
-		rb.Jg(Var(GlobalVar(gSP)), Imm(0), true, nonEmpty)
+		rb.Jg(Var(GlobalVar(gSP)), Var(GlobalVar(gStackBase)), true, nonEmpty)
 		rb.PrintLiteral("ERROR: Stack is empty.")
 		rb.NewLine()
 		rb.Store(GlobalVar(gTmpType), Imm(tyError))
@@ -1101,7 +1141,42 @@ func (c *compiler) emitRtStackAndResolve() {
 		sInp := rb.NewLabel("sinp")
 		sObj := rb.NewLabel("sobj")
 
-		rb.Je(Var(LocalVar(0)), Imm(sysMud), false, sRoom)
+		sFlagGo := rb.NewLabel("sv_fl_go")
+		sFlagJS := rb.NewLabel("sv_fl_js")
+		sFlagC := rb.NewLabel("sv_fl_c")
+		sFlagZ := rb.NewLabel("sv_fl_z")
+		sFlagGlulx := rb.NewLabel("sv_fl_gl")
+		rb.Je(Var(LocalVar(0)), Imm(sysMud), false, sFlagGo)
+		rb.Store(GlobalVar(gTmpType), Imm(tyBool))
+		rb.Store(GlobalVar(gTmpVal), Imm(0))
+		rb.RTrue()
+
+		rb.Label(sFlagGo)
+		rb.Je(Var(LocalVar(0)), Imm(sysGo), false, sFlagJS)
+		rb.Store(GlobalVar(gTmpType), Imm(tyBool))
+		rb.Store(GlobalVar(gTmpVal), Imm(0))
+		rb.RTrue()
+
+		rb.Label(sFlagJS)
+		rb.Je(Var(LocalVar(0)), Imm(sysJS), false, sFlagC)
+		rb.Store(GlobalVar(gTmpType), Imm(tyBool))
+		rb.Store(GlobalVar(gTmpVal), Imm(0))
+		rb.RTrue()
+
+		rb.Label(sFlagC)
+		rb.Je(Var(LocalVar(0)), Imm(sysC), false, sFlagZ)
+		rb.Store(GlobalVar(gTmpType), Imm(tyBool))
+		rb.Store(GlobalVar(gTmpVal), Imm(0))
+		rb.RTrue()
+
+		rb.Label(sFlagZ)
+		rb.Je(Var(LocalVar(0)), Imm(sysZ), false, sFlagGlulx)
+		rb.Store(GlobalVar(gTmpType), Imm(tyBool))
+		rb.Store(GlobalVar(gTmpVal), Imm(1))
+		rb.RTrue()
+
+		rb.Label(sFlagGlulx)
+		rb.Je(Var(LocalVar(0)), Imm(sysGlulx), false, sRoom)
 		rb.Store(GlobalVar(gTmpType), Imm(tyBool))
 		rb.Store(GlobalVar(gTmpVal), Imm(0))
 		rb.RTrue()
@@ -1782,15 +1857,16 @@ func (c *compiler) emitRtWordsMathAndVars() {
 	})
 
 	emitBoolAll := func(name string, isAnd int) {
-		c.addRt(name, 0, func(rb *RoutineBuilder) {
+		c.addRt(name, 1, func(rb *RoutineBuilder) {
 			nonEmpty := rb.NewLabel("ba_ne")
-			rb.Jg(Var(GlobalVar(gSP)), Imm(0), true, nonEmpty)
+			rb.Sub(Var(GlobalVar(gSP)), Var(GlobalVar(gStackBase)), LocalVar(0))
+			rb.Jg(Var(LocalVar(0)), Imm(0), true, nonEmpty)
 			rb.PrintLiteral("ERROR: Stack is empty.")
 			rb.NewLine()
 			rb.CallN(SymPacked("rt_push"), Imm(tyBool), Imm(0))
 			rb.RFalse()
 			rb.Label(nonEmpty)
-			rb.CallN(SymPacked("rt_reduce_bool"), Var(GlobalVar(gSP)), Imm(isAnd))
+			rb.CallN(SymPacked("rt_reduce_bool"), Var(LocalVar(0)), Imm(isAnd))
 			rb.RTrue()
 		})
 	}
@@ -1816,7 +1892,7 @@ func (c *compiler) emitRtWordsMathAndVars() {
 
 	c.addRt("rt_word_dup", 2, func(rb *RoutineBuilder) {
 		nonEmpty := rb.NewLabel("dne")
-		rb.Jg(Var(GlobalVar(gSP)), Imm(0), true, nonEmpty)
+		rb.Jg(Var(GlobalVar(gSP)), Var(GlobalVar(gStackBase)), true, nonEmpty)
 		rb.PrintLiteral("ERROR: Stack is empty.")
 		rb.NewLine()
 		rb.RFalse()
@@ -1830,7 +1906,8 @@ func (c *compiler) emitRtWordsMathAndVars() {
 
 	c.addRt("rt_word_swap", 4, func(rb *RoutineBuilder) {
 		ok := rb.NewLabel("sok")
-		rb.Jl(Var(GlobalVar(gSP)), Imm(2), false, ok)
+		rb.Sub(Var(GlobalVar(gSP)), Var(GlobalVar(gStackBase)), LocalVar(0))
+		rb.Jl(Var(LocalVar(0)), Imm(2), false, ok)
 		rb.PrintLiteral("ERROR: Stack is empty.")
 		rb.NewLine()
 		rb.RFalse()
@@ -1848,7 +1925,8 @@ func (c *compiler) emitRtWordsMathAndVars() {
 
 	c.addRt("rt_word_over", 2, func(rb *RoutineBuilder) {
 		ok := rb.NewLabel("ook")
-		rb.Jl(Var(GlobalVar(gSP)), Imm(2), false, ok)
+		rb.Sub(Var(GlobalVar(gSP)), Var(GlobalVar(gStackBase)), LocalVar(0))
+		rb.Jl(Var(LocalVar(0)), Imm(2), false, ok)
 		rb.PrintLiteral("ERROR: Stack is empty.")
 		rb.NewLine()
 		rb.RFalse()
@@ -1926,10 +2004,11 @@ func (c *compiler) emitRtWordsMathAndVars() {
 		rb.RTrue()
 		rb.Label(pos)
 		hasItems := rb.NewLabel("pkok")
-		rb.Jl(Var(GlobalVar(gSP)), Var(LocalVar(0)), false, hasItems)
+		rb.Sub(Var(GlobalVar(gSP)), Var(GlobalVar(gStackBase)), LocalVar(1))
+		rb.Jl(Var(LocalVar(1)), Var(LocalVar(0)), false, hasItems)
 		rb.PrintLiteral("ERROR: Stack is empty.")
 		rb.NewLine()
-		rb.Store(GlobalVar(gSP), Imm(0))
+		rb.Store(GlobalVar(gSP), Var(GlobalVar(gStackBase)))
 		rb.CallN(SymPacked("rt_push"), Imm(tyError), Imm(0))
 		rb.RTrue()
 		rb.Label(hasItems)
@@ -3086,7 +3165,7 @@ func (c *compiler) emitRtWordsMathAndVars() {
 		rb.Store(LocalVar(3), Imm(1))
 		rb.Label(lp1)
 		rb.Jg(Var(LocalVar(3)), Imm(numDispatches), true, p2)
-		rb.Mul(Var(LocalVar(3)), Imm(6), LocalVar(4))
+		rb.Mul(Var(LocalVar(3)), Imm(8), LocalVar(4))
 		rb.Add(Var(LocalVar(4)), Imm(1), LocalVar(5))
 		rb.LoadW(SymAddr("WORD_DISPATCH_TABLE"), Var(LocalVar(5)), LocalVar(5))
 		rb.Je(Var(LocalVar(5)), Imm(2), false, nx1)
@@ -3110,7 +3189,7 @@ func (c *compiler) emitRtWordsMathAndVars() {
 		rb.Store(LocalVar(3), Imm(1))
 		rb.Label(lp2)
 		rb.Jg(Var(LocalVar(3)), Imm(numDispatches), true, p3)
-		rb.Mul(Var(LocalVar(3)), Imm(6), LocalVar(4))
+		rb.Mul(Var(LocalVar(3)), Imm(8), LocalVar(4))
 		rb.Add(Var(LocalVar(4)), Imm(1), LocalVar(5))
 		rb.LoadW(SymAddr("WORD_DISPATCH_TABLE"), Var(LocalVar(5)), LocalVar(5))
 		rb.Je(Var(LocalVar(5)), Imm(2), false, nx2)
@@ -3134,7 +3213,7 @@ func (c *compiler) emitRtWordsMathAndVars() {
 		rb.Store(LocalVar(3), Imm(1))
 		rb.Label(lp3)
 		rb.Jg(Var(LocalVar(3)), Imm(numDispatches), true, ret0)
-		rb.Mul(Var(LocalVar(3)), Imm(6), LocalVar(4))
+		rb.Mul(Var(LocalVar(3)), Imm(8), LocalVar(4))
 		rb.Add(Var(LocalVar(4)), Imm(1), LocalVar(5))
 		rb.LoadW(SymAddr("WORD_DISPATCH_TABLE"), Var(LocalVar(5)), LocalVar(5))
 		rb.Je(Var(LocalVar(5)), Imm(2), false, nx3)
@@ -3163,7 +3242,7 @@ func (c *compiler) emitRtWordsMathAndVars() {
 		rb.Store(LocalVar(2), Imm(1))
 		rb.Label(lp)
 		rb.Jg(Var(LocalVar(2)), Imm(numDispatches), true, dn)
-		rb.Mul(Var(LocalVar(2)), Imm(6), LocalVar(3))
+		rb.Mul(Var(LocalVar(2)), Imm(8), LocalVar(3))
 		rb.Add(Var(LocalVar(3)), Imm(1), LocalVar(4))
 		rb.LoadW(SymAddr("WORD_DISPATCH_TABLE"), Var(LocalVar(4)), LocalVar(4))
 		rb.Je(Var(LocalVar(4)), Imm(1), false, nx)
@@ -3189,7 +3268,7 @@ func (c *compiler) emitRtWordsMathAndVars() {
 		rb.Store(LocalVar(1), Imm(1))
 		rb.Label(lp)
 		rb.Jg(Var(LocalVar(1)), Imm(numDispatches), true, dn)
-		rb.Mul(Var(LocalVar(1)), Imm(6), LocalVar(2))
+		rb.Mul(Var(LocalVar(1)), Imm(8), LocalVar(2))
 		rb.Add(Var(LocalVar(2)), Imm(1), LocalVar(3))
 		rb.LoadW(SymAddr("WORD_DISPATCH_TABLE"), Var(LocalVar(3)), LocalVar(3))
 		rb.Jz(Var(LocalVar(3)), false, nx)
@@ -3222,24 +3301,212 @@ func (c *compiler) emitRtWordsMathAndVars() {
 		rb.Ret(Var(LocalVar(1)))
 	})
 
+	// rt_check_param_type(L0=ty, L1=ptype) -> 1 or 0
+	c.addRt("rt_check_param_type", 2, func(rb *RoutineBuilder) {
+		ok := rb.NewLabel("cptok")
+		chkNum := rb.NewLabel("cptnm")
+		chkStr := rb.NewLabel("cptst")
+		chkBool := rb.NewLabel("cptbl")
+		chkRoom := rb.NewLabel("cptrm")
+		chkObj := rb.NewLabel("cptob")
+		chkWord := rb.NewLabel("cptwd")
+		failInt := rb.NewLabel("cptfi")
+		fail := rb.NewLabel("cptfl")
+		rb.Jz(Var(LocalVar(1)), true, ok)
+		rb.Jl(Var(LocalVar(1)), Imm(4), true, chkNum)
+		rb.Je(Var(LocalVar(1)), Imm(4), true, chkStr)
+		rb.Je(Var(LocalVar(1)), Imm(5), true, chkBool)
+		rb.Je(Var(LocalVar(1)), Imm(6), true, chkRoom)
+		rb.Je(Var(LocalVar(1)), Imm(7), true, chkObj)
+		rb.Je(Var(LocalVar(1)), Imm(8), true, chkWord)
+		rb.Jump(fail)
+
+		rb.Label(chkNum)
+		rb.Je(Var(LocalVar(0)), Imm(tyInt), true, ok)
+		rb.Je(Var(LocalVar(1)), Imm(2), true, failInt)
+		rb.PrintLiteral("ERROR: Expected Number.")
+		rb.NewLine()
+		rb.RFalse()
+
+		rb.Label(failInt)
+		rb.PrintLiteral("ERROR: Expected Integer.")
+		rb.NewLine()
+		rb.RFalse()
+
+		rb.Label(chkStr)
+		rb.Je(Var(LocalVar(0)), Imm(tyStr), true, ok)
+		rb.PrintLiteral("ERROR: Expected String.")
+		rb.NewLine()
+		rb.RFalse()
+
+		rb.Label(chkBool)
+		rb.Je(Var(LocalVar(0)), Imm(tyBool), true, ok)
+		rb.PrintLiteral("ERROR: Expected Boolean.")
+		rb.NewLine()
+		rb.RFalse()
+
+		rb.Label(chkRoom)
+		rb.Je(Var(LocalVar(0)), Imm(tyRoom), true, ok)
+		rb.PrintLiteral("ERROR: Expected Room.")
+		rb.NewLine()
+		rb.RFalse()
+
+		rb.Label(chkObj)
+		rb.Je(Var(LocalVar(0)), Imm(tyObj), true, ok)
+		rb.PrintLiteral("ERROR: Expected Object.")
+		rb.NewLine()
+		rb.RFalse()
+
+		rb.Label(chkWord)
+		rb.Je(Var(LocalVar(0)), Imm(tyWordRef), true, ok)
+		rb.PrintLiteral("ERROR: Expected WordRef.")
+		rb.NewLine()
+		rb.RFalse()
+
+		rb.Label(fail)
+		rb.RFalse()
+		rb.Label(ok)
+		rb.RTrue()
+	})
+
+	// rt_restore_word_params(L0=pstart, L1=count)
+	c.addRt("rt_restore_word_params", 5, func(rb *RoutineBuilder) {
+		// L2=i, L3=slot, L4=tmp
+		lp := rb.NewLabel("rwpl")
+		dn := rb.NewLabel("rwpd")
+		rb.Sub(Var(LocalVar(1)), Imm(1), LocalVar(2))
+		rb.Label(lp)
+		rb.Jl(Var(LocalVar(2)), Imm(0), true, dn)
+		rb.Jl(Var(GlobalVar(gParamSP)), Imm(1), true, dn)
+		rb.Add(Var(LocalVar(0)), Var(LocalVar(2)), LocalVar(4))
+		rb.Mul(Var(LocalVar(4)), Imm(2), LocalVar(4))
+		rb.LoadW(SymAddr("WORD_PARAM_TABLE"), Var(LocalVar(4)), LocalVar(3))
+		rb.Sub(Var(GlobalVar(gParamSP)), Imm(1), GlobalVar(gParamSP))
+		rb.LoadB(SymAddr("PARAM_SAVE_TY"), Var(GlobalVar(gParamSP)), LocalVar(4))
+		rb.StoreB(SymAddr("TEMP_TYPE"), Var(LocalVar(3)), Var(LocalVar(4)))
+		rb.LoadW(SymAddr("PARAM_SAVE_VAL"), Var(GlobalVar(gParamSP)), LocalVar(4))
+		rb.StoreW(SymAddr("TEMP_DATA"), Var(LocalVar(3)), Var(LocalVar(4)))
+		rb.Sub(Var(LocalVar(2)), Imm(1), LocalVar(2))
+		rb.Jump(lp)
+		rb.Label(dn)
+		rb.RTrue()
+	})
+
+	// rt_bind_word_params(L0=pstart, L1=pcount) -> 1 if ok, 0 if failed
+	c.addRt("rt_bind_word_params", 8, func(rb *RoutineBuilder) {
+		// L2=i, L3=slot, L4=ptype, L5=idx, L6=ok, L7=psp
+		und := rb.NewLabel("bwpund")
+		lp := rb.NewLabel("bwplp")
+		dn := rb.NewLabel("bwpdn")
+		fail := rb.NewLabel("bwpfl")
+		rb.Sub(Var(GlobalVar(gSP)), Var(GlobalVar(gStackBase)), LocalVar(5))
+		rb.Jl(Var(LocalVar(5)), Var(LocalVar(1)), true, und)
+		rb.Store(LocalVar(2), Imm(0))
+		rb.Label(lp)
+		rb.Jl(Var(LocalVar(2)), Var(LocalVar(1)), false, dn)
+		rb.Add(Var(LocalVar(0)), Var(LocalVar(2)), LocalVar(5))
+		rb.Mul(Var(LocalVar(5)), Imm(2), LocalVar(5))
+		rb.LoadW(SymAddr("WORD_PARAM_TABLE"), Var(LocalVar(5)), LocalVar(3))
+		rb.Add(Var(LocalVar(5)), Imm(1), LocalVar(5))
+		rb.LoadW(SymAddr("WORD_PARAM_TABLE"), Var(LocalVar(5)), LocalVar(4))
+		rb.Call1N(SymPacked("rt_pop_resolved"))
+		rb.CallS(SymPacked("rt_check_param_type"), LocalVar(6), Var(GlobalVar(gTmpType)), Var(LocalVar(4)))
+		rb.Jz(Var(LocalVar(6)), true, fail)
+
+		rb.Store(LocalVar(7), Var(GlobalVar(gParamSP)))
+		rb.Jl(Var(LocalVar(7)), Imm(64), false, fail)
+		rb.LoadB(SymAddr("TEMP_TYPE"), Var(LocalVar(3)), LocalVar(5))
+		rb.StoreB(SymAddr("PARAM_SAVE_TY"), Var(LocalVar(7)), Var(LocalVar(5)))
+		rb.LoadW(SymAddr("TEMP_DATA"), Var(LocalVar(3)), LocalVar(5))
+		rb.StoreW(SymAddr("PARAM_SAVE_VAL"), Var(LocalVar(7)), Var(LocalVar(5)))
+		rb.Add(Var(LocalVar(7)), Imm(1), GlobalVar(gParamSP))
+
+		rb.StoreB(SymAddr("TEMP_TYPE"), Var(LocalVar(3)), Var(GlobalVar(gTmpType)))
+		rb.StoreW(SymAddr("TEMP_DATA"), Var(LocalVar(3)), Var(GlobalVar(gTmpVal)))
+		rb.Add(Var(LocalVar(2)), Imm(1), LocalVar(2))
+		rb.Jump(lp)
+
+		rb.Label(fail)
+		rb.CallN(SymPacked("rt_restore_word_params"), Var(LocalVar(0)), Var(LocalVar(2)))
+		rb.RFalse()
+
+		rb.Label(und)
+		rb.PrintLiteral("ERROR: Stack is empty.")
+		rb.NewLine()
+		rb.RFalse()
+
+		rb.Label(dn)
+		rb.RTrue()
+	})
+
+	// rt_resolve_stack_range(L0=start, L1=end)
+	c.addRt("rt_resolve_stack_range", 2, func(rb *RoutineBuilder) {
+		lp := rb.NewLabel("rsrlp")
+		dn := rb.NewLabel("rsrdn")
+		rb.Label(lp)
+		rb.Jl(Var(LocalVar(0)), Var(LocalVar(1)), false, dn)
+		rb.LoadB(SymAddr("VAL_TYPE"), Var(LocalVar(0)), GlobalVar(gTmpType))
+		rb.LoadW(SymAddr("VAL_DATA"), Var(LocalVar(0)), GlobalVar(gTmpVal))
+		rb.Call1N(SymPacked("rt_resolve_current"))
+		rb.StoreB(SymAddr("VAL_TYPE"), Var(LocalVar(0)), Var(GlobalVar(gTmpType)))
+		rb.StoreW(SymAddr("VAL_DATA"), Var(LocalVar(0)), Var(GlobalVar(gTmpVal)))
+		rb.Add(Var(LocalVar(0)), Imm(1), LocalVar(0))
+		rb.Jump(lp)
+		rb.Label(dn)
+		rb.RTrue()
+	})
+
 	// rt_call_dispatch(L0=did)
-	c.addRt("rt_call_dispatch", 7, func(rb *RoutineBuilder) {
-		// L1=fn, L2=savedRoom, L3=savedObj, L4=savedFlow, L5=base, L6=tmp
+	c.addRt("rt_call_dispatch", 11, func(rb *RoutineBuilder) {
+		// L1=fn, L2=savedRoom, L3=savedObj, L4=savedFlow, L5=base, L6=tmp, L7=pstart, L8=pcount, L9=savedBase, L10=flags
 		bad := rb.NewLabel("cdbad")
+		und := rb.NewLabel("cdund")
+		noVarRes := rb.NewLabel("cdnvr")
+		noBind := rb.NewLabel("cdnb")
+		skipSetBase := rb.NewLabel("cdssb")
 		noSw := rb.NewLabel("cdnosw")
 		noRm := rb.NewLabel("cdnorm")
 		noFl := rb.NewLabel("cdnofl")
 		noRe := rb.NewLabel("cdnore")
+		baseOk := rb.NewLabel("cdbok")
+		noRestP := rb.NewLabel("cdnrp")
 		rb.Jl(Var(LocalVar(0)), Imm(1), true, bad)
 		rb.Jg(Var(LocalVar(0)), Imm(numDispatches), true, bad)
-		rb.Mul(Var(LocalVar(0)), Imm(6), LocalVar(5))
+		rb.Mul(Var(LocalVar(0)), Imm(8), LocalVar(5))
 		rb.LoadW(SymAddr("WORD_DISPATCH_TABLE"), Var(LocalVar(5)), LocalVar(1))
 		rb.Jz(Var(LocalVar(1)), true, bad)
+
+		rb.Add(Var(LocalVar(5)), Imm(5), LocalVar(6))
+		rb.LoadW(SymAddr("WORD_DISPATCH_TABLE"), Var(LocalVar(6)), LocalVar(10))
+		rb.Add(Var(LocalVar(5)), Imm(6), LocalVar(6))
+		rb.LoadW(SymAddr("WORD_DISPATCH_TABLE"), Var(LocalVar(6)), LocalVar(7))
+		rb.Add(Var(LocalVar(5)), Imm(7), LocalVar(6))
+		rb.LoadW(SymAddr("WORD_DISPATCH_TABLE"), Var(LocalVar(6)), LocalVar(8))
+
+		rb.Sub(Var(GlobalVar(gSP)), Var(GlobalVar(gStackBase)), LocalVar(6))
+		rb.Jl(Var(LocalVar(6)), Var(LocalVar(8)), true, und)
+
+		rb.And(Var(LocalVar(10)), Imm(2), LocalVar(6))
+		rb.Jz(Var(LocalVar(6)), true, noVarRes)
+		rb.Sub(Var(GlobalVar(gSP)), Var(LocalVar(8)), LocalVar(6))
+		rb.CallN(SymPacked("rt_resolve_stack_range"), Var(GlobalVar(gStackBase)), Var(LocalVar(6)))
+		rb.Label(noVarRes)
+
+		rb.Jz(Var(LocalVar(8)), true, noBind)
+		rb.CallS(SymPacked("rt_bind_word_params"), LocalVar(6), Var(LocalVar(7)), Var(LocalVar(8)))
+		rb.Jz(Var(LocalVar(6)), false, noBind)
+		rb.RTrue()
+		rb.Label(noBind)
+
 		rb.Store(LocalVar(2), Var(GlobalVar(gCtxRoom)))
 		rb.Store(LocalVar(3), Var(GlobalVar(gCtxObj)))
 		rb.Store(LocalVar(4), Var(GlobalVar(gFlowSig)))
-		rb.Add(Var(LocalVar(5)), Imm(5), LocalVar(6))
-		rb.LoadW(SymAddr("WORD_DISPATCH_TABLE"), Var(LocalVar(6)), LocalVar(6))
+		rb.Store(LocalVar(9), Var(GlobalVar(gStackBase)))
+		rb.And(Var(LocalVar(10)), Imm(2), LocalVar(6))
+		rb.Jz(Var(LocalVar(6)), false, skipSetBase)
+		rb.Store(GlobalVar(gStackBase), Var(GlobalVar(gSP)))
+		rb.Label(skipSetBase)
+		rb.And(Var(LocalVar(10)), Imm(1), LocalVar(6))
 		rb.Jz(Var(LocalVar(6)), true, noSw)
 		rb.Add(Var(LocalVar(5)), Imm(2), LocalVar(6))
 		rb.LoadW(SymAddr("WORD_DISPATCH_TABLE"), Var(LocalVar(6)), LocalVar(6))
@@ -3254,12 +3521,22 @@ func (c *compiler) emitRtWordsMathAndVars() {
 		rb.Je(Var(GlobalVar(gFlowSig)), Imm(3), false, noFl)
 		rb.Store(GlobalVar(gFlowSig), Var(LocalVar(4)))
 		rb.Label(noFl)
-		rb.Add(Var(LocalVar(5)), Imm(5), LocalVar(6))
-		rb.LoadW(SymAddr("WORD_DISPATCH_TABLE"), Var(LocalVar(6)), LocalVar(6))
+		rb.And(Var(LocalVar(10)), Imm(1), LocalVar(6))
 		rb.Jz(Var(LocalVar(6)), true, noRe)
 		rb.Store(GlobalVar(gCtxRoom), Var(LocalVar(2)))
 		rb.Store(GlobalVar(gCtxObj), Var(LocalVar(3)))
 		rb.Label(noRe)
+		rb.Jg(Var(LocalVar(9)), Var(GlobalVar(gSP)), false, baseOk)
+		rb.Store(LocalVar(9), Var(GlobalVar(gSP)))
+		rb.Label(baseOk)
+		rb.Store(GlobalVar(gStackBase), Var(LocalVar(9)))
+		rb.Jz(Var(LocalVar(8)), true, noRestP)
+		rb.CallN(SymPacked("rt_restore_word_params"), Var(LocalVar(7)), Var(LocalVar(8)))
+		rb.Label(noRestP)
+		rb.RTrue()
+		rb.Label(und)
+		rb.PrintLiteral("ERROR: Stack is empty.")
+		rb.NewLine()
 		rb.RTrue()
 		rb.Label(bad)
 		rb.PrintLiteral("ERROR: Invalid word reference.")
@@ -3325,7 +3602,7 @@ func (c *compiler) emitRtWordsMathAndVars() {
 		rb.Je(Var(LocalVar(2)), Imm(tyWordRef), false, pushEmpty)
 		rb.Jl(Var(LocalVar(3)), Imm(1), true, chkNeg)
 		rb.Jg(Var(LocalVar(3)), Imm(numDispatches), true, pushEmpty)
-		rb.Mul(Var(LocalVar(3)), Imm(6), LocalVar(6))
+		rb.Mul(Var(LocalVar(3)), Imm(8), LocalVar(6))
 		rb.Add(Var(LocalVar(6)), Imm(4), LocalVar(6))
 		rb.LoadW(SymAddr("WORD_DISPATCH_TABLE"), Var(LocalVar(6)), LocalVar(4))
 		rb.Jump(gotName)
@@ -3357,13 +3634,13 @@ func (c *compiler) emitRtWordsMathAndVars() {
 	// rt_word_stack
 	c.addRt("rt_word_stack", 2, func(rb *RoutineBuilder) {
 		rb.PrintLiteral("STACK: [")
-		rb.Store(LocalVar(0), Imm(0))
+		rb.Store(LocalVar(0), Var(GlobalVar(gStackBase)))
 		top := rb.NewLabel("top")
 		done := rb.NewLabel("done")
 		rb.Label(top)
 		rb.Jl(Var(LocalVar(0)), Var(GlobalVar(gSP)), false, done)
 		noSep := rb.NewLabel("nosep")
-		rb.Jz(Var(LocalVar(0)), true, noSep)
+		rb.Je(Var(LocalVar(0)), Var(GlobalVar(gStackBase)), true, noSep)
 		rb.PrintLiteral(" ")
 		rb.Label(noSep)
 		rb.LoadB(SymAddr("VAL_TYPE"), Var(LocalVar(0)), LocalVar(1))
@@ -3448,7 +3725,7 @@ func (c *compiler) emitRtWordsMathAndVars() {
 	// rt_word_save / rt_word_load
 	c.addRt("rt_word_save", 1, func(rb *RoutineBuilder) {
 		noArg := rb.NewLabel("noarg")
-		rb.Jz(Var(GlobalVar(gSP)), true, noArg)
+		rb.Je(Var(GlobalVar(gSP)), Var(GlobalVar(gStackBase)), true, noArg)
 		rb.Call1N(SymPacked("rt_pop_resolved"))
 		rb.Label(noArg)
 		rb.Save(LocalVar(0))
@@ -3457,7 +3734,7 @@ func (c *compiler) emitRtWordsMathAndVars() {
 
 	c.addRt("rt_word_load", 1, func(rb *RoutineBuilder) {
 		noArg := rb.NewLabel("noarg")
-		rb.Jz(Var(GlobalVar(gSP)), true, noArg)
+		rb.Je(Var(GlobalVar(gSP)), Var(GlobalVar(gStackBase)), true, noArg)
 		rb.Call1N(SymPacked("rt_pop_resolved"))
 		rb.Label(noArg)
 		rb.Restore(LocalVar(0))
@@ -3467,6 +3744,10 @@ func (c *compiler) emitRtWordsMathAndVars() {
 	c.addRt("rt_word_unsupported_mud", 0, func(rb *RoutineBuilder) {
 		rb.PrintLiteral("ERROR: This command is only available in MUD mode.")
 		rb.NewLine()
+		rb.RFalse()
+	})
+	c.addRt("rt_word_time_ms", 0, func(rb *RoutineBuilder) {
+		rb.CallN(SymPacked("rt_push"), Imm(tyInt), Imm(-1))
 		rb.RFalse()
 	})
 }
@@ -4068,12 +4349,12 @@ func (c *compiler) emitRtLoopsAndChoice() {
 	c.addRt("rt_loop_enter", 4, func(rb *RoutineBuilder) {
 		// L0=varNameID, L1=base, L2=count, L3=d
 		empty := rb.NewLabel("lempty")
-		rb.Jz(Var(GlobalVar(gSP)), true, empty)
+		rb.Je(Var(GlobalVar(gSP)), Var(GlobalVar(gStackBase)), true, empty)
 		okDepth := rb.NewLabel("okd")
 		rb.Jl(Var(GlobalVar(gLoopDepth)), Imm(loopMaxDepth), true, okDepth)
 		rb.PrintLiteral("ERROR: Loop nesting too deep.")
 		rb.NewLine()
-		rb.Store(GlobalVar(gSP), Imm(0))
+		rb.Store(GlobalVar(gSP), Var(GlobalVar(gStackBase)))
 		rb.RFalse()
 		rb.Label(okDepth)
 
@@ -4082,10 +4363,10 @@ func (c *compiler) emitRtLoopsAndChoice() {
 		top := rb.NewLabel("ptop")
 		done := rb.NewLabel("pdone")
 		rb.Label(top)
-		rb.Jz(Var(GlobalVar(gSP)), true, done)
+		rb.Je(Var(GlobalVar(gSP)), Var(GlobalVar(gStackBase)), true, done)
 		capOk := rb.NewLabel("capok")
 		rb.Jl(Var(GlobalVar(gLoopPoolTop)), Imm(loopPoolCap), true, capOk)
-		rb.Store(GlobalVar(gSP), Imm(0))
+		rb.Store(GlobalVar(gSP), Var(GlobalVar(gStackBase)))
 		rb.Jump(done)
 		rb.Label(capOk)
 		rb.Call1N(SymPacked("rt_pop_raw"))
@@ -4264,7 +4545,8 @@ func (c *compiler) emitRtLoopsAndChoice() {
 		// L0=min, L1=max, L2=ok, L3=val
 		noArgs := rb.NewLabel("noargs")
 		haveBounds := rb.NewLabel("hb")
-		rb.Jl(Var(GlobalVar(gSP)), Imm(2), true, noArgs)
+		rb.Sub(Var(GlobalVar(gSP)), Var(GlobalVar(gStackBase)), LocalVar(2))
+		rb.Jl(Var(LocalVar(2)), Imm(2), true, noArgs)
 		rb.Call1S(SymPacked("rt_pop_int"), LocalVar(1))
 		rb.Call1S(SymPacked("rt_pop_int"), LocalVar(0))
 		noSwap := rb.NewLabel("ns")

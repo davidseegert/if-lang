@@ -2399,6 +2399,8 @@ func (c *compiler) emitRtMain() {
 		rb.Store(GlobalVar(gFlowSig), Imm(0))
 		rb.Call1N(SymPacked("rt_clear_temp_vars"))
 		rb.Store(GlobalVar(gSP), Imm(0))
+		rb.Store(GlobalVar(gStackBase), Imm(0))
+		rb.Store(GlobalVar(gParamSP), Imm(0))
 		rb.Jump(loopTop)
 
 		rb.Label(loopEnd)

@@ -114,6 +114,7 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 	localObjects := make(map[string]bool)
 	localVars := make(map[string]bool)
 	localWords := make(map[string]bool)
+	localWordParamCounts := make(map[string]int)
 	isWordsFile := baseName == "words.if" || strings.Contains(slashPath, "/words/")
 	isRoomFile := strings.Contains(slashPath, "/rooms/")
 	for _, line := range lines {
@@ -122,18 +123,22 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 			continue
 		}
 		if strings.HasPrefix(tokens[0].Value, "^") {
-			wn := ""
-			if tokens[0].Value == "^" && len(tokens) >= 2 {
-				wn = tokens[1].Value
-			} else if len(tokens[0].Value) > 1 {
-				wn = tokens[0].Value[1:]
+			tokVals := make([]string, len(tokens))
+			for ti, tok := range tokens {
+				tokVals[ti] = tok.Value
 			}
+			wn, wParams, _, _, _ := ir.ParseWordHeader(tokVals)
 			if wn != "" {
 				wNorm := NormalizeKey(wn)
 				if (isWordsFile && ir.ValidCallbackNames[wNorm]) || (isRoomFile && (wNorm == "_enter" || wNorm == "_exit")) {
 					continue
 				}
 				localWords[wNorm] = true
+				if _, exists := localWordParamCounts[wNorm]; !exists {
+					localWordParamCounts[wNorm] = len(wParams)
+				} else if localWordParamCounts[wNorm] != len(wParams) {
+					localWordParamCounts[wNorm] = -1
+				}
 			}
 			continue
 		}
@@ -184,6 +189,21 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 	seenWordsInScope := make(map[string]bool)
 	currentObjScope := ""
 	currentObjIndent := -1
+	currentWordIndent := -1
+	var currentWordParams map[string]bool
+	effectiveLocalVars := func() map[string]bool {
+		if len(currentWordParams) == 0 {
+			return localVars
+		}
+		merged := make(map[string]bool, len(localVars)+len(currentWordParams))
+		for k, v := range localVars {
+			merged[k] = v
+		}
+		for k, v := range currentWordParams {
+			merged[k] = v
+		}
+		return merged
+	}
 	type choiceScope struct {
 		headerIndent int
 		optIndent    int
@@ -218,6 +238,10 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 			currentObjScope = ""
 			currentObjIndent = -1
 		}
+		if currentWordIndent >= 0 && indent <= currentWordIndent {
+			currentWordIndent = -1
+			currentWordParams = nil
+		}
 
 		if prefix != "?" && prefix != "~" {
 			delete(activeIfIndents, indent)
@@ -242,12 +266,152 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 								Message:  "Choice option conditional '?' is missing a condition expression.",
 							})
 						} else {
-							diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, "?", tokens[ti+1:], localObjects, localVars, localWords)...)
+							diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, "?", tokens[ti+1:], localObjects, effectiveLocalVars(), localWords, localWordParamCounts)...)
 						}
 						break
 					}
 				}
 			}
+		}
+
+		if strings.HasPrefix(prefix, "^") {
+			tokVals := make([]string, len(tokens))
+			for ti, tok := range tokens {
+				tokVals[ti] = tok.Value
+			}
+			wordName, params, variadic, invalidParams, dupParams := ir.ParseWordHeader(tokVals)
+			if wordName == "" {
+				diags = append(diags, Diagnostic{
+					File:     filePath,
+					Line:     lineIdx,
+					StartCol: tokens[0].StartCol,
+					EndCol:   tokens[0].EndCol,
+					Severity: SeverityError,
+					Code:     "empty-word-def",
+					Message:  "Word definition '^' is missing a word name.",
+				})
+				continue
+			}
+			wTok := tokens[0]
+			if prefix == "^" && len(tokens) >= 2 {
+				wTok = tokens[1]
+			}
+			wNorm := NormalizeKey(wordName)
+			isCallback := isWordsFile && strings.HasPrefix(wNorm, "_")
+			isRoomLifecycle := isRoomFile && (wNorm == "_enter" || wNorm == "_exit")
+			if isCallback {
+				if !ir.ValidCallbackNames[wNorm] {
+					diags = append(diags, Diagnostic{
+						File:     filePath,
+						Line:     lineIdx,
+						StartCol: wTok.StartCol,
+						EndCol:   wTok.EndCol,
+						Severity: SeverityWarning,
+						Code:     "unknown-callback",
+						Message:  fmt.Sprintf("Unknown callback hook '^ %s' (expected lifecycle hook such as _load, _before_input, _after_input, etc.).", wTok.Value),
+					})
+				}
+			} else if !isRoomLifecycle {
+				if _, isBuiltin := BuiltInWords[wNorm]; isBuiltin {
+					diags = append(diags, Diagnostic{
+						File:     filePath,
+						Line:     lineIdx,
+						StartCol: wTok.StartCol,
+						EndCol:   wTok.EndCol,
+						Severity: SeverityError,
+						Code:     "builtin-word-override",
+						Message:  fmt.Sprintf("Cannot define custom word '^ %s': conflicts with built-in word.", wTok.Value),
+					})
+				}
+			}
+			scopeKey := currentObjScope + ":" + wNorm
+			if seenWordsInScope[scopeKey] {
+				diags = append(diags, Diagnostic{
+					File:     filePath,
+					Line:     lineIdx,
+					StartCol: wTok.StartCol,
+					EndCol:   wTok.EndCol,
+					Severity: SeverityError,
+					Code:     "duplicate-word-def",
+					Message:  fmt.Sprintf("Duplicate word definition '^ %s' in the same scope.", wTok.Value),
+				})
+			}
+			seenWordsInScope[scopeKey] = true
+
+			if (isCallback || isRoomLifecycle) && (len(params) > 0 || variadic || len(invalidParams) > 0 || len(dupParams) > 0) {
+				diags = append(diags, Diagnostic{
+					File:     filePath,
+					Line:     lineIdx,
+					StartCol: wTok.StartCol,
+					EndCol:   tokens[len(tokens)-1].EndCol,
+					Severity: SeverityError,
+					Code:     "callback-params",
+					Message:  fmt.Sprintf("Lifecycle hook '^ %s' cannot declare input variables.", wordName),
+				})
+			} else {
+				paramStartIdx := 1
+				if prefix == "^" {
+					paramStartIdx = 2
+				}
+				seenEllipsis := false
+				seenP := make(map[string]bool)
+				for _, ptok := range tokens[paramStartIdx:] {
+					if strings.HasPrefix(ptok.Value, "'") {
+						break
+					}
+					if seenEllipsis {
+						diags = append(diags, Diagnostic{
+							File:     filePath,
+							Line:     lineIdx,
+							StartCol: ptok.StartCol,
+							EndCol:   ptok.EndCol,
+							Severity: SeverityError,
+							Code:     "invalid-word-param",
+							Message:  fmt.Sprintf("Unexpected token '%s' after variadic '...'; '...' must be the last input on word '^ %s'.", ptok.Value, wordName),
+						})
+						continue
+					}
+					if ptok.Value == "..." {
+						seenEllipsis = true
+						continue
+					}
+					p, ok := ir.ParseWordParam(ptok.Value)
+					if !ok {
+						diags = append(diags, Diagnostic{
+							File:     filePath,
+							Line:     lineIdx,
+							StartCol: ptok.StartCol,
+							EndCol:   ptok.EndCol,
+							Severity: SeverityError,
+							Code:     "invalid-word-param",
+							Message:  fmt.Sprintf("Invalid word input variable '%s' (expected '&name', '<type&name>', or trailing '...').", ptok.Value),
+						})
+						continue
+					}
+					if seenP[p.VarName] {
+						diags = append(diags, Diagnostic{
+							File:     filePath,
+							Line:     lineIdx,
+							StartCol: ptok.StartCol,
+							EndCol:   ptok.EndCol,
+							Severity: SeverityError,
+							Code:     "duplicate-word-param",
+							Message:  fmt.Sprintf("Duplicate input variable '&%s' on word '^ %s'.", p.VarName, wordName),
+						})
+						continue
+					}
+					seenP[p.VarName] = true
+				}
+			}
+
+			if len(params) > 0 {
+				currentWordIndent = indent
+				currentWordParams = make(map[string]bool, len(params))
+				for _, p := range params {
+					currentWordParams[NormalizeKey(p.VarName)] = true
+				}
+			}
+			continue
 		}
 
 		switch prefix {
@@ -358,58 +522,6 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 				}
 			}
 
-		case "^":
-			if len(tokens) < 2 {
-				diags = append(diags, Diagnostic{
-					File:     filePath,
-					Line:     lineIdx,
-					StartCol: tokens[0].StartCol,
-					EndCol:   tokens[0].EndCol,
-					Severity: SeverityError,
-					Code:     "empty-word-def",
-					Message:  "Word definition '^' is missing a word name.",
-				})
-				continue
-			}
-			wTok := tokens[1]
-			wNorm := NormalizeKey(wTok.Value)
-			if isWordsFile && strings.HasPrefix(wNorm, "_") {
-				if !ir.ValidCallbackNames[wNorm] {
-					diags = append(diags, Diagnostic{
-						File:     filePath,
-						Line:     lineIdx,
-						StartCol: wTok.StartCol,
-						EndCol:   wTok.EndCol,
-						Severity: SeverityWarning,
-						Code:     "unknown-callback",
-						Message:  fmt.Sprintf("Unknown callback hook '^ %s' (expected lifecycle hook such as _load, _before_input, _after_input, etc.).", wTok.Value),
-					})
-				}
-			} else if _, isBuiltin := BuiltInWords[wNorm]; isBuiltin {
-				diags = append(diags, Diagnostic{
-					File:     filePath,
-					Line:     lineIdx,
-					StartCol: wTok.StartCol,
-					EndCol:   wTok.EndCol,
-					Severity: SeverityError,
-					Code:     "builtin-word-override",
-					Message:  fmt.Sprintf("Cannot define custom word '^ %s': conflicts with built-in word.", wTok.Value),
-				})
-			}
-			scopeKey := currentObjScope + ":" + wNorm
-			if seenWordsInScope[scopeKey] {
-				diags = append(diags, Diagnostic{
-					File:     filePath,
-					Line:     lineIdx,
-					StartCol: wTok.StartCol,
-					EndCol:   wTok.EndCol,
-					Severity: SeverityError,
-					Code:     "duplicate-word-def",
-					Message:  fmt.Sprintf("Duplicate word definition '^ %s' in the same scope.", wTok.Value),
-				})
-			}
-			seenWordsInScope[scopeKey] = true
-
 		case "$":
 			if len(tokens) < 3 {
 				diags = append(diags, Diagnostic{
@@ -447,7 +559,7 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 				})
 				continue
 			}
-			diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, "?", tokens[1:], localObjects, localVars, localWords)...)
+			diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, "?", tokens[1:], localObjects, effectiveLocalVars(), localWords, localWordParamCounts)...)
 
 		case "~":
 			if !activeIfIndents[indent] {
@@ -462,14 +574,14 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 				})
 			}
 			if len(tokens) > 1 {
-				diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, "~", tokens[1:], localObjects, localVars, localWords)...)
+				diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, "~", tokens[1:], localObjects, effectiveLocalVars(), localWords, localWordParamCounts)...)
 			}
 
 		case ":", ";":
 			if len(tokens) < 2 {
 				continue
 			}
-			diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, prefix, tokens[1:], localObjects, localVars, localWords)...)
+			diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, prefix, tokens[1:], localObjects, effectiveLocalVars(), localWords, localWordParamCounts)...)
 
 		case ">":
 			choiceStack = append(choiceStack, choiceScope{headerIndent: indent, optIndent: -1})
@@ -488,7 +600,7 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 					})
 					continue
 				}
-				diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, prefix, tokens[1:], localObjects, localVars, localWords)...)
+				diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, prefix, tokens[1:], localObjects, effectiveLocalVars(), localWords, localWordParamCounts)...)
 			}
 		}
 	}
@@ -496,7 +608,90 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 	return diags
 }
 
-func (idx *Index) validateScriptTokens(filePath string, lineIdx int, prefix string, exprTokens []Token, localObjects, localVars, localWords map[string]bool) []Diagnostic {
+func (idx *Index) customWordArity(word string, pt *ir.ParsedWordTarget, localWords map[string]bool, localWordParamCounts map[string]int) (int, bool) {
+	norm := NormalizeKey(word)
+	if pt != nil {
+		norm = NormalizeKey(pt.WordName)
+		if pt.Kind == ir.WordTargetGlobal {
+			if cw, ok := idx.Words[norm]; ok {
+				return len(cw.Params), true
+			}
+			return 0, false
+		}
+		if pt.Kind == ir.WordTargetRoom {
+			rNorm := NormalizeKey(pt.Room)
+			arity := -1
+			for _, d := range idx.ScopedWords[norm] {
+				if d.Scope == rNorm {
+					if arity == -1 {
+						arity = len(d.Params)
+					} else if arity != len(d.Params) {
+						return 0, false
+					}
+				}
+			}
+			if arity >= 0 {
+				return arity, true
+			}
+			return 0, false
+		}
+		if pt.Kind == ir.WordTargetObject || pt.Kind == ir.WordTargetGlobalObject || pt.Kind == ir.WordTargetRoomObject {
+			oNorm := NormalizeKey(pt.Obj)
+			rNorm := NormalizeKey(pt.Room)
+			arity := -1
+			for _, d := range idx.ScopedWords[norm] {
+				match := false
+				if pt.Kind == ir.WordTargetRoomObject {
+					match = d.Scope == rNorm+"@"+oNorm
+				} else if pt.Kind == ir.WordTargetGlobalObject {
+					match = d.Scope == "@"+oNorm
+				} else {
+					match = d.Scope == "@"+oNorm || strings.HasSuffix(d.Scope, "@"+oNorm)
+				}
+				if match {
+					if arity == -1 {
+						arity = len(d.Params)
+					} else if arity != len(d.Params) {
+						return 0, false
+					}
+				}
+			}
+			if arity >= 0 {
+				return arity, true
+			}
+			return 0, false
+		}
+	}
+
+	if localWords[norm] {
+		if cnt, ok := localWordParamCounts[norm]; ok && cnt >= 0 {
+			return cnt, true
+		}
+		return 0, false
+	}
+
+	arity := -1
+	for _, d := range idx.ScopedWords[norm] {
+		if arity == -1 {
+			arity = len(d.Params)
+		} else if arity != len(d.Params) {
+			return 0, false
+		}
+	}
+	if cw, ok := idx.Words[norm]; ok {
+		if arity == -1 {
+			arity = len(cw.Params)
+		} else if arity != len(cw.Params) {
+			return 0, false
+		}
+	}
+	if arity >= 0 {
+		return arity, true
+	}
+	return 0, false
+}
+
+func (idx *Index) validateScriptTokens(filePath string, lineIdx int, prefix string, exprTokens []Token, localObjects, localVars, localWords map[string]bool, localWordParamCounts map[string]int) []Diagnostic {
 	var diags []Diagnostic
 
 	stackDepth := 0
@@ -669,6 +864,18 @@ func (idx *Index) validateScriptTokens(filePath string, lineIdx int, prefix stri
 		// 5.5. Explicit custom word call (^word, ^^word, #room^word, @obj^word, @@obj^word, #room@obj^word)
 		if pt, ok := ir.ParseWordCallTarget(word); ok {
 			diags = append(diags, idx.validateWordTargetToken(filePath, lineIdx, tok, pt, localObjects, localWords, false)...)
+			if n, known := idx.customWordArity(pt.WordName, &pt, localWords, localWordParamCounts); known && !dynamicStack && stackDepth < n {
+				diags = append(diags, Diagnostic{
+					File:     filePath,
+					Line:     lineIdx,
+					StartCol: tok.StartCol,
+					EndCol:   tok.EndCol,
+					Severity: SeverityError,
+					Code:     "stack-underflow",
+					Message:  fmt.Sprintf("Stack underflow: '%s' requires %d input(s) on the stack, but only %d available (evaluated right-to-left).", word, n, stackDepth),
+				})
+			}
+			stackDepth = 0
 			dynamicStack = true
 			continue
 		}
@@ -676,10 +883,34 @@ func (idx *Index) validateScriptTokens(filePath string, lineIdx int, prefix stri
 		// 6. Custom ^ word (global, local file, or inherited/scoped)
 		normWordKey := NormalizeKey(word)
 		if localWords[normWordKey] || len(idx.ScopedWords[normWordKey]) > 0 {
+			if n, known := idx.customWordArity(normWordKey, nil, localWords, localWordParamCounts); known && !dynamicStack && stackDepth < n {
+				diags = append(diags, Diagnostic{
+					File:     filePath,
+					Line:     lineIdx,
+					StartCol: tok.StartCol,
+					EndCol:   tok.EndCol,
+					Severity: SeverityError,
+					Code:     "stack-underflow",
+					Message:  fmt.Sprintf("Stack underflow: '%s' requires %d input(s) on the stack, but only %d available (evaluated right-to-left).", word, n, stackDepth),
+				})
+			}
+			stackDepth = 0
 			dynamicStack = true
 			continue
 		}
 		if _, ok := idx.Words[normWordKey]; ok {
+			if n, known := idx.customWordArity(normWordKey, nil, localWords, localWordParamCounts); known && !dynamicStack && stackDepth < n {
+				diags = append(diags, Diagnostic{
+					File:     filePath,
+					Line:     lineIdx,
+					StartCol: tok.StartCol,
+					EndCol:   tok.EndCol,
+					Severity: SeverityError,
+					Code:     "stack-underflow",
+					Message:  fmt.Sprintf("Stack underflow: '%s' requires %d input(s) on the stack, but only %d available (evaluated right-to-left).", word, n, stackDepth),
+				})
+			}
+			stackDepth = 0
 			dynamicStack = true
 			continue
 		}

@@ -3,13 +3,174 @@ package ir
 import (
 	"fmt"
 	"strings"
+
+	"seegert.org/interactive-fiction/pkg/diag"
 )
+
+// WordParamType classifies an optional type constraint on a '^' word input variable.
+type WordParamType uint8
+
+const (
+	WordParamAny     WordParamType = 0 // untyped &var
+	WordParamNumber  WordParamType = 1 // <number&var> (integer or float)
+	WordParamInteger WordParamType = 2 // <integer&var> / <int&var>
+	WordParamFloat   WordParamType = 3 // <float&var> (integer or float; warns on Z-code)
+	WordParamString  WordParamType = 4 // <string&var> / <text&var>
+	WordParamBoolean WordParamType = 5 // <boolean&var> / <bool&var>
+	WordParamRoom    WordParamType = 6 // <room&var>
+	WordParamObject  WordParamType = 7 // <object&var>
+	WordParamWord    WordParamType = 8 // <word&var>
+)
+
+// Label returns the human-readable type name matching Go engine diagnostics.
+func (t WordParamType) Label() string {
+	switch t {
+	case WordParamNumber:
+		return "Number"
+	case WordParamInteger:
+		return "Integer"
+	case WordParamFloat:
+		return "Number"
+	case WordParamString:
+		return "String"
+	case WordParamBoolean:
+		return "Boolean"
+	case WordParamRoom:
+		return "Room"
+	case WordParamObject:
+		return "Object"
+	case WordParamWord:
+		return "WordRef"
+	default:
+		return ""
+	}
+}
+
+// WordParam represents one declared input variable on a '^ name ...' header.
+type WordParam struct {
+	VarName string
+	Type    WordParamType
+	Raw     string
+	Span    diag.Span
+}
+
+// ParseWordParam parses a single '^' header parameter token: '&var' or '<type&var>'.
+func ParseWordParam(tok string) (WordParam, bool) {
+	if strings.HasPrefix(tok, "&") {
+		name := tok[1:]
+		if !isValidVariableIdentifier(name) {
+			return WordParam{}, false
+		}
+		return WordParam{
+			VarName: name,
+			Type:    WordParamAny,
+			Raw:     tok,
+		}, true
+	}
+	if len(tok) >= 4 && strings.HasPrefix(tok, "<") && strings.HasSuffix(tok, ">") {
+		inner := tok[1 : len(tok)-1]
+		if inner == "" || strings.ContainsAny(inner, " \t\r\n:") {
+			return WordParam{}, false
+		}
+		amp := strings.IndexByte(inner, '&')
+		if amp <= 0 || amp >= len(inner)-1 {
+			return WordParam{}, false
+		}
+		typeName := strings.ToLower(inner[:amp])
+		varName := inner[amp+1:]
+		if !isValidVariableIdentifier(varName) {
+			return WordParam{}, false
+		}
+		var pt WordParamType
+		switch typeName {
+		case "number":
+			pt = WordParamNumber
+		case "integer", "int":
+			pt = WordParamInteger
+		case "float":
+			pt = WordParamFloat
+		case "string", "text":
+			pt = WordParamString
+		case "boolean", "bool":
+			pt = WordParamBoolean
+		case "room":
+			pt = WordParamRoom
+		case "object":
+			pt = WordParamObject
+		case "word":
+			pt = WordParamWord
+		default:
+			return WordParam{}, false
+		}
+		return WordParam{
+			VarName: varName,
+			Type:    pt,
+			Raw:     tok,
+		}, true
+	}
+	return WordParam{}, false
+}
+
+// ParseWordHeader parses tokens of a '^' header line ('^ name ...' or '^name ...'),
+// returning the word name, valid parsed parameters, whether a trailing '...' variadic marker
+// is present, invalid parameter tokens, and duplicate variable names.
+func ParseWordHeader(tokens []string) (name string, params []WordParam, variadic bool, invalid []string, duplicates []string) {
+	if len(tokens) == 0 {
+		return "", nil, false, nil, nil
+	}
+	paramStart := 1
+	if tokens[0] == "^" {
+		if len(tokens) >= 2 && !strings.HasPrefix(tokens[1], "'") {
+			name = tokens[1]
+			paramStart = 2
+		} else {
+			return "", nil, false, nil, nil
+		}
+	} else if strings.HasPrefix(tokens[0], "^") {
+		name = tokens[0][1:]
+		paramStart = 1
+	} else {
+		return "", nil, false, nil, nil
+	}
+	if name == "" {
+		return "", nil, false, nil, nil
+	}
+	seen := make(map[string]bool)
+	for i := paramStart; i < len(tokens); i++ {
+		tok := tokens[i]
+		if strings.HasPrefix(tok, "'") {
+			break
+		}
+		if variadic {
+			invalid = append(invalid, tok)
+			continue
+		}
+		if tok == "..." {
+			variadic = true
+			continue
+		}
+		p, ok := ParseWordParam(tok)
+		if !ok {
+			invalid = append(invalid, tok)
+			continue
+		}
+		if seen[p.VarName] {
+			duplicates = append(duplicates, p.VarName)
+			continue
+		}
+		seen[p.VarName] = true
+		params = append(params, p)
+	}
+	return name, params, variadic, invalid, duplicates
+}
 
 // WordDef represents a '^ name' custom word definition.
 type WordDef struct {
-	Name   string
-	Body   []Node
-	Source string
+	Name     string
+	Params   []WordParam
+	Variadic bool
+	Body     []Node
+	Source   string
 }
 
 // WordTargetKind classifies a parsed word call or ~ reference.
@@ -135,6 +296,8 @@ type WordBodyEntry struct {
 	RoomName    string // "" for global / global object
 	ObjName     string // "" for global / room
 	IsGlobalObj bool
+	Params      []WordParam
+	Variadic    bool
 	Body        []Node
 }
 
@@ -191,7 +354,7 @@ func BuildWordRegistry(proj *GameProject) *WordRegistry {
 		return id
 	}
 
-	addBody := func(name, roomName, objName string, isGlobalObj bool, body []Node) int {
+	addBody := func(name, roomName, objName string, isGlobalObj bool, params []WordParam, variadic bool, body []Node) int {
 		low := strings.ToLower(name)
 		nid := internName(low)
 		bid := len(reg.Bodies) + 1
@@ -202,6 +365,8 @@ func BuildWordRegistry(proj *GameProject) *WordRegistry {
 			RoomName:    roomName,
 			ObjName:     objName,
 			IsGlobalObj: isGlobalObj,
+			Params:      params,
+			Variadic:    variadic,
 			Body:        body,
 		})
 		return bid
@@ -227,7 +392,9 @@ func BuildWordRegistry(proj *GameProject) *WordRegistry {
 	// 1. Global words
 	for _, wn := range proj.CustomWordOrder {
 		body := proj.CustomWords[wn]
-		bid := addBody(wn, "", "", false, body)
+		params := proj.CustomWordParams[wn]
+		variadic := proj.CustomWordVariadic[wn]
+		bid := addBody(wn, "", "", false, params, variadic, body)
 		did := addDispatch(bid, wn, 0, "", "", false)
 		reg.GlobalDispatch[strings.ToLower(wn)] = did
 	}
@@ -243,7 +410,7 @@ func BuildWordRegistry(proj *GameProject) *WordRegistry {
 		m := make(map[string]int)
 		for _, wn := range obj.WordOrder {
 			lowW := strings.ToLower(wn)
-			bid := addBody(lowW, "", lowObj, true, obj.Words[wn])
+			bid := addBody(lowW, "", lowObj, true, obj.WordParams[wn], obj.WordVariadic[wn], obj.Words[wn])
 			m[lowW] = bid
 			reg.HasScoped[lowW] = true
 		}
@@ -310,7 +477,7 @@ func BuildWordRegistry(proj *GameProject) *WordRegistry {
 			if lowW == "_enter" || lowW == "_exit" {
 				continue
 			}
-			bid := addBody(lowW, lowRoom, "", false, r.Words[wn])
+			bid := addBody(lowW, lowRoom, "", false, r.WordParams[wn], r.WordVariadic[wn], r.Words[wn])
 			did := addDispatch(bid, lowW, 1, lowRoom, "", true)
 			reg.RoomDispatch[lowRoom+"\x00"+lowW] = did
 			reg.HasScoped[lowW] = true
@@ -324,7 +491,7 @@ func BuildWordRegistry(proj *GameProject) *WordRegistry {
 			ownBodies := make(map[string]int)
 			for _, wn := range obj.WordOrder {
 				lowW := strings.ToLower(wn)
-				bid := addBody(lowW, lowRoom, lowObj, false, obj.Words[wn])
+				bid := addBody(lowW, lowRoom, lowObj, false, obj.WordParams[wn], obj.WordVariadic[wn], obj.Words[wn])
 				ownBodies[lowW] = bid
 				reg.HasScoped[lowW] = true
 			}

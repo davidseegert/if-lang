@@ -11,8 +11,7 @@ MainRoom
         IRON_DOOR_OPEN
 @ innkeeper < npc
     $ mood 7
-    ^ on_ask
-        ; set &topic
+    ^ on_ask &topic
         INNKEEPER: &topic $mood
 @ rock
     A silent rock.

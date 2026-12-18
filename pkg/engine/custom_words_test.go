@@ -10,20 +10,19 @@ func TestCustomWordsScopesAndDispatch(t *testing.T) {
 		"variables.if": `$ hp 10
 $ stored_cb ""
 `,
-		"words.if": `^ heal
-	; set $hp + $hp
+		"words.if": `^ heal &amount
+	: set $hp + $hp &amount
 	HEALED: $hp
 ^ greet
 	GLOBAL_GREET
-^ run_cb
-	; set &fn
+^ run_cb &fn
 	? exists &fn
-		; call &fn
+		: call &fn
 	~
 		NO_CB
 `,
-		"words/math.if": `^ double
-	; * 2
+		"words/math.if": `^ double &n
+	: * 2 &n
 `,
 		"words/_callbacks.if": `^ _load
 	CB_ON_LOAD
@@ -45,8 +44,7 @@ $ stored_cb ""
 			: on_open
 `,
 		"objects/npc.if": `@ npc
-	^ on_ask
-		; set &topic
+	^ on_ask &topic
 		DEFAULT_NPC: &topic
 `,
 		"rooms/_main.if": `MainRoom
@@ -62,8 +60,7 @@ $ stored_cb ""
 		IRON_DOOR_OPEN
 @ innkeeper < npc
 	$ mood 7
-	^ on_ask
-		; set &topic
+	^ on_ask &topic
 		INNKEEPER: &topic $mood
 @ silent_rock
 	Just a rock.
@@ -222,5 +219,164 @@ func TestCustomWordsValidationErrors(t *testing.T) {
 	}
 	if !strings.Contains(out, "rdup") {
 		t.Errorf("expected duplicate word error for 'rdup', got:\n%s", out)
+	}
+}
+
+func TestWordParamsAndIsolatedStack(t *testing.T) {
+	files := map[string]string{
+		"variables.if": `$ hp 10
+$ score 0
+`,
+		"words.if": `^ sub_pair &a &b
+	: - &a &b
+^ pair_sum &a &b
+	: + &a &b
+	; - &a &b
+^ fact <number&n>
+	? <= &n 1
+		: return 1
+	: * &n fact - &n 1
+^ early_check <integer&x>
+	? < &x 0
+		: return 0
+	: + &x 10
+^ typed_num <number&v>
+	: + &v 1
+^ typed_int <integer&v>
+	: + &v 1
+^ typed_flt <float&v>
+	: + &v 0.5
+^ typed_str <string&v>
+	: str_len &v
+^ typed_bool <boolean&v>
+	: not &v
+^ typed_room <room&v>
+	: room_name &v
+^ typed_obj <object&v>
+	: object_name &v
+^ typed_word <word&v>
+	: call &v 4
+^ double &n
+	: * 2 &n
+^ sum ...
+	& total 0
+	% < 0 stack_size
+		; set &total + &total
+	: &total
+^ weighted_sum <number&factor> ...
+	; sum
+	; * &factor
+^ multi_head &tag <integer&mult> ...
+	& cnt 0
+	; set &cnt stack_size
+	: print &tag
+	: * &cnt &mult
+^ count_all ...
+	& cnt 0
+	; set &cnt stack_size
+	: &cnt
+^ shadow_rest &a ...
+	; + &a
+^ inner_v_caller &n
+	: sum &n 1 2
+`,
+		"rooms/_main.if": `MainHall
+@ brass_key
+	A brass key.
+! run_ok
+	& a 999
+	: print sub_pair 10 3
+	| 
+	: print * double 5 3
+	| 
+	: print + pair_sum 10 4
+	| 
+	: print fact 5
+	| 
+	: print early_check -5
+	| 
+	: print early_check 5
+	| 
+	: print &a
+	| 
+	: print typed_num 2.5
+	| 
+	: print typed_int 4
+	| 
+	: print typed_flt 1.5
+	| 
+	: print typed_str "abcd"
+	| 
+	: print typed_bool true
+	| 
+	: print typed_room #other
+	| 
+	: print typed_obj @brass_key
+	| 
+	: print typed_word ~double
+! run_variadic
+	& a 100
+	: print sum 1 2 3 4
+	| 
+	: print weighted_sum 10 2 3 4
+	| 
+	: print weighted_sum 10
+	| 
+	: print multi_head "cnt:" 5 1 2 3
+	| 
+	: print count_all
+	| 
+	: print count_all 7 8 9
+	| 
+	: print shadow_rest 10 &a
+	| 
+	: print &a
+	| 
+	: print * inner_v_caller 4 3
+! run_errors
+	: sub_pair 1
+	: weighted_sum
+	: multi_head "tag"
+	: weighted_sum "bad" 1 2
+	: typed_int 1.5
+	: typed_int "abc"
+	: typed_bool 1
+	: typed_room @brass_key
+	: typed_obj #other
+	: typed_word "double"
+`,
+		"rooms/other.if": `SideRoom
+`,
+	}
+
+	e, mockIO := setupTempGame(t, files)
+	e.initNewGame()
+
+	mockIO.Output = nil
+	e.RunTurn("run_ok")
+	gotLines := strings.Fields(strings.Join(mockIO.Output, ""))
+	gotJoined := strings.Join(gotLines, "|")
+	wantJoined := "7|30|20|120|0|15|999|3.5|5|2|4|false|other|brass|key|8"
+	if gotJoined != wantJoined {
+		t.Errorf("run_ok got %q, want %q\nraw:\n%s", gotJoined, wantJoined, strings.Join(mockIO.Output, ""))
+	}
+
+	mockIO.Output = nil
+	e.RunTurn("run_errors")
+	errOut := strings.Join(mockIO.Output, "")
+	if !strings.Contains(errOut, "ErrorStackEmpty") {
+		t.Errorf("expected ErrorStackEmpty for underflow, got:\n%s", errOut)
+	}
+	if strings.Count(errOut, "ErrorTypeMismatch") < 7 {
+		t.Errorf("expected 7 ErrorTypeMismatch errors, got:\n%s", errOut)
+	}
+
+	mockIO.Output = nil
+	e.RunTurn("run_variadic")
+	vLines := strings.Fields(strings.Join(mockIO.Output, ""))
+	vJoined := strings.Join(vLines, "|")
+	vWant := "10|90|0|cnt:15|0|3|110|100|21"
+	if vJoined != vWant {
+		t.Errorf("run_variadic got %q, want %q\nraw:\n%s", vJoined, vWant, strings.Join(mockIO.Output, ""))
 	}
 }

@@ -1,0 +1,57 @@
+^ heal &amount
+    : set $hp + $hp &amount
+    HEALED: $hp
+^ sub_pair &a &b
+    : - &a &b
+^ double &n
+    : * 2 &n
+^ pair_sum &a &b
+    : + &a &b
+    ; - &a &b
+^ fact <number&n>
+    ? <= &n 1
+        : return 1
+    : * &n fact - &n 1
+^ early_check <integer&x>
+    ? < &x 0
+        : return 0
+    : + &x 10
+^ typed_str <string&v>
+    : str_len &v
+^ typed_bool <boolean&v>
+    : not &v
+^ typed_room <room&v>
+    : room_name &v
+^ typed_obj <object&v>
+    : object_name &v
+^ typed_word <word&v> &arg
+    : call &v &arg
+^ stack_isolated_test
+    : set &inner 1
+    : print stack_size
+    | 
+    : 42
+    ; 99
+^ check_stack
+    : stack_size
+^ sum ...
+    & total 0
+    % < 0 stack_size
+        ; set &total + &total
+    : &total
+^ weighted_sum <number&factor> ...
+    ; sum
+    ; * &factor
+^ multi_head &tag <integer&mult> ...
+    & cnt 0
+    ; set &cnt stack_size
+    : print &tag
+    : * &cnt &mult
+^ count_all ...
+    & cnt 0
+    ; set &cnt stack_size
+    : &cnt
+^ shadow_rest &a ...
+    ; + &a
+^ inner_v_caller &n
+    : sum &n 1 2

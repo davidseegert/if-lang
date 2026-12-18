@@ -540,6 +540,17 @@ func formatWordMarkdown(w lint.WordInfo, scriptTokens []lint.Token) string {
 func formatSymbolMarkdown(sym lint.SymbolDef) string {
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("### %s\n\n", sym.Detail))
+	if len(sym.Params) > 0 || sym.Variadic {
+		parts := make([]string, 0, len(sym.Params)+3)
+		parts = append(parts, "^", sym.Name)
+		for _, p := range sym.Params {
+			parts = append(parts, p.Raw)
+		}
+		if sym.Variadic {
+			parts = append(parts, "...")
+		}
+		sb.WriteString(fmt.Sprintf("**Inputs:** `%s`\n\n", strings.Join(parts, " ")))
+	}
 	if sym.Documentation != "" {
 		sb.WriteString(sym.Documentation + "\n\n")
 	}

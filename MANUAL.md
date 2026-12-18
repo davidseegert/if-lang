@@ -105,6 +105,7 @@ Script lines (`:` and `;`) execute tokens from **right to left** using a stack-b
 | `max` | Larger of two numbers. | `<n1> <n2>` → `<max>` |
 | `floor` | Largest integer `<= num`. | `<num>` → `<int>` |
 | `abs` | Absolute value. | `<num>` → `<num>` |
+| `time_ms` | Pushes a monotonic timestamp in milliseconds (zero point unspecified; use differences). Returns `-1` on targets without a clock (Z-machine, Glulx). | (void) → `<number>` |
 | `=` | Equality check (`true` if equal, `false` otherwise). | `<v1> <v2>` → `<bool>` |
 | `!=` | Inequality check (`true` if not equal, `false` otherwise). | `<v1> <v2>` → `<bool>` |
 | `>` | Greater-than check (`n1 > n2`). | `<n1> <n2>` → `<bool>` |
@@ -177,7 +178,12 @@ Script lines (`:` and `;`) execute tokens from **right to left** using a stack-b
 * `$_location`: Parent pointer of an object (`_inventory`, `#room`, `#_hidden`, or another object such as `@chest` / `#hall@chest`), prefixed (`@key$_location`) or bare inside an object/template. Declare an object's starting parent with `$ _location @chest` in its definition; state written by movement words overrides the authored default. Scope follows the chain transitively, stopping at closed containers (`$open false`).
 * `$_amount`: Current inventory stack count for an item (`@coins$_amount` or bare `$_amount` inside an object/template).
 * `$_taken`: Evaluates to `"true"` if the object was ever picked up (`@key$_taken` or bare `$_taken` inside an object/template).
-* `$_mud`: `"true"` if running in MUD mode, `"false"` otherwise.
+* `$_mud`: Target flag: `"true"` in multiplayer MUD mode, `"false"` otherwise. Exactly one of `$_go`, `$_js`, `$_c`, `$_z`, `$_glulx`, `$_mud` is true.
+* `$_go`: Target flag: `"true"` on the Go interpreter/runtime in single-player mode (CLI, Web Server, WASM, embedded); `"false"` in MUD mode and on compiled targets.
+* `$_js`: Target flag: `"true"` when compiled to ES5 JavaScript.
+* `$_c`: Target flag: `"true"` when compiled to ANSI C89.
+* `$_z`: Target flag: `"true"` when compiled to Z-machine (Z-code).
+* `$_glulx`: Target flag: `"true"` when compiled to Glulx.
 * `$_input`: Trimmed raw input line entered by the player for the current turn (empty string `""` before the first input or after reset; Z-Machine lowercases ASCII per VM spec).
 * `$_prompt`: Input prompt indicator (default `"> "`).
 * `$_message_unknown_command`: Message printed on unrecognized input. The engine is silent when unset/empty (no built-in default); starter games set e.g. `"No command recognized."`.
@@ -212,6 +218,7 @@ $ _name "Der Dorfplatz von Rabental"
 When `$ _name` is unset or empty, the engine falls back to the humanized canonical identifier (`@silver_key` → `silver key`, `#dorfplatz` → `dorfplatz`). Object `_name` values inherit through `< parent` templates; room and object names never bubble into each other. Display names are presentation-only metadata: they are never persisted in save files and never affect parsing, aliases, object matching, or state keys. Inventory listings, container contents, ambiguity/near-miss messages, and `room_name` / `object_name` / `current_room_name` / `current_object_name` use display names. All compiled targets (C89, ES5 JS, Z-Machine, Glulx) implement the same rules (conformance case `27_display_names`).
 * `$_choice_control_codes`: Enables `[[CHOICE_...]]` control codes for choices when `"true"` (default `false`).
 * `$_pre_control_codes`: Enables `[[PRE_START]]` / `[[PRE_END]]` control codes around contiguous preformatted (`|`) output blocks when `"true"` (default `false`).
+* `$_id`: Stable game identifier from `$ _id "my-game"` in `config.if` (sanitized), or an 8-character hash fallback when unset. Used for browser storage namespaces (`if:<id>:...`) and available to scripts.
 * `$_start_room`: Starting room reference (default `"#_main"`).
 * `$_language`: Default language code (default `"EN"`).
 * `$_debug`: Toggles debug mode (`"true"` / `"false"`).
@@ -220,8 +227,30 @@ When `$ _name` is unset or empty, the engine falls back to the humanized canonic
 
 ---
 
-## 6. Callbacks
-Define optional engine-only lifecycle hooks in `data/words.if` or `data/words/*.if` using `^ _<hook_name>` to run logic at specific engine cycles:
+## 6. Custom Words (`^`) & Callbacks
+
+### Custom Words (`^`)
+Define reusable words in `data/words.if`, `data/words/*.if`, inside rooms, or inside `@ objects` (inherited via `< parent`).
+
+* **Input Variables & Variadic `...`:** Declare fixed stack inputs right on the `^` header using `&var` (any type) or `<type&var>` (`number`, `integer`/`int`, `float`, `string`/`text`, `boolean`/`bool`, `room`, `object`, `word`). Inputs are popped from the caller's stack left-to-right (matching right-to-left call syntax), validated at runtime, and automatically saved/restored around the call.
+  Append `...` as the last token on the `^` header (`^ sum ...` or `^ weighted_sum <number&factor> ...`) to move all remaining items (0 or more) from the caller's current stack frame into the word's stack (variable refs in that slice are resolved in the caller's context before binding any leading `&` variables). Inside a variadic word, start lines that consume those items with `;` (`:` clears the frame), and compare `stack_size` with `% < 0 stack_size` because right-to-left RPN pushes literals to the right of `stack_size` first.
+  ```if
+  ^ heal &amount
+      : set $hp + $hp &amount
+
+  ^ sub_pair <number&a> <number&b>
+      : - &a &b
+
+  ^ sum ...
+      & total 0
+      % < 0 stack_size
+          ; set &total + &total
+      : &total
+  ```
+* **Isolated Per-Word Stack:** Each fixed-arity custom word runs with its own isolated stack. Inside the word, `:` clears only that word's stack (down to the caller's base for variadic words) and `;` preserves it across lines (e.g. for multi-value returns). When the word finishes (or hits `return`), any items left on its stack remain for/are appended onto the caller's stack.
+
+### Callbacks
+Define optional engine-only lifecycle hooks in `data/words.if` or `data/words/*.if` using `^ _<hook_name>` (no input variables) to run logic at specific engine cycles:
 * `^ _load`: Executed on game start, reset, or load.
 * `^ _before_input`: Runs before waiting for player input.
 * `^ _after_input`: Runs immediately after receiving player input.
@@ -250,7 +279,7 @@ The engine supports Go build tags (`-tags`) to configure release builds and secu
 | Build Tag | Description |
 | :--- | :--- |
 | `dev` | Enables dev builds with `--debug` runtime flag (live variable inspection `$var`, mutation `$var val`, room teleportation `#room`, scope dumps `$`, stack inspection `_stack`, developer commands `_save`, `_load`, `_reset`, `_inventory`, room JSON dumps, and unsuppressed logs). Omitted in production builds. |
-| `embedded` | Loads game assets from an in-memory encrypted `assets.blob` archive generated by `if-encrypt`. |
+| `embedded` | Loads game assets from an in-memory encrypted `assets.blob` archive generated by `if-encrypt`. Only engine-readable story files are packaged; `data/server/` host assets, save state, tests, build outputs, and hidden metadata are excluded. |
 
 ### Useful Build Commands
 * **Unified Dev Binary:** `go build -tags dev -o if ./cmd/if`

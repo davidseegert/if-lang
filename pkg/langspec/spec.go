@@ -466,6 +466,16 @@ var Words = []WordSpec{
 		GrammarGroup: GroupStack,
 	},
 	{
+		Name:         "time_ms",
+		Signature:    "(void) → <number>",
+		Description:  "Pushes a monotonic timestamp in milliseconds (zero point unspecified; subtract two readings to measure elapsed time). Returns -1 on targets without a clock (Z-machine, Glulx).",
+		Category:     "Stack & Math",
+		PopCount:     0,
+		PushCount:    1,
+		Example:      ": set &t0 time_ms",
+		GrammarGroup: GroupStack,
+	},
+	{
 		Name:         "pick",
 		Signature:    "<count> <v1>...<vN> → <chosen>",
 		Description:  "Pops count, then pops count values and pushes one of them chosen at random.",
@@ -1036,7 +1046,37 @@ var SystemVars = []SystemVarSpec{
 	},
 	{
 		Name:        "$_mud",
-		Description: "`\"true\"` if running in multiplayer MUD mode, `\"false\"` otherwise.",
+		Description: "Target flag: `\"true\"` in multiplayer MUD mode, `\"false\"` otherwise. Exactly one of `$_go`, `$_js`, `$_c`, `$_z`, `$_glulx`, `$_mud` is true.",
+		DefaultVal:  "\"false\"",
+		ReadOnly:    true,
+	},
+	{
+		Name:        "$_go",
+		Description: "Target flag: `\"true\"` on the Go interpreter/runtime in single-player mode (CLI, Web Server, WASM, embedded), `\"false\"` otherwise. In MUD mode `$_mud` is true instead.",
+		DefaultVal:  "\"false\"",
+		ReadOnly:    true,
+	},
+	{
+		Name:        "$_js",
+		Description: "Target flag: `\"true\"` when compiled to ES5 JavaScript, `\"false\"` otherwise.",
+		DefaultVal:  "\"false\"",
+		ReadOnly:    true,
+	},
+	{
+		Name:        "$_c",
+		Description: "Target flag: `\"true\"` when compiled to ANSI C89, `\"false\"` otherwise.",
+		DefaultVal:  "\"false\"",
+		ReadOnly:    true,
+	},
+	{
+		Name:        "$_z",
+		Description: "Target flag: `\"true\"` when compiled to Z-machine/Z-code, `\"false\"` otherwise.",
+		DefaultVal:  "\"false\"",
+		ReadOnly:    true,
+	},
+	{
+		Name:        "$_glulx",
+		Description: "Target flag: `\"true\"` when compiled to Glulx, `\"false\"` otherwise.",
 		DefaultVal:  "\"false\"",
 		ReadOnly:    true,
 	},
@@ -1152,6 +1192,12 @@ var SystemVars = []SystemVarSpec{
 		Name:        "$_pre_control_codes",
 		Description: "Enables `[[PRE_START]]` / `[[PRE_END]]` protocol codes around preformatted (`|`) output blocks when `true`.",
 		DefaultVal:  "false",
+		ReadOnly:    true,
+	},
+	{
+		Name:        "$_id",
+		Description: "Stable game identifier from config (`$ _id`), or an 8-character hash fallback when unset. Used for browser storage namespaces (`if:<id>:...`) and other host integrations.",
+		DefaultVal:  "\"\"",
 		ReadOnly:    true,
 	},
 	{

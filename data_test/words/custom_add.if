@@ -1,2 +1,2 @@
-^ custom_add
-    ; +
+^ custom_add &a &b
+    : + &a &b
