@@ -1,0 +1,20 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "DEFAULT obj @rock var DEFAULT temp TEMP_FROM_OBJECT",
+    "DEFAULT obj @chair var CHAIR temp TEMP_FROM_OBJECT",
+    "ROOM chair CHAIR rock DEFAULT global DEFAULT",
+    "ROCK_SET",
+    "DEFAULT obj @rock var ROCK_SET temp TEMP_FROM_OBJECT",
+    "DEFAULT obj @chair var CHAIR temp TEMP_FROM_OBJECT",
+    "ROOM chair CHAIR rock ROCK_SET global DEFAULT",
+    "SHARED obj @chair var CHAIR",
+    "SIT @chair f FURN d CHAIR",
+    "GLOBE_SHOWN",
+    "DEFAULT obj @globe var DEFAULT temp TEMP_FROM_OBJECT",
+    "GLOBE obj @globe own GLOBEv d DEFAULT temp TEMP_FROM_OBJECT",
+    "Default Thing|Chair|Globe",
+    "WORD obj @rock var ROCK_SET",
+    "DEFAULT obj @direct var DEFAULT temp TEMP_FROM_OBJECT"
+  ]
+}

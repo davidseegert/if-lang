@@ -12,12 +12,63 @@ import (
 	"unicode"
 
 	"seegert.org/interactive-fiction/pkg/diag"
+	"seegert.org/interactive-fiction/pkg/tagreg"
 )
 
 var (
-	tokenRegex         = regexp.MustCompile(`\[\[.*?\]\]|"(?:[^"\\]|\\.)*"|[^\s]+`)
 	backslashOnlyRegex = regexp.MustCompile(`^(?:\\n)+$`)
 )
+
+// scanTokenSpans splits a line into tokens while keeping quoted strings and
+// <#...#> protocol spans intact even when embedded directly in prose (e.g.
+// "Hello<#red#>world<#/red#>"). Offsets are byte positions in s.
+func scanTokenSpans(s string) [][2]int {
+	var spans [][2]int
+	i := 0
+	for i < len(s) {
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i >= len(s) {
+			break
+		}
+		start := i
+		if i+1 < len(s) && s[i] == '<' && s[i+1] == '#' {
+			j := strings.Index(s[i+2:], "#>")
+			if j < 0 {
+				spans = append(spans, [2]int{start, len(s)})
+				break
+			}
+			i = i + 2 + j + 2
+			spans = append(spans, [2]int{start, i})
+			continue
+		}
+		if s[i] == '"' {
+			i++
+			for i < len(s) {
+				if s[i] == '\\' && i+1 < len(s) {
+					i += 2
+					continue
+				}
+				if s[i] == '"' {
+					i++
+					break
+				}
+				i++
+			}
+			spans = append(spans, [2]int{start, i})
+			continue
+		}
+		for i < len(s) && s[i] != ' ' && s[i] != '\t' {
+			if i+1 < len(s) && s[i] == '<' && s[i+1] == '#' {
+				break
+			}
+			i++
+		}
+		spans = append(spans, [2]int{start, i})
+	}
+	return spans
+}
 
 // NormalizeNFC folds common macOS NFD combining sequences (e.g. a + U+0308)
 // into precomposed NFC characters so filenames and identifiers match consistently.
@@ -75,9 +126,9 @@ func rawLineContent(line string) (string, bool) {
 }
 
 // SplitQuotedString splits a .if line into tokens while respecting quoted strings,
-// [[...]] protocol spans, and trailing ' comments.
+// <#...#> protocol spans, and trailing ' comments.
 func SplitQuotedString(s string) []string {
-	matches := tokenRegex.FindAllStringIndex(s, -1)
+	matches := scanTokenSpans(s)
 	tokens := make([]string, 0, len(matches))
 	for _, m := range matches {
 		val := s[m[0]:m[1]]
@@ -89,10 +140,10 @@ func SplitQuotedString(s string) []string {
 	return tokens
 }
 
-// FilterProtocol removes [[...]] protocol tags from a string.
+// FilterProtocol removes <#...#> protocol tags from a string.
 func FilterProtocol(s string) string {
-	const pStart = "[["
-	const pEnd = "]]"
+	const pStart = "<#"
+	const pEnd = "#>"
 	if !strings.Contains(s, pStart) {
 		return s
 	}
@@ -116,7 +167,7 @@ func FilterProtocol(s string) string {
 }
 
 func isProtocolToken(s string) bool {
-	return strings.HasPrefix(s, "[[") && strings.HasSuffix(s, "]]")
+	return strings.HasPrefix(s, "<#") && strings.HasSuffix(s, "#>")
 }
 
 func isValidVariableIdentifier(name string) bool {
@@ -491,6 +542,7 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 			}
 		}
 	}
+	applyImplicitObjectParent(proj)
 
 	// 6. Global Commands: commands.if first, then commands/*.if sorted by descending specificity
 	collectGlobalCmds := func(cmds []CommandDef) {
@@ -1468,7 +1520,7 @@ func (p *fileParser) parseChoiceBlock(
 		}
 		ind := leadingWhitespaceCount(p.lines[j])
 		if ind == optionIndent {
-			matches := tokenRegex.FindAllStringIndex(trimmed, -1)
+			matches := scanTokenSpans(trimmed)
 			var toks []string
 			var starts []int
 			for _, m := range matches {
@@ -1604,9 +1656,6 @@ func parseMessageTextNode(line string, keepProtocol bool) (TextNode, bool) {
 
 func parseTextNodeCore(line string, keepProtocol bool, allowApostropheComment bool) (TextNode, bool) {
 	trimmed := strings.Trim(line, "\t\n\r ")
-	if !keepProtocol && trimmed != "" && FilterProtocol(trimmed) == "" {
-		return TextNode{}, false
-	}
 
 	type textTok struct {
 		val   string
@@ -1614,7 +1663,7 @@ func parseTextNodeCore(line string, keepProtocol bool, allowApostropheComment bo
 		end   int
 	}
 	var toks []textTok
-	matches := tokenRegex.FindAllStringIndex(trimmed, -1)
+	matches := scanTokenSpans(trimmed)
 	toks = make([]textTok, 0, len(matches))
 	for _, m := range matches {
 		val := trimmed[m[0]:m[1]]
@@ -1642,39 +1691,49 @@ func parseTextNodeCore(line string, keepProtocol bool, allowApostropheComment bo
 		parts = append(parts, TextPart{Kind: TextLit, Value: s})
 	}
 
+	styleCount := 0
 	for i, t := range toks {
 		tok := t.val
 		if tok == ".." {
 			continue
 		}
-		if !keepProtocol && isProtocolToken(tok) {
-			continue
-		}
-		if backslashOnlyRegex.MatchString(tok) {
+		isProto := isProtocolToken(tok)
+		wasNewline := false
+		if isProto {
+			if st, ok := tagreg.ParseStyleTag(tok); ok {
+				parts = append(parts, TextPart{Kind: TextStylePart, Value: tok, Style: st})
+				styleCount++
+			} else if keepProtocol {
+				appendLit(tok)
+			}
+		} else if backslashOnlyRegex.MatchString(tok) {
 			parts = append(parts, TextPart{Kind: TextNewline, Count: len(tok) / 2})
-			continue
-		}
-		if keepProtocol && isProtocolToken(tok) {
-			appendLit(tok)
+			wasNewline = true
 		} else if IsVariableRefToken(tok) || IsTempVariableRefToken(tok) {
 			parts = append(parts, TextPart{Kind: TextVar, Value: tok})
 		} else if keepProtocol {
 			appendLit(tok)
 		} else {
-			filtered := FilterProtocol(tok)
-			if filtered == "" {
-				continue
-			}
-			appendLit(filtered)
+			appendLit(FilterProtocol(tok))
 		}
+		if wasNewline {
+			continue
+		}
+
 		if i < len(toks)-1 && toks[i+1].val != ".." {
+			next := toks[i+1]
 			if keepProtocol {
-				next := toks[i+1]
 				adjacentProto := (isProtocolToken(tok) || isProtocolToken(next.val)) && t.end == next.start
 				if !adjacentProto {
 					appendLit(" ")
 				}
-			} else if !isProtocolToken(toks[i+1].val) {
+			} else if isProto || isProtocolToken(next.val) {
+				// Preserve source whitespace around style/stripped protocol
+				// tags so compiled plain text matches the Go engine output.
+				if next.start > t.end {
+					appendLit(" ")
+				}
+			} else {
 				appendLit(" ")
 			}
 		}
@@ -1682,6 +1741,25 @@ func parseTextNodeCore(line string, keepProtocol bool, allowApostropheComment bo
 
 	if suppressNewline {
 		appendLit(" ")
+	}
+
+	visible := false
+	for _, p := range parts {
+		switch p.Kind {
+		case TextLit:
+			if p.Value != "" {
+				visible = true
+			}
+		case TextVar, TextNewline:
+			visible = true
+		}
+	}
+	if !visible {
+		if styleCount == 0 {
+			return TextNode{}, false
+		}
+		// Style-only lines emit presentation commands but no visible newline.
+		suppressNewline = true
 	}
 
 	return TextNode{

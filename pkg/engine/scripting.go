@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-var tokenRegex = regexp.MustCompile(`\[\[.*?\]\]|"(?:[^"\\]|\\.)*"|[^\s]+`)
+var tokenRegex = regexp.MustCompile(`<#.*?#>|"(?:[^"\\]|\\.)*"|[^\s]+`)
 
 func (e *Engine) SetCommandVariables(vars map[string]string) {
 	cmdVars := make(map[string]string, len(vars))
@@ -949,13 +949,21 @@ func (e *Engine) getInheritedObjectVariable(parentName, varName, statePath strin
 		if val, ok := parentObj.Variables[varName]; ok {
 			return val, true
 		}
-		curr = strings.TrimPrefix(parentObj.Parent, "@")
+		curr, _ = effectiveObjectParent(parentObj.Name, parentObj.Parent)
 	}
 	return "", false
 }
 
-func (e *Engine) hasInheritedObjectVariable(parentName, varName, statePath string) bool {
-	_, ok := e.getInheritedObjectVariable(parentName, varName, statePath)
+func (e *Engine) getInheritedObjectVariableFrom(obj object, varName, statePath string) (string, bool) {
+	parentName, _ := effectiveObjectParent(obj.Name, obj.Parent)
+	if parentName == "" {
+		return "", false
+	}
+	return e.getInheritedObjectVariable(parentName, varName, statePath)
+}
+
+func (e *Engine) hasInheritedObjectVariableFrom(obj object, varName, statePath string) bool {
+	_, ok := e.getInheritedObjectVariableFrom(obj, varName, statePath)
 	return ok
 }
 
@@ -1003,7 +1011,7 @@ func (e *Engine) ResolveVariableWritePath(name string) string {
 			if _, exists := localObj.Variables[varName]; exists {
 				return localObjKey
 			}
-			if localObj.Parent != "" && e.hasInheritedObjectVariable(localObj.Parent, varName, statePath) {
+			if e.hasInheritedObjectVariableFrom(localObj, varName, statePath) {
 				return localObjKey
 			}
 		}
@@ -1034,7 +1042,7 @@ func (e *Engine) ResolveVariableWritePath(name string) string {
 			if _, exists := globalObj.Variables[varName]; exists {
 				return globalObjKey
 			}
-			if globalObj.Parent != "" && e.hasInheritedObjectVariable(globalObj.Parent, varName, statePath) {
+			if e.hasInheritedObjectVariableFrom(globalObj, varName, statePath) {
 				return globalObjKey
 			}
 		}
@@ -1210,10 +1218,8 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 				if val, ok := localObj.Variables[varName]; ok {
 					return val, true
 				}
-				if localObj.Parent != "" {
-					if val, ok := e.getInheritedObjectVariable(localObj.Parent, varName, statePath); ok {
-						return val, true
-					}
+				if val, ok := e.getInheritedObjectVariableFrom(localObj, varName, statePath); ok {
+					return val, true
 				}
 			}
 		}
@@ -1247,10 +1253,8 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 				if val, ok := globalObj.Variables[varName]; ok {
 					return val, true
 				}
-				if globalObj.Parent != "" {
-					if val, ok := e.getInheritedObjectVariable(globalObj.Parent, varName, statePath); ok {
-						return val, true
-					}
+				if val, ok := e.getInheritedObjectVariableFrom(globalObj, varName, statePath); ok {
+					return val, true
 				}
 			}
 			if variableName == "$_amount" {
@@ -1306,10 +1310,8 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 				if val, ok := localObj.Variables[varName]; ok {
 					return val, true
 				}
-				if localObj.Parent != "" {
-					if val, ok := e.getInheritedObjectVariable(localObj.Parent, varName, statePath); ok {
-						return val, true
-					}
+				if val, ok := e.getInheritedObjectVariableFrom(localObj, varName, statePath); ok {
+					return val, true
 				}
 			}
 		} else {
@@ -1348,10 +1350,8 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 		if val, ok := globalObj.Variables[varName]; ok {
 			return val, true
 		}
-		if globalObj.Parent != "" {
-			if val, ok := e.getInheritedObjectVariable(globalObj.Parent, varName, statePath); ok {
-				return val, true
-			}
+		if val, ok := e.getInheritedObjectVariableFrom(globalObj, varName, statePath); ok {
+			return val, true
 		}
 		return "", false
 	}
@@ -1381,10 +1381,8 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 				if val, ok := localObj.Variables[varName]; ok {
 					return val, true
 				}
-				if localObj.Parent != "" {
-					if val, ok := e.getInheritedObjectVariable(localObj.Parent, varName, statePath); ok {
-						return val, true
-					}
+				if val, ok := e.getInheritedObjectVariableFrom(localObj, varName, statePath); ok {
+					return val, true
 				}
 			}
 		}
@@ -1406,10 +1404,8 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 		if val, ok := globalObj.Variables[varName]; ok {
 			return val, true
 		}
-		if globalObj.Parent != "" {
-			if val, ok := e.getInheritedObjectVariable(globalObj.Parent, varName, statePath); ok {
-				return val, true
-			}
+		if val, ok := e.getInheritedObjectVariableFrom(globalObj, varName, statePath); ok {
+			return val, true
 		}
 	}
 

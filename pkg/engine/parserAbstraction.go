@@ -188,8 +188,9 @@ func (e *Engine) parseInputAbstractionObjectWithContextExact(inputWords []string
 	}
 
 	// Inheritance (only if no match on this object)
-	if len(matches) == 0 && obj.Parent != "" {
-		cleanParent := strings.TrimPrefix(obj.Parent, "@")
+	parentName, implicitParent := effectiveObjectParent(obj.Name, obj.Parent)
+	if len(matches) == 0 && parentName != "" {
+		cleanParent := strings.TrimPrefix(parentName, "@")
 		parentKey := strings.ToLower(cleanParent)
 		if !visited[parentKey] {
 			var parentMatches []match
@@ -221,8 +222,11 @@ func (e *Engine) parseInputAbstractionObjectWithContextExact(inputWords []string
 				return true
 			})
 			if !foundParent {
-				objFilePath := filepath.Join(e.getGameFolderPath(), "objects/", obj.Parent+".if")
-				e.i18nError(ErrorObjectDoesNotExist, objFilePath)
+				if !implicitParent {
+					objFilePath := filepath.Join(e.getGameFolderPath(), "objects/", obj.Parent+".if")
+					e.i18nError(ErrorObjectDoesNotExist, objFilePath)
+					return []match{}
+				}
 				return []match{}
 			}
 			matches = append(matches, parentMatches...)

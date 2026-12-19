@@ -1,6 +1,9 @@
 package ir
 
-import "seegert.org/interactive-fiction/pkg/diag"
+import (
+	"seegert.org/interactive-fiction/pkg/diag"
+	"seegert.org/interactive-fiction/pkg/tagreg"
+)
 
 // Node is an AST node inside a .if script block.
 type Node interface {
@@ -13,12 +16,14 @@ const (
 	TextLit TextPartKind = iota
 	TextVar
 	TextNewline
+	TextStylePart
 )
 
 type TextPart struct {
 	Kind  TextPartKind
-	Value string // literal string (for TextLit) or var token like "$x" or "&y" (for TextVar)
+	Value string // literal string (for TextLit/TextStylePart raw tag) or var token like "$x" or "&y" (for TextVar)
 	Count int    // newline count for TextNewline
+	Style tagreg.StyleTag
 }
 
 type TextNode struct {

@@ -83,6 +83,8 @@ func (p *GameProject) objectDeclaredName(obj *ObjectDef, roomName string, visite
 	if obj.Parent == "" || len(visited) >= 32 {
 		return "", false
 	}
+	// IR loader wires empty Parent to _object when _object is defined, so
+	// explicit and implicit inheritance share this walk.
 	parentName := strings.TrimPrefix(obj.Parent, "@")
 	key := strings.ToLower(NormalizeNFC(parentName))
 	if visited[key] {

@@ -505,20 +505,16 @@ func choiceOptionsToUI(opts []choiceOption) []ChoiceOption {
 }
 
 func (e *Engine) presentChoiceOptions(promptText string, opts []choiceOption) {
-	controlCodes := e.GetConfigBool("_choice_control_codes", false)
-	if controlCodes {
-		e.printlnOut("[[CHOICE_START]]")
-		for _, opt := range opts {
-			e.printlnOut(opt.header)
-		}
-		e.printlnOut("[[CHOICE_END]]")
-	}
+	// Choice protocol tags are part of the global tags registry; output
+	// helpers suppress them when _tags is disabled.
+	e.printlnOut("<# choice #>")
 	if promptText != "" {
 		e.printlnOut(promptText)
 	}
 	for _, opt := range opts {
 		e.printlnOut(opt.header)
 	}
+	e.printlnOut("<# /choice #>")
 	if e.IO != nil {
 		e.IO.SetChoices(choiceOptionsToUI(opts))
 	}
@@ -1042,9 +1038,7 @@ func (e *Engine) resolvePendingWait(rawInput string) bool {
 		if e.IO != nil {
 			e.IO.SetChoices(nil)
 		}
-		if e.GetConfigBool("_choice_control_codes", false) {
-			e.printlnOut("[[CHOICE_CLEAR]]")
-		}
+		e.printlnOut("<# choice_clear #>")
 
 		bodyText = strings.Join(selectedOpt.bodyLines, "\n")
 		bodyStartLine = ws.Line + selectedOpt.bodyStart

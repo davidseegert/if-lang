@@ -5,8 +5,8 @@ import (
 )
 
 const (
-	ProtocolStart = "[["
-	ProtocolEnd   = "]]"
+	ProtocolStart = "<#"
+	ProtocolEnd   = "#>"
 )
 
 // FilterProtocol removes text between ProtocolStart and ProtocolEnd (inclusive)

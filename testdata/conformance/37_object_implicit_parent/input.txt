@@ -1,0 +1,16 @@
+inspect_default rock
+inspect_default chair
+room_check
+set_rock
+inspect_default rock
+inspect_default chair
+room_check
+shared_cmd chair
+sit chair
+show_globe
+inspect_default globe
+globe_check globe
+names
+call_word
+inspect_default direct
+quit

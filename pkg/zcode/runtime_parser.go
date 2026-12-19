@@ -1355,6 +1355,9 @@ func (c *compiler) emitRtInputAndMatcher() {
 		// L0=focusOid, L1=focusParent, L2=focusSid, L3=oid, L4=sid, L5=tmp
 		ret0 := rb.NewLabel("fhs0")
 		rb.Jl(Var(LocalVar(1)), Imm(0), true, ret0)
+		if implicitParent, ok := c.globalObjMap[ir.ImplicitObjectParent]; ok {
+			rb.Je(Var(LocalVar(1)), Imm(implicitParent), true, ret0)
+		}
 		rb.Mul(Var(LocalVar(0)), Imm(12), LocalVar(5))
 		rb.Add(Var(LocalVar(5)), Imm(2), GlobalVar(gScratch1))
 		rb.LoadW(SymAddr("OBJ_TABLE"), Var(GlobalVar(gScratch1)), LocalVar(2))
@@ -2327,6 +2330,9 @@ func (c *compiler) emitRtMain() {
 		rb.Store(GlobalVar(gCurRoom), Imm(int(startRoomID)))
 		rb.Store(GlobalVar(gLastInputSlot), Imm(-1))
 		rb.Store(GlobalVar(gFocusObj), Imm(-1))
+		if c.tags {
+			rb.Call1N(SymPacked("rt_style_reset"))
+		}
 
 		// Run initial start room: _enter then room body
 		if startRoomID != 0 {

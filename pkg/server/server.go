@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -94,6 +95,7 @@ func Run(args []string) {
 	lang := flags.String("lang", "EN", "Language setting for the game.")
 	gameDir := flags.String("game", "data", "Setup the game directory.")
 	port := flags.String("port", "8080", "Port to serve on")
+	tagsFlag := flags.String("tags", "", "Enable/disable <#...#> output tags (true/false; default from config)")
 	var debug bool
 	var logModeStr, logName, logDir string
 	if engine.DevMode {
@@ -104,6 +106,12 @@ func Run(args []string) {
 		flags.StringVar(&logDir, "log-dir", "", "Optional directory for session logs (dev build only)")
 	}
 	flags.Parse(args)
+	tagsOverride := strings.TrimSpace(*tagsFlag)
+	if tagsOverride != "" {
+		if _, err := strconv.ParseBool(tagsOverride); err != nil {
+			log.Fatalf("Invalid --tags value %q (use true or false)", tagsOverride)
+		}
+	}
 
 	var logMode engine.LogMode
 	if engine.DevMode {
@@ -132,6 +140,9 @@ func Run(args []string) {
 		metaTitle = e.GetConfig("_title", "")
 		metaMu.Unlock()
 		close(metaReady)
+		if tagsOverride != "" {
+			e.OverrideConfig("_tags", tagsOverride)
+		}
 		e.SetDebug(debug)
 		ai.AttachIfConfigured(e)
 		if engine.DevMode && logMode != engine.LogModeOff {

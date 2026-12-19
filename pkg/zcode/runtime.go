@@ -102,6 +102,9 @@ func (c *compiler) emitDynamicAndStaticTables() {
 	sa.AllocDynamic("OUT_QUOTED", 32, 1)
 
 	c.addrDynStrPool = sa.AllocDynamic("DYNSTR_POOL", dynStrSlots*dynStrStride, 2)
+	c.addrStyleState = sa.AllocDynamic("STYLE_STATE", 6, 1)
+	c.addrStyleDepth = sa.AllocDynamic("STYLE_DEPTH", 6, 1)
+	c.addrStyleStacks = sa.AllocDynamic("STYLE_STACKS", 6*16, 1)
 	sa.AllocDynamic("AMBIG_SIDS", 32*2, 2)
 	sa.AllocDynamic("BARE_OIDS", 32*2, 2)
 	sa.AllocDynamic("BARE_SIDS", 32*2, 2)
@@ -547,6 +550,7 @@ func (c *compiler) emitRuntimeRoutines() {
 	c.emitRtInventory()
 	c.emitRtLoopsAndChoice()
 	c.emitRtInputAndMatcher()
+	c.emitRtStyle()
 	c.emitRtMain()
 }
 

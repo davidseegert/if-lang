@@ -49,24 +49,35 @@ type testZVM struct {
 	unicodeTbl map[byte]rune
 	unicodeRev map[rune]byte
 
-	inputs   []string
-	inputIdx int
-	out      bytes.Buffer
-	rng      *rand.Rand
-	saved    *zSnapshot
-	halted   bool
+	inputs      []string
+	inputIdx    int
+	out         bytes.Buffer
+	styleFlags  uint16
+	styleFg     uint16
+	styleBg     uint16
+	styleEvents []string
+	rng         *rand.Rand
+	saved       *zSnapshot
+	halted      bool
 }
 
 // RunZMachine executes a compiled v5/v8 Z-machine story in a pure-Go test VM.
 func RunZMachine(story []byte, inputs []string) (string, error) {
+	out, _, err := RunZMachineWithStyleEvents(story, inputs)
+	return out, err
+}
+
+// RunZMachineWithStyleEvents also returns the ordered set_text_style /
+// set_colour events observed while running the story.
+func RunZMachineWithStyleEvents(story []byte, inputs []string) (string, []string, error) {
 	vm, err := newTestZVM(story, inputs)
 	if err != nil {
-		return "", fmt.Errorf("zvm init: %w", err)
+		return "", nil, fmt.Errorf("zvm init: %w", err)
 	}
 	if err := vm.run(2_000_000); err != nil {
-		return vm.out.String(), fmt.Errorf("zvm runtime error at pc=0x%X: %w", vm.pc, err)
+		return vm.out.String(), vm.styleEvents, fmt.Errorf("zvm runtime error at pc=0x%X: %w", vm.pc, err)
 	}
-	return vm.out.String(), nil
+	return vm.out.String(), vm.styleEvents, nil
 }
 
 func newTestZVM(story []byte, inputs []string) (*testZVM, error) {
@@ -918,6 +929,9 @@ func (vm *testZVM) run(maxSteps int) error {
 				if err := vm.writeVar(byte(ops[0]), v, true); err != nil {
 					return err
 				}
+			case 0x11: // set_text_style
+				vm.styleFlags = ops[0]
+				vm.styleEvents = append(vm.styleEvents, fmt.Sprintf("text_style:%d", ops[0]))
 			case 0x19, 0x1A: // call_vn, call_vn2
 				if err := vm.callRoutine(ops[0], ops[1:], false, 0); err != nil {
 					return err
@@ -1056,6 +1070,11 @@ func (vm *testZVM) exec2OP(code byte, ops []uint16) error {
 		return vm.callRoutine(ops[0], ops[1:2], true, sv)
 	case 0x1A: // call_2n
 		return vm.callRoutine(ops[0], ops[1:2], false, 0)
+	case 0x1B: // set_colour
+		vm.styleFg = ops[0]
+		vm.styleBg = ops[1]
+		vm.styleEvents = append(vm.styleEvents, fmt.Sprintf("set_colour:%d,%d", ops[0], ops[1]))
+		return nil
 	default:
 		return fmt.Errorf("unhandled 2OP 0x%02X", code)
 	}

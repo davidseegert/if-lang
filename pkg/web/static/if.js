@@ -169,14 +169,48 @@
                 inp.type = 'password';
                 inp.placeholder = 'Password...';
             }
-        },
-        PRE_START: function (ctx) {
-            ctx.preStart();
-        },
-        PRE_END: function (ctx) {
-            ctx.preEnd();
         }
     };
+
+    // Presentation command registry (mirrors if-lang/pkg/tagreg).
+    var STYLE_COLORS = {
+        'black': true, 'red': true, 'green': true, 'yellow': true,
+        'blue': true, 'magenta': true, 'cyan': true, 'white': true,
+        'lightgray': true, 'mediumgray': true, 'darkgray': true
+    };
+    var STYLE_ATTRS = {
+        'bold': true, 'italic': true, 'reverse': true, 'fixed': true
+    };
+
+    function parseStyleCommand(content) {
+        var s = trimStr(String(content || '')).toLowerCase();
+        if (!s) return null;
+        var close = false;
+        if (s.charAt(0) === '/') {
+            close = true;
+            s = trimStr(s.slice(1));
+        }
+        if (s === 'style_reset') {
+            if (close) return null;
+            return { kind: 'reset', close: false };
+        }
+        if (s === 'color_default') {
+            return { kind: 'fg', color: 'default', close: close };
+        }
+        if (s === 'bg_default') {
+            return { kind: 'bg', color: 'default', close: close };
+        }
+        if (STYLE_COLORS[s]) {
+            return { kind: 'fg', color: s, close: close };
+        }
+        if (s.length > 3 && s.slice(0, 3) === 'bg_' && STYLE_COLORS[s.slice(3)]) {
+            return { kind: 'bg', color: s.slice(3), close: close };
+        }
+        if (STYLE_ATTRS[s]) {
+            return { kind: 'attr', attr: s, close: close };
+        }
+        return null;
+    }
 
     function createServerDriver() {
         function xhrJson(method, url, body, cb) {
@@ -509,7 +543,58 @@
         var instParsers = (opts.tagParsers && opts.tagParsers.length) ? opts.tagParsers.slice() : [];
 
         var elementStack = [];
-        var activePreElement = null;
+        // Active presentation state: persistent across lines/turns until closed
+        // or <#style_reset#>. Text is rendered as flat spans carrying the state
+        // snapshot at append time, so no styled DOM element spans turns.
+        var styleState = { fg: 'default', bg: 'default', bold: false, italic: false, reverse: false, fixed: false };
+        var styleStacks = { fg: [], bg: [], bold: [], italic: [], reverse: [], fixed: [] };
+
+        function resetStyleState() {
+            styleState = { fg: 'default', bg: 'default', bold: false, italic: false, reverse: false, fixed: false };
+            styleStacks = { fg: [], bg: [], bold: [], italic: [], reverse: [], fixed: [] };
+        }
+
+        function applyStyleCommand(cmd) {
+            if (!cmd) return;
+            if (cmd.kind === 'reset') {
+                resetStyleState();
+                return;
+            }
+            if (cmd.kind === 'fg' || cmd.kind === 'bg') {
+                var ch = cmd.kind;
+                if (cmd.close) {
+                    if (styleStacks[ch].length > 0) {
+                        styleState[ch] = styleStacks[ch].pop();
+                    }
+                    return;
+                }
+                styleStacks[ch].push(styleState[ch]);
+                styleState[ch] = cmd.color;
+                return;
+            }
+            if (cmd.kind === 'attr') {
+                var a = cmd.attr;
+                if (cmd.close) {
+                    if (styleStacks[a].length > 0) {
+                        styleState[a] = styleStacks[a].pop();
+                    }
+                    return;
+                }
+                styleStacks[a].push(styleState[a]);
+                styleState[a] = true;
+            }
+        }
+
+        function currentStyleClass() {
+            var classes = [];
+            if (styleState.fg !== 'default') classes.push('if-fg-' + styleState.fg);
+            if (styleState.bg !== 'default') classes.push('if-bg-' + styleState.bg);
+            if (styleState.bold) classes.push('if-bold');
+            if (styleState.italic) classes.push('if-italic');
+            if (styleState.reverse) classes.push('if-reverse');
+            if (styleState.fixed) classes.push('if-fixed');
+            return classes.join(' ');
+        }
 
         function scrollToBottom() {
             if (output.scrollHeight > output.clientHeight && output.clientHeight > 0) {
@@ -539,31 +624,20 @@
         }
 
         function currentTarget() {
-            if (activePreElement) {
-                return activePreElement;
-            }
             return elementStack.length > 0 ? elementStack[elementStack.length - 1] : output;
-        }
-
-        function preStart() {
-            if (activePreElement) {
-                return;
-            }
-            var pre = document.createElement('pre');
-            pre.className = 'if-pre';
-            output.appendChild(pre);
-            activePreElement = pre;
-            saveTranscript();
-            scrollToBottom();
-        }
-
-        function preEnd() {
-            activePreElement = null;
         }
 
         function appendText(text) {
             if (!text) return;
-            currentTarget().appendChild(document.createTextNode(text));
+            var cls = currentStyleClass();
+            if (cls) {
+                var span = document.createElement('span');
+                span.className = cls;
+                span.appendChild(document.createTextNode(text));
+                currentTarget().appendChild(span);
+            } else {
+                currentTarget().appendChild(document.createTextNode(text));
+            }
             saveTranscript();
             scrollToBottom();
         }
@@ -631,8 +705,6 @@
                 appendNode: appendNode,
                 pushElement: pushElement,
                 popElement: popElement,
-                preStart: preStart,
-                preEnd: preEnd,
                 scrollToBottom: scrollToBottom,
                 sendInput: function (val) {
                     driver.sendInput(val);
@@ -659,13 +731,18 @@
                 globalTags[name](ctx);
                 return;
             }
+            var styleCmd = parseStyleCommand(content);
+            if (styleCmd) {
+                applyStyleCommand(styleCmd);
+                return;
+            }
             if (Object.prototype.hasOwnProperty.call(builtinTags, name)) {
                 builtinTags[name](ctx);
             }
         }
 
         function appendFormattedChunk(line, addNewline) {
-            var tagRe = /\[\[([^\]]*)\]\]/g;
+            var tagRe = /<#([^>]*?)#>/g;
             var lastIdx = 0;
             var match;
             while ((match = tagRe.exec(line)) !== null) {
@@ -773,7 +850,7 @@
             for (var idx = 0; idx < lines.length; idx++) {
                 var line = lines[idx];
                 var trimmed = trimStr(line);
-                if (/^\[\[[^\]]+\]\]$/.test(trimmed)) {
+                if (/^<#[^>]+#>$/.test(trimmed)) {
                     parseTag(trimmed, false);
                     continue;
                 }

@@ -4,6 +4,9 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
+
+	"seegert.org/interactive-fiction/pkg/tagreg"
 )
 
 // RunCLI runs the standalone / --js compiler CLI.
@@ -13,6 +16,7 @@ func RunCLI(args []string) int {
 	outPath := flags.String("out", "game.js", "Output ES5 JavaScript file")
 	htmlPath := flags.String("html", "", "Optional output HTML player file")
 	bundleHTML := flags.Bool("bundle", false, "Inline compiled game.js inside the -html file")
+	tagsFlag := flags.String("tags", "", "Enable/disable <#...#> output tags (true/false; default from config)")
 
 	if err := flags.Parse(args); err != nil {
 		return 1
@@ -22,12 +26,22 @@ func RunCLI(args []string) int {
 		*gameDir = flags.Arg(0)
 	}
 
+	var tagsOverride *bool
+	if v := strings.TrimSpace(*tagsFlag); v != "" {
+		if _, ok := tagreg.ParseBoolStrict(v); !ok {
+			fmt.Fprintf(os.Stderr, "Error: invalid --tags value %q (use true or false)\n", v)
+			return 1
+		}
+		b := tagreg.BoolValue(v, true)
+		tagsOverride = &b
+	}
 	res, err := Compile(CompileOptions{
 		GameDir:    *gameDir,
 		OutputPath: *outPath,
 		HTMLPath:   *htmlPath,
 		BundleHTML: *bundleHTML,
 		WarnWriter: os.Stderr,
+		Tags:       tagsOverride,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)

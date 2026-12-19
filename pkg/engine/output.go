@@ -1,66 +1,84 @@
 package engine
 
-// Output helpers manage the optional [[PRE_START]] / [[PRE_END]] protocol
-// wrappers around contiguous preformatted (|) output blocks.
+import "fmt"
 
-const (
-	preStartProtocolLine = "[[PRE_START]]"
-	preEndProtocolLine   = "[[PRE_END]]"
-)
-
-func (e *Engine) preControlCodesEnabled() bool {
-	return e.GetConfigBool("_pre_control_codes", false)
+// tagsEnabled reports whether <#...#> output commands should be emitted.
+// Defaults to true; set `$ _tags false` (or pass --tags=false) for clean output.
+func (e *Engine) tagsEnabled() bool {
+	return e.GetConfigBool("_tags", true)
 }
 
-func (e *Engine) endPreBlock() {
-	if !e.preBlockOpen {
-		return
+// filterOut applies the global tag switch to a raw output chunk. It returns
+// ("", false) when the chunk consists only of suppressed protocol tags.
+func (e *Engine) filterOut(raw string) (string, bool) {
+	if raw == "" {
+		return "", false
 	}
-	e.preBlockOpen = false
-	if e.IO != nil {
-		e.IO.Println(preEndProtocolLine)
+	if e.tagsEnabled() {
+		return raw, true
 	}
-}
-
-func (e *Engine) flushPreBlock() {
-	e.endPreBlock()
+	filtered := FilterProtocol(raw)
+	if filtered == "" {
+		return "", false
+	}
+	return filtered, true
 }
 
 func (e *Engine) printOut(args ...interface{}) {
-	e.endPreBlock()
-	if e.IO != nil {
+	if e.IO == nil {
+		return
+	}
+	if e.tagsEnabled() {
 		e.IO.Print(args...)
+		return
+	}
+	raw := fmt.Sprint(args...)
+	if out, emit := e.filterOut(raw); emit {
+		e.IO.Print(out)
 	}
 }
 
 func (e *Engine) printfOut(format string, args ...interface{}) {
-	e.endPreBlock()
-	if e.IO != nil {
-		e.IO.Printf(format, args...)
+	if e.IO == nil {
+		return
+	}
+	raw := fmt.Sprintf(format, args...)
+	if e.tagsEnabled() {
+		e.IO.Print(raw)
+		return
+	}
+	if out, emit := e.filterOut(raw); emit {
+		e.IO.Print(out)
 	}
 }
 
 func (e *Engine) printlnOut(args ...interface{}) {
-	e.endPreBlock()
-	if e.IO != nil {
-		e.IO.Println(args...)
-	}
-}
-
-// rawLineOut prints one preformatted (|) line and wraps contiguous preformatted
-// output in [[PRE_START]] / [[PRE_END]] when _pre_control_codes is enabled.
-func (e *Engine) rawLineOut(line string) {
 	if e.IO == nil {
 		return
 	}
-	if !e.preControlCodesEnabled() {
-		e.endPreBlock()
-		e.IO.Println(line)
+	if e.tagsEnabled() {
+		e.IO.Println(args...)
 		return
 	}
-	if !e.preBlockOpen {
-		e.preBlockOpen = true
-		e.IO.Println(preStartProtocolLine)
+	if len(args) == 0 {
+		e.IO.Println()
+		return
 	}
-	e.IO.Println(line)
+	raw := fmt.Sprint(args...)
+	if out, emit := e.filterOut(raw); emit {
+		e.IO.Println(out)
+	} else if raw == "" {
+		e.IO.Println()
+	}
 }
+
+// rawLineOut prints one preformatted (|) line verbatim.
+func (e *Engine) rawLineOut(line string) {
+	if e.IO != nil {
+		e.IO.Println(line)
+	}
+}
+
+// flushPreBlock is retained as a no-op hook for callers that used to flush
+// preformatted protocol blocks.
+func (e *Engine) flushPreBlock() {}

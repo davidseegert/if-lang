@@ -409,6 +409,18 @@ func (rb *RoutineBuilder) PrintNum(num Operand) {
 	rb.emitVAR(0xE6, num)
 }
 
+// SetTextStyle sets the current Z-machine text style flags (VAR:0x11):
+// 0=roman, 1=reverse, 2=bold, 4=italic, 8=fixed pitch.
+func (rb *RoutineBuilder) SetTextStyle(style Operand) {
+	rb.emitVAR(0xF1, style)
+}
+
+// SetColour sets foreground/background Z-machine colours (2OP:0x1B, v5+),
+// where 1 is the interpreter default and 2..12 are the standard palette.
+func (rb *RoutineBuilder) SetColour(fg, bg Operand) {
+	rb.emit2OP(0x1B, fg, bg)
+}
+
 func (rb *RoutineBuilder) Random(maxVal Operand, store byte) {
 	rb.emitVAR(0xE7, maxVal)
 	rb.emitByte(store)

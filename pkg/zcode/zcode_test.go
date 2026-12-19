@@ -608,3 +608,40 @@ func TestZCodeTargetFlags(t *testing.T) {
 		t.Fatalf("expected Z-code target flags %q, got:\n%s", want, out)
 	}
 }
+
+func TestStyleTagsNativeEvents(t *testing.T) {
+	dir := writeTestProject(t, map[string]string{
+		"config.if": "$ _prompt \"> \"\n$ _start_room \"#_main\"\n",
+		"rooms/_main.if": `Hello <#red#>red<#/red#> <#bg_blue#>bg<#/bg_blue#> <#bold#>bold<#/bold#> <#italic#>i<#/italic#> <#reverse#>r<#/reverse#> <#fixed#>f<#/fixed#> <#red#>x<#color_default#>host<#/color_default#>y<#/red#>
+! quit
+    : quit
+`,
+	})
+	res, err := Compile(CompileOptions{GameDir: dir, Version: 5})
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	out, events, err := testvm.RunZMachineWithStyleEvents(res.StoryBytes, []string{"quit"})
+	if err != nil {
+		t.Fatalf("RunZMachineWithStyleEvents: %v", err)
+	}
+	if strings.Contains(out, "<#") {
+		t.Fatalf("raw tags leaked into Z output: %q", out)
+	}
+	if !strings.Contains(out, "Hello red bg bold i r f xhosty") {
+		t.Fatalf("unexpected text output: %q", out)
+	}
+	joined := strings.Join(events, "\n")
+	for _, want := range []string{
+		"set_colour:3,1", // red foreground, default background
+		"set_colour:1,6", // default foreground, blue background
+		"text_style:2",   // bold
+		"text_style:4",   // italic
+		"text_style:1",   // reverse
+		"text_style:8",   // fixed pitch
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("style events missing %q; events:\n%s", want, joined)
+		}
+	}
+}

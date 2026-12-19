@@ -1183,15 +1183,9 @@ var SystemVars = []SystemVarSpec{
 		ReadOnly:    true,
 	},
 	{
-		Name:        "$_choice_control_codes",
-		Description: "Enables `[[CHOICE_...]]` protocol codes for multiple-choice prompts when `true`.",
-		DefaultVal:  "false",
-		ReadOnly:    true,
-	},
-	{
-		Name:        "$_pre_control_codes",
-		Description: "Enables `[[PRE_START]]` / `[[PRE_END]]` protocol codes around preformatted (`|`) output blocks when `true`.",
-		DefaultVal:  "false",
+		Name:        "$_tags",
+		Description: "Enables `<#...#>` output commands (colour/styles, choice protocol, host/media annotations) for this game. Defaults to `true`; set `false` (or pass `--tags=false`) for clean plain output.",
+		DefaultVal:  "true",
 		ReadOnly:    true,
 	},
 	{

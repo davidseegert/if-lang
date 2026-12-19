@@ -560,7 +560,7 @@ func (e *Engine) printFormattedLine(line string, stopOnComment bool) {
 
 		// Determine if a space should be printed
 		// Print space if it's not the last word AND the next word is not ".."
-		// AND tokens are not directly adjacent with a [[...]] protocol tag.
+		// AND tokens are not directly adjacent with a <# ... #> protocol tag.
 		isProtoTok := func(v string) bool {
 			return strings.HasPrefix(v, ProtocolStart) && strings.HasSuffix(v, ProtocolEnd)
 		}

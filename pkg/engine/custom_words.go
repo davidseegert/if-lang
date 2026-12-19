@@ -339,9 +339,9 @@ func (e *Engine) findWordInObjectAndParents(obj object, objFileData, objFilePath
 			}, true
 		}
 	}
-	// Walk < parent chain in objects/
+	// Walk < parent chain in objects/ (then implicit _object fallback)
 	visited := make(map[string]bool)
-	curr := strings.TrimPrefix(obj.Parent, "@")
+	curr, _ := effectiveObjectParent(obj.Name, obj.Parent)
 	for depth := 0; curr != "" && depth < 32; depth++ {
 		cLow := strings.ToLower(curr)
 		if visited[cLow] {
@@ -376,7 +376,7 @@ func (e *Engine) findWordInObjectAndParents(obj object, objFileData, objFilePath
 				}
 			}
 		}
-		curr = strings.TrimPrefix(parentObj.Parent, "@")
+		curr, _ = effectiveObjectParent(parentObj.Name, parentObj.Parent)
 	}
 	return resolvedCustomWord{}, false
 }

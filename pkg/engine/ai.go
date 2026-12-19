@@ -473,8 +473,8 @@ func (e *Engine) collectObjectAICommands(obj object, srcData string, roomCtx str
 		})
 	}
 
-	if obj.Parent != "" {
-		cleanParent := strings.TrimPrefix(obj.Parent, "@")
+	if parentName, _ := effectiveObjectParent(obj.Name, obj.Parent); parentName != "" {
+		cleanParent := strings.TrimPrefix(parentName, "@")
 		parentKey := strings.ToLower(cleanParent)
 		if !visited[parentKey] {
 			expectedFile := strings.ReplaceAll(cleanParent, " ", "_") + ".if"

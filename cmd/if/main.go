@@ -51,6 +51,7 @@ func printUsage() {
 	fmt.Println("  --test-dir <dir>             Test folder for --test (default: test next to data)")
 	fmt.Println("  --port, -port <port>         Server port (default: 8080)")
 	fmt.Println("  --lang, -lang <lang>         Language setting (default: EN)")
+	fmt.Println("  --tags[=true|false]          Enable/disable <#...#> output commands (default from $_tags)")
 	fmt.Println("  --version, -version, -V      Show version and exit")
 	fmt.Println("  --help, -help, -h            Show this help text")
 }

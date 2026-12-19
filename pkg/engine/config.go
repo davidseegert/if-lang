@@ -173,6 +173,9 @@ func (e *Engine) loadConfigCache() {
 	}
 
 	e.mu.Lock()
+	for k, v := range e.configOverrides {
+		cache[k] = v
+	}
 	e.configCache = cache
 	e.mu.Unlock()
 	if setter, ok := e.Storage.(interface{ SetNamespace(string) }); ok {
@@ -215,6 +218,21 @@ func (e *Engine) GetConfigBool(key string, defaultValue bool) bool {
 		return false
 	}
 	return defaultValue
+}
+
+// OverrideConfig sets an in-memory config value overriding config.if for this
+// run (used by CLI flags such as --tags).
+func (e *Engine) OverrideConfig(key, val string) {
+	cleanKey := strings.TrimPrefix(key, "$")
+	e.mu.Lock()
+	if e.configOverrides == nil {
+		e.configOverrides = make(map[string]string)
+	}
+	e.configOverrides[cleanKey] = val
+	if e.configCache != nil {
+		e.configCache[cleanKey] = val
+	}
+	e.mu.Unlock()
 }
 
 func (e *Engine) GetPrompt() string {

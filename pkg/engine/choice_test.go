@@ -127,10 +127,10 @@ func TestChoiceBlockSetChoicesUI(t *testing.T) {
 	}
 
 	output := strings.Join(mockIO.Output, "")
-	if strings.Contains(output, "[[CHOICE_START]]") ||
-		strings.Contains(output, "[[CHOICE_END]]") ||
-		strings.Contains(output, "[[CHOICE_CLEAR]]") {
-		t.Errorf("Control codes should not be present in output, got:\n%s", output)
+	if !strings.Contains(output, "<# choice #>") ||
+		!strings.Contains(output, "<# /choice #>") ||
+		!strings.Contains(output, "<# choice_clear #>") {
+		t.Errorf("Choice protocol tags should be present with default _tags=true, got:\n%s", output)
 	}
 }
 

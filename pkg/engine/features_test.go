@@ -457,14 +457,21 @@ OtherVals: $g_flag / $$g_flag / $g_shadow / $$g_shadow
 
 func TestInlineProtocolSpacing(t *testing.T) {
 	e, mockIO := setupTempGame(t, map[string]string{
-		"rooms/_main.if": "[[B]]Hello World[[/B]]\n",
+		"rooms/_main.if": "<# b #>Hello World<# /b #>\n",
 	})
 	e.initNewGame()
 	out := strings.Join(mockIO.Output, "")
-	if !strings.Contains(out, "[[B]]Hello World[[/B]]\n") {
+	if !strings.Contains(out, "<# b #>Hello World<# /b #>\n") {
 		t.Errorf("expected exact inline protocol markup without extra spaces, got %q", out)
 	}
 	if filtered := FilterProtocol(strings.TrimSpace(out)); filtered != "Hello World" {
 		t.Errorf("FilterProtocol = %q, want %q", filtered, "Hello World")
+	}
+	// Spaced tags are canonical; the unspaced form is accepted as a fallback.
+	if filtered := FilterProtocol("<# /choice #>Pick one<# choice #>"); filtered != "Pick one" {
+		t.Errorf("FilterProtocol with spaced tags = %q, want %q", filtered, "Pick one")
+	}
+	if filtered := FilterProtocol("<#/choice#>Pick one<#choice#>"); filtered != "Pick one" {
+		t.Errorf("FilterProtocol with unspaced tags = %q, want %q", filtered, "Pick one")
 	}
 }

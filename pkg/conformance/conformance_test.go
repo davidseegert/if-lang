@@ -61,12 +61,34 @@ func (m *memStorage) Rename(oldPath, newPath string) error {
 	return nil
 }
 
+func stripProtocolTags(s string) string {
+	for {
+		start := strings.Index(s, "<#")
+		if start < 0 {
+			return s
+		}
+		end := strings.Index(s[start:], "#>")
+		if end < 0 {
+			return s
+		}
+		s = s[:start] + s[start+end+2:]
+	}
+}
+
 func normalizeOutput(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "> > ", ">\n> ")
 	var lines []string
 	for _, l := range strings.Split(s, "\n") {
 		tr := strings.TrimSpace(l)
+		if tr == "" {
+			continue
+		}
+		// Standalone protocol-only lines are control events, not prose lines.
+		if strings.HasPrefix(tr, "<#") && stripProtocolTags(tr) == "" {
+			continue
+		}
+		tr = strings.TrimSpace(stripProtocolTags(tr))
 		if tr != "" {
 			lines = append(lines, tr)
 		}
@@ -239,6 +261,9 @@ func TestConformanceSuite(t *testing.T) {
 					e.BasePath = filepath.Dir(caseDir)
 					e.GameDir = filepath.Base(caseDir)
 					e.SaveDir = t.TempDir()
+					// Plain-text conformance compares visible prose; presentation
+					// commands are verified by dedicated style tests/backends.
+					e.OverrideConfig("_tags", "false")
 					e.Run(detectLanguage(caseDir))
 					checkOutput(t, "engine", strings.Join(mockIO.Output, ""))
 				})

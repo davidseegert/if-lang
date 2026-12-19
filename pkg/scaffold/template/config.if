@@ -18,6 +18,5 @@ $ _message_object_not_found "You don't see any &_object here."
 $ _message_cant_do_that "You can't do that with the &_object .. ."
 $ _message_missing_object "What do you want to &_command .. ?"
 $ _message_ambiguous "Which do you mean: &_objects .. ?"
-$ _choice_control_codes false
-$ _pre_control_codes false
+$ _tags true
 $ _start_room "#_main"

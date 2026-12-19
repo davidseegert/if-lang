@@ -1,0 +1,10 @@
+Start.
+Alice red and bold.
+highlight
+outer inner outer
+red host red
+attrs
+After reset.
+Persistent bold
+still bold normal
+>

@@ -16,8 +16,8 @@ func TestConfigDefaultValues(t *testing.T) {
 		t.Errorf("Expected default prompt '> ', got %q", p)
 	}
 
-	if cc := e.GetConfigBool("_choice_control_codes", false); cc != false {
-		t.Errorf("Expected default _choice_control_codes false, got %v", cc)
+	if cc := e.GetConfigBool("_tags", true); cc != true {
+		t.Errorf("Expected default _tags true, got %v", cc)
 	}
 
 	if d := e.GetConfigBool("_debug", false); d != false {
@@ -34,7 +34,7 @@ func TestConfigSingleFile(t *testing.T) {
 	configFile := filepath.Join(tmpDir, "config.if")
 	content := `$ _prompt "» "
 $ _message_unknown_command "Pardon?"
-$ _choice_control_codes true
+$ _tags false
 $ _debug 1
 `
 	if err := os.WriteFile(configFile, []byte(content), 0644); err != nil {
@@ -55,8 +55,8 @@ $ _debug 1
 	if msg := e.GetConfig("_message_unknown_command", ""); msg != "Pardon?" {
 		t.Errorf("Expected message 'Pardon?', got %q", msg)
 	}
-	if cc := e.GetConfigBool("_choice_control_codes", false); !cc {
-		t.Errorf("Expected _choice_control_codes true, got %v", cc)
+	if cc := e.GetConfigBool("_tags", true); cc {
+		t.Errorf("Expected _tags false, got %v", cc)
 	}
 	if d := e.GetConfigBool("_debug", false); !d {
 		t.Errorf("Expected _debug true, got %v", d)
@@ -77,7 +77,7 @@ func TestConfigFolderMultipleFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(configDir, "02_messages.if"), []byte(`$ _message_unknown_command "What?"`), 0644); err != nil {
 		t.Fatalf("Failed to write 02_messages.if: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(configDir, "03_flags.if"), []byte(`$ _choice_control_codes true`), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(configDir, "03_flags.if"), []byte(`$ _tags false`), 0644); err != nil {
 		t.Fatalf("Failed to write 03_flags.if: %v", err)
 	}
 
@@ -95,8 +95,8 @@ func TestConfigFolderMultipleFiles(t *testing.T) {
 	if msg := e.GetConfig("_message_unknown_command", ""); msg != "What?" {
 		t.Errorf("Expected message 'What?', got %q", msg)
 	}
-	if cc := e.GetConfigBool("_choice_control_codes", false); !cc {
-		t.Errorf("Expected _choice_control_codes true, got %v", cc)
+	if cc := e.GetConfigBool("_tags", true); cc {
+		t.Errorf("Expected _tags false, got %v", cc)
 	}
 }
 
@@ -243,7 +243,7 @@ func TestConfigEmptyInputBehavior(t *testing.T) {
 	}
 }
 
-func TestConfigChoiceControlCodes(t *testing.T) {
+func TestConfigTagsAndChoiceProtocol(t *testing.T) {
 	script := `> What do you want to do?
   1 Nothing
     . You stand still.
@@ -252,7 +252,7 @@ func TestConfigChoiceControlCodes(t *testing.T) {
 
 	// 1. Control codes enabled
 	tmpDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(tmpDir, "config.if"), []byte(`$ _choice_control_codes true`), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(tmpDir, "config.if"), []byte(`$ _tags true`), 0644); err != nil {
 		t.Fatalf("Failed to write config.if: %v", err)
 	}
 
@@ -268,19 +268,19 @@ func TestConfigChoiceControlCodes(t *testing.T) {
 	e.RunTurn("1")
 	output := strings.Join(mockIO.Output, "")
 
-	if !strings.Contains(output, "[[CHOICE_START]]") {
-		t.Errorf("Expected [[CHOICE_START]] in output, got:\n%s", output)
+	if !strings.Contains(output, "<# choice #>") {
+		t.Errorf("Expected <# choice #> in output, got:\n%s", output)
 	}
-	if !strings.Contains(output, "[[CHOICE_END]]") {
-		t.Errorf("Expected [[CHOICE_END]] in output, got:\n%s", output)
+	if !strings.Contains(output, "<# /choice #>") {
+		t.Errorf("Expected <# /choice #> in output, got:\n%s", output)
 	}
-	if !strings.Contains(output, "[[CHOICE_CLEAR]]") {
-		t.Errorf("Expected [[CHOICE_CLEAR]] in output, got:\n%s", output)
+	if !strings.Contains(output, "<# choice_clear #>") {
+		t.Errorf("Expected <# choice_clear #> in output, got:\n%s", output)
 	}
 
-	// 2. Control codes disabled (default)
+	// 2. Control codes disabled via _tags
 	e.clearStaticCaches()
-	if err := os.WriteFile(filepath.Join(tmpDir, "config.if"), []byte(`$ _choice_control_codes false`), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(tmpDir, "config.if"), []byte(`$ _tags false`), 0644); err != nil {
 		t.Fatalf("Failed to write config.if: %v", err)
 	}
 
@@ -290,8 +290,8 @@ func TestConfigChoiceControlCodes(t *testing.T) {
 	e.RunTurn("1")
 	output = strings.Join(mockIO.Output, "")
 
-	if strings.Contains(output, "[[CHOICE_START]]") || strings.Contains(output, "[[CHOICE_END]]") || strings.Contains(output, "[[CHOICE_CLEAR]]") {
-		t.Errorf("Expected no control codes when disabled, got:\n%s", output)
+	if strings.Contains(output, "<# choice #>") || strings.Contains(output, "<# /choice #>") || strings.Contains(output, "<# choice_clear #>") {
+		t.Errorf("Expected no control codes when _tags is false, got:\n%s", output)
 	}
 }
 

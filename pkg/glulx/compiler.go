@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"seegert.org/interactive-fiction/pkg/ir"
+	"seegert.org/interactive-fiction/pkg/tagreg"
 )
 
 // CompileOptions configures Glulx (.ulx) compilation.
@@ -18,6 +19,7 @@ type CompileOptions struct {
 	GameDir    string
 	OutputPath string
 	WarnWriter io.Writer
+	Tags       *bool // override $ _tags (default true)
 }
 
 // CompileResult reports generated Glulx binary artifacts and metadata.
@@ -174,6 +176,7 @@ type compiler struct {
 	opts     CompileOptions
 	warnings []string
 	warnSeen map[string]bool
+	tags     bool
 
 	staticStrs   []string       // index 1..N; index 0 unused
 	staticStrMap map[string]int // content -> strID
@@ -257,9 +260,14 @@ func Compile(opts CompileOptions) (*CompileResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	tags := proj.TagsEnabled()
+	if opts.Tags != nil {
+		tags = *opts.Tags
+	}
 
 	c := &compiler{
 		proj:          proj,
+		tags:          tags,
 		asm:           NewStoryAssembler(),
 		opts:          opts,
 		warnSeen:      make(map[string]bool),
@@ -1419,6 +1427,42 @@ func (c *compiler) emitFlowCheck(fb *FuncBuilder) {
 	fb.Mark(okLbl)
 }
 
+func emitGlulxStyleCall(fb *FuncBuilder, st tagreg.StyleTag) {
+	channel := -1
+	val := 0
+	switch st.Kind {
+	case tagreg.StyleFg:
+		channel = 0
+		val = tagreg.PaletteIndex(st.Color)
+	case tagreg.StyleBg:
+		channel = 1
+		val = tagreg.PaletteIndex(st.Color)
+	case tagreg.StyleBold:
+		channel = 2
+		val = 1
+	case tagreg.StyleItalic:
+		channel = 3
+		val = 1
+	case tagreg.StyleReverse:
+		channel = 4
+		val = 1
+	case tagreg.StyleFixed:
+		channel = 5
+		val = 1
+	case tagreg.StyleReset:
+		fb.CallF("rt_style_reset", Discard())
+		return
+	}
+	if channel < 0 {
+		return
+	}
+	if st.Close {
+		fb.CallFI("rt_style_close", Imm(int32(channel)), Discard())
+	} else {
+		fb.CallFII("rt_style_open", Imm(int32(channel)), Imm(int32(val)), Discard())
+	}
+}
+
 func (c *compiler) emitNodes(fb *FuncBuilder, roomID, objNameID int, nodes []ir.Node) {
 	for _, n := range nodes {
 		switch x := n.(type) {
@@ -1440,6 +1484,10 @@ func (c *compiler) emitNodes(fb *FuncBuilder, roomID, objNameID int, nodes []ir.
 					}
 					for k := 0; k < cnt; k++ {
 						fb.StreamChar(Imm('\n'))
+					}
+				case ir.TextStylePart:
+					if c.tags {
+						emitGlulxStyleCall(fb, p.Style)
 					}
 				}
 			}
@@ -2584,6 +2632,9 @@ func (c *compiler) emitDataTables() {
 	c.asm.AddBSSWords("g_line_buf", lineBufCap)
 	c.asm.AddBSSWords("g_glk_event", 4)
 	c.asm.AddBSSWords("g_dyn_str_pool", dynStrSlots*dynStrStride)
+	c.asm.AddBSSWords("g_style_state", 6)
+	c.asm.AddBSSWords("g_style_depth", 6)
+	c.asm.AddBSSWords("g_style_stack", 6*16)
 }
 
 func maxInt(a, b int) int {

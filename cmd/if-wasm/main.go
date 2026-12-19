@@ -76,7 +76,7 @@ func (w *WasmIO) ReadInput() (string, error) {
 
 func (w *WasmIO) ReadPassword() (string, error) {
 	// Signal JS to switch to password mode
-	w.Print("[[PASSWORD_MODE]]")
+	w.Print("<# password_mode #>")
 	return w.ReadInput()
 }
 

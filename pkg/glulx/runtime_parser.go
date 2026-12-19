@@ -1,5 +1,7 @@
 package glulx
 
+import "seegert.org/interactive-fiction/pkg/ir"
+
 func (c *compiler) emitParserRuntime() {
 	c.emitParserHelpers()
 	c.emitDispatchInput()
@@ -1360,6 +1362,9 @@ func (c *compiler) emitParserHelpers() {
 	fb.ALoad(Sym("obj_state_id"), Local(0), Local(1))
 	fb.ALoad(Sym("obj_parent_id"), Local(0), Local(2))
 	fb.JLT(Local(2), Zero(), tfmWalk)
+	if implicitParent, ok := c.globalObjMap[ir.ImplicitObjectParent]; ok {
+		fb.JEQ(Local(2), Imm(int32(implicitParent)), tfmWalk)
+	}
 	fb.Copy(Zero(), Local(3))
 	fb.Mark(tfmSibLp)
 	fb.JGE(Local(3), Imm(int32(len(c.objs))), tfmWalk)

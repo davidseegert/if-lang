@@ -127,6 +127,8 @@ func dumpNodes(b *strings.Builder, nodes []Node, indent string) {
 					parts = append(parts, fmt.Sprintf("var(%s)", p.Value))
 				case TextNewline:
 					parts = append(parts, fmt.Sprintf("nl(%d)", p.Count))
+				case TextStylePart:
+					parts = append(parts, "style("+p.Value+")")
 				}
 			}
 			fmt.Fprintf(b, "%sTEXT@L%d [%s]\n", indent, x.Span.Line, strings.Join(parts, " "))

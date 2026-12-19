@@ -9,7 +9,27 @@
         body { margin: 0 0 4.5em 0; padding: 1em; }
         #canvas-container { margin-bottom: 1em; }
         #canvas-container canvas { display: block; max-width: 100%; height: auto; }
-        #output { white-space: pre-wrap; }
+        #output {
+            --if-black: #000000; --if-red: #cc3333; --if-green: #2e9a4a; --if-yellow: #c99700;
+            --if-blue: #3366cc; --if-magenta: #b33fc4; --if-cyan: #0e8a9c; --if-white: #ffffff;
+            --if-lightgray: #c0c0c0; --if-mediumgray: #808080; --if-darkgray: #404040;
+            white-space: pre-wrap;
+        }
+        .if-fg-black { color: var(--if-black); } .if-bg-black { background-color: var(--if-black); }
+        .if-fg-red { color: var(--if-red); } .if-bg-red { background-color: var(--if-red); }
+        .if-fg-green { color: var(--if-green); } .if-bg-green { background-color: var(--if-green); }
+        .if-fg-yellow { color: var(--if-yellow); } .if-bg-yellow { background-color: var(--if-yellow); }
+        .if-fg-blue { color: var(--if-blue); } .if-bg-blue { background-color: var(--if-blue); }
+        .if-fg-magenta { color: var(--if-magenta); } .if-bg-magenta { background-color: var(--if-magenta); }
+        .if-fg-cyan { color: var(--if-cyan); } .if-bg-cyan { background-color: var(--if-cyan); }
+        .if-fg-white { color: var(--if-white); } .if-bg-white { background-color: var(--if-white); }
+        .if-fg-lightgray { color: var(--if-lightgray); } .if-bg-lightgray { background-color: var(--if-lightgray); }
+        .if-fg-mediumgray { color: var(--if-mediumgray); } .if-bg-mediumgray { background-color: var(--if-mediumgray); }
+        .if-fg-darkgray { color: var(--if-darkgray); } .if-bg-darkgray { background-color: var(--if-darkgray); }
+        .if-bold { font-weight: bold; }
+        .if-italic { font-style: italic; }
+        .if-fixed { font-family: monospace; }
+        .if-reverse { filter: invert(1); }
         #output img { display: block; max-width: 100%; height: auto; margin: 0.75em 0; }
         #controls { position: fixed; bottom: 0; left: 0; right: 0; padding: 0.5em 1em; background: Canvas; }
         #controls form { display: flex; gap: 0.5em; }

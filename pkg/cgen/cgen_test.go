@@ -28,6 +28,11 @@ func writeTestProject(t *testing.T, files map[string]string) string {
 
 func compileAndRunC(t *testing.T, cSrc, workDir, stdin string) string {
 	t.Helper()
+	return compileAndRunCEnv(t, cSrc, workDir, stdin, nil)
+}
+
+func compileAndRunCEnv(t *testing.T, cSrc, workDir, stdin string, extraEnv []string) string {
+	t.Helper()
 	ccPath, err := exec.LookPath("cc")
 	if err != nil {
 		t.Skip("cc compiler not found in PATH")
@@ -46,7 +51,16 @@ func compileAndRunC(t *testing.T, cSrc, workDir, stdin string) string {
 
 	runCmd := exec.Command(binFile)
 	runCmd.Dir = workDir
-	runCmd.Env = append(os.Environ(), "IF_SEED=42")
+	var env []string
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "NO_COLOR=") || strings.HasPrefix(kv, "IF_COLOR=") || strings.HasPrefix(kv, "IF_SEED=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	env = append(env, "IF_SEED=42")
+	env = append(env, extraEnv...)
+	runCmd.Env = env
 	runCmd.Stdin = strings.NewReader(stdin)
 	var stdout, stderr bytes.Buffer
 	runCmd.Stdout = &stdout
@@ -401,3 +415,44 @@ func TestCGenTargetFlags(t *testing.T) {
 		t.Fatalf("expected C target flags %q, got:\n%s", want, out)
 	}
 }
+
+func TestCGenStyleTagsANSI(t *testing.T) {
+	dir := writeTestProject(t, map[string]string{
+		"config.if": "$ _prompt \"> \"\n$ _start_room \"#_main\"\n",
+		"rooms/_main.if": `Hello <#red#>red<#/red#> <#bold#>bold<#/bold#>
+! quit
+    : quit
+`,
+	})
+	res, err := Compile(CompileOptions{GameDir: dir})
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	plain := compileAndRunCEnv(t, res.CSource, t.TempDir(), "quit\n", nil)
+	if strings.Contains(plain, "\x1b[") {
+		t.Errorf("piped C output should not contain ANSI escapes: %q", plain)
+	}
+	if !strings.Contains(plain, "Hello red bold") {
+		t.Errorf("piped C output missing text: %q", plain)
+	}
+	colored := compileAndRunCEnv(t, res.CSource, t.TempDir(), "quit\n", []string{"IF_COLOR=1"})
+	if !strings.Contains(colored, "\x1b[0;31;49m") {
+		t.Errorf("expected red ANSI SGR with IF_COLOR=1, got %q", colored)
+	}
+	if !strings.Contains(colored, "\x1b[0;1;39;49m") {
+		t.Errorf("expected bold ANSI SGR with IF_COLOR=1, got %q", colored)
+	}
+	noColor, err := Compile(CompileOptions{GameDir: dir, Tags: boolPtr(false)})
+	if err != nil {
+		t.Fatalf("Compile tags=false: %v", err)
+	}
+	if strings.Contains(noColor.CSource, "rt_style_fg_open(2);") {
+		t.Errorf("tags=false should omit style calls from generated C")
+	}
+	out := compileAndRunCEnv(t, noColor.CSource, t.TempDir(), "quit\n", []string{"IF_COLOR=1"})
+	if strings.Contains(out, "\x1b[") {
+		t.Errorf("tags=false C output should stay plain even with IF_COLOR=1: %q", out)
+	}
+}
+
+func boolPtr(b bool) *bool { return &b }

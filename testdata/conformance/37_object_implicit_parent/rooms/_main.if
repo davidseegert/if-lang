@@ -1,0 +1,37 @@
+Main Room
+
+@ chair < furniture
+    $ _name "Chair"
+    $ default_var "CHAIR"
+    A wooden chair.
+
+@ rock
+    A grey rock.
+
+@ direct < _object
+    $ _name "Direct Thing"
+    A direct thing.
+
+! set_rock
+    : set @rock$default_var "ROCK_SET"
+    ROCK_SET
+
+! room_check
+    ROOM chair @chair$default_var rock @rock$default_var global @@_object$default_var
+
+! names
+    : print object_name @rock
+    : print "|"
+    : print object_name @chair
+    : print "|"
+    : print object_name @globe
+
+! show_globe
+    : object_show @globe
+    GLOBE_SHOWN
+
+! call_word
+    : @rock^describe_word
+
+! quit
+    : quit

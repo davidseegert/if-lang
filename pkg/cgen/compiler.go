@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"seegert.org/interactive-fiction/pkg/ir"
+	"seegert.org/interactive-fiction/pkg/tagreg"
 )
 
 // CompileOptions configures compiling a .if game directory to ANSI C89 source.
@@ -17,6 +18,7 @@ type CompileOptions struct {
 	GameDir    string
 	OutputPath string
 	WarnWriter io.Writer
+	Tags       *bool // override $ _tags (default true)
 }
 
 // CompileResult describes the generated C source output.
@@ -152,6 +154,7 @@ type compiler struct {
 	proj     *ir.GameProject
 	warnings []string
 	warnSeen map[string]bool
+	tags     bool
 
 	varNameMap map[string]int
 	varNames   []string
@@ -232,9 +235,14 @@ func Compile(opts CompileOptions) (*CompileResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	tags := proj.TagsEnabled()
+	if opts.Tags != nil {
+		tags = *opts.Tags
+	}
 
 	c := &compiler{
 		proj:          proj,
+		tags:          tags,
 		warnSeen:      make(map[string]bool),
 		varNameMap:    make(map[string]int),
 		objNameMap:    make(map[string]int),
@@ -1277,6 +1285,10 @@ func (c *compiler) emitNodes(b *strings.Builder, indent string, roomID, objNameI
 				case ir.TextVar:
 					c.emitPushVarRef(b, indent, roomID, objNameID, p.Value)
 					b.WriteString(indent + "rt_print_popped();\n")
+				case ir.TextStylePart:
+					if c.tags {
+						emitStyleCall(b, indent, p.Style)
+					}
 				}
 			}
 			if !x.SuppressNewline {
@@ -1926,6 +1938,41 @@ func cQuote(s string) string {
 	}
 	b.WriteByte('"')
 	return b.String()
+}
+
+func emitStyleCall(b *strings.Builder, indent string, st tagreg.StyleTag) {
+	switch st.Kind {
+	case tagreg.StyleFg:
+		if st.Close {
+			b.WriteString(indent + "rt_style_fg_close();\n")
+		} else {
+			b.WriteString(fmt.Sprintf("%srt_style_fg_open(%d);\n", indent, tagreg.PaletteIndex(st.Color)))
+		}
+	case tagreg.StyleBg:
+		if st.Close {
+			b.WriteString(indent + "rt_style_bg_close();\n")
+		} else {
+			b.WriteString(fmt.Sprintf("%srt_style_bg_open(%d);\n", indent, tagreg.PaletteIndex(st.Color)))
+		}
+	case tagreg.StyleBold:
+		emitStyleAttrCall(b, indent, 0, st.Close)
+	case tagreg.StyleItalic:
+		emitStyleAttrCall(b, indent, 1, st.Close)
+	case tagreg.StyleReverse:
+		emitStyleAttrCall(b, indent, 2, st.Close)
+	case tagreg.StyleFixed:
+		emitStyleAttrCall(b, indent, 3, st.Close)
+	case tagreg.StyleReset:
+		b.WriteString(indent + "rt_style_reset();\n")
+	}
+}
+
+func emitStyleAttrCall(b *strings.Builder, indent string, idx int, close bool) {
+	if close {
+		b.WriteString(fmt.Sprintf("%srt_style_attr_close(%d);\n", indent, idx))
+	} else {
+		b.WriteString(fmt.Sprintf("%srt_style_attr_open(%d);\n", indent, idx))
+	}
 }
 
 func emitFputsChunked(b *strings.Builder, indent, s string) {

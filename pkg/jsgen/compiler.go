@@ -20,6 +20,7 @@ type CompileOptions struct {
 	HTMLPath   string
 	BundleHTML bool
 	WarnWriter io.Writer
+	Tags       *bool // override $ _tags (default true)
 }
 
 // CompileResult describes the generated JavaScript (and optional HTML) output.
@@ -206,6 +207,7 @@ type compiler struct {
 	proj     *ir.GameProject
 	warnings []string
 	warnSeen map[string]bool
+	tags     bool
 
 	varNameMap map[string]int
 	varNames   []string
@@ -262,13 +264,25 @@ func Compile(opts CompileOptions) (*CompileResult, error) {
 	if opts.GameDir == "" {
 		opts.GameDir = "data"
 	}
-	proj, err := ir.LoadProjectWithOptions(opts.GameDir, ir.LoadOptions{KeepProtocol: true})
+	tags := true
+	// Preload without protocol to resolve config first, then reload with the
+	// effective KeepProtocol setting.
+	projCfg, err := ir.LoadProject(opts.GameDir)
+	if err != nil {
+		return nil, err
+	}
+	tags = projCfg.TagsEnabled()
+	if opts.Tags != nil {
+		tags = *opts.Tags
+	}
+	proj, err := ir.LoadProjectWithOptions(opts.GameDir, ir.LoadOptions{KeepProtocol: tags})
 	if err != nil {
 		return nil, err
 	}
 
 	c := &compiler{
 		proj:          proj,
+		tags:          tags,
 		warnSeen:      make(map[string]bool),
 		varNameMap:    make(map[string]int),
 		objNameMap:    make(map[string]int),
@@ -1391,6 +1405,10 @@ func (b *fnBuilder) emitNodes(roomID, objNameID int, nodes []ir.Node) {
 				case ir.TextVar:
 					b.emitPushVarRef(roomID, objNameID, p.Value)
 					b.emit(opPrintPop)
+				case ir.TextStylePart:
+					if b.c.tags {
+						b.emit(opText, p.Value)
+					}
 				}
 			}
 			b.emit(opLineEnd, x.SuppressNewline)

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -83,7 +84,7 @@ func (w *WebIO) ReadInput() (string, error) {
 
 func (w *WebIO) ReadPassword() (string, error) {
 	w.mu.Lock()
-	w.output = append(w.output, engine.ProtocolStart+"PASSWORD_MODE"+engine.ProtocolEnd)
+	w.output = append(w.output, engine.ProtocolStart+" password_mode "+engine.ProtocolEnd)
 	w.mu.Unlock()
 
 	select {
@@ -141,11 +142,12 @@ type GameServer struct {
 	fileLocks map[string]*sync.Mutex
 	locksMu   sync.Mutex
 
-	gameDir   string
-	lang      string
-	debug     bool
-	logConfig engine.LogConfig
-	aiClient  *ai.Client
+	gameDir      string
+	lang         string
+	debug        bool
+	tagsOverride string
+	logConfig    engine.LogConfig
+	aiClient     *ai.Client
 }
 
 func NewGameServer(gameDir, lang string) *GameServer {
@@ -164,6 +166,10 @@ func (s *GameServer) SetDebug(debug bool) {
 
 func (s *GameServer) SetLogConfig(cfg engine.LogConfig) {
 	s.logConfig = cfg
+}
+
+func (s *GameServer) SetTagsOverride(val string) {
+	s.tagsOverride = val
 }
 
 func generateSessionID() string {
@@ -197,6 +203,9 @@ func (s *GameServer) GetOrCreateSession(w http.ResponseWriter, r *http.Request) 
 		return nil, err
 	}
 	e.SessionID = sessionID
+	if s.tagsOverride != "" {
+		e.OverrideConfig("_tags", s.tagsOverride)
+	}
 	e.SetDebug(s.debug)
 	if s.aiClient != nil {
 		e.SetAIResolver(s.aiClient, s.aiClient.Mode, s.aiClient.TimeoutMs)
@@ -354,6 +363,7 @@ func Run(args []string) {
 	lang := flags.String("lang", "EN", "Language setting for the game.")
 	gameDir := flags.String("game", "data", "Setup the game directory.")
 	port := flags.String("port", "8080", "Port to serve on")
+	tagsFlag := flags.String("tags", "", "Enable/disable <#...#> output tags (true/false; default from config)")
 	var debug bool
 	var logModeStr, logName, logDir string
 	if engine.DevMode {
@@ -364,6 +374,12 @@ func Run(args []string) {
 		flags.StringVar(&logDir, "log-dir", "", "Optional directory for session logs (dev build only)")
 	}
 	flags.Parse(args)
+	tagsOverride := strings.TrimSpace(*tagsFlag)
+	if tagsOverride != "" {
+		if _, err := strconv.ParseBool(tagsOverride); err != nil {
+			log.Fatalf("Invalid --tags value %q (use true or false)", tagsOverride)
+		}
+	}
 
 	var logMode engine.LogMode
 	if engine.DevMode {
@@ -377,6 +393,7 @@ func Run(args []string) {
 	cleanPort := strings.TrimPrefix(*port, ":")
 
 	gameServer := NewGameServer(*gameDir, *lang)
+	gameServer.SetTagsOverride(tagsOverride)
 	gameServer.SetDebug(debug)
 	if engine.DevMode && logMode != engine.LogModeOff {
 		gameServer.SetLogConfig(engine.LogConfig{Mode: logMode, Name: logName, Dir: logDir})

@@ -43,10 +43,11 @@ func (e *Engine) objectDeclaredName(obj object, roomRef string, visited map[stri
 		}
 	}
 	canon := strings.TrimPrefix(obj.Name, "@")
-	if obj.Parent == "" || len(visited) >= maxNameInheritanceDepth {
+	parentName, _ := effectiveObjectParent(obj.Name, obj.Parent)
+	if parentName == "" || len(visited) >= maxNameInheritanceDepth {
 		return "", false
 	}
-	parentName := strings.TrimPrefix(obj.Parent, "@")
+	parentName = strings.TrimPrefix(parentName, "@")
 	key := strings.ToLower(parentName)
 	if visited[key] {
 		return "", false

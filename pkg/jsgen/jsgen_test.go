@@ -51,7 +51,7 @@ func runNodeScript(t *testing.T, workDir, script string) string {
 
 func TestKeepProtocolLoadOptions(t *testing.T) {
 	dir := writeTestProject(t, map[string]string{
-		"rooms/_main.if": "[[SHOW_CANVAS 800 600]]\n[[B]]Hello World[[/B]]!\n",
+		"rooms/_main.if": "<# show_canvas 800 600 #>\n<# b #>Hello World<# /b #>!\n",
 	})
 
 	stripped, err := ir.LoadProject(dir)
@@ -72,11 +72,11 @@ func TestKeepProtocolLoadOptions(t *testing.T) {
 		t.Fatalf("expected 2 nodes when keeping protocol, got %d", len(mainKept.Body))
 	}
 	tn0, ok := mainKept.Body[0].(ir.TextNode)
-	if !ok || len(tn0.Parts) != 1 || tn0.Parts[0].Value != "[[SHOW_CANVAS 800 600]]" {
+	if !ok || len(tn0.Parts) != 1 || tn0.Parts[0].Value != "<# show_canvas 800 600 #>" {
 		t.Fatalf("unexpected first node: %#v", mainKept.Body[0])
 	}
 	tn1, ok := mainKept.Body[1].(ir.TextNode)
-	if !ok || len(tn1.Parts) != 1 || tn1.Parts[0].Value != "[[B]]Hello World[[/B]]!" {
+	if !ok || len(tn1.Parts) != 1 || tn1.Parts[0].Value != "<# b #>Hello World<# /b #>!" {
 		t.Fatalf("unexpected second node: %#v", mainKept.Body[1])
 	}
 }
@@ -222,7 +222,7 @@ process.stdout.write(sandbox.result);
 
 func TestProtocolPasswordAndChoicesCallbacks(t *testing.T) {
 	dir := writeTestProject(t, map[string]string{
-		"rooms/_main.if": "[[SHOW_CANVAS 800 600]]\n[[B]]Welcome[[/B]]!\n! login\n    > <password&pw>\n    PW: &pw\n! menu\n    % true\n        > Pick:\n          0 Alpha\n            Picked alpha\n            : break\n          0 Beta\n            Picked beta\n            : continue\n",
+		"rooms/_main.if": "<# show_canvas 800 600 #>\n<# b #>Welcome<# /b #>!\n! login\n    > <password&pw>\n    PW: &pw\n! menu\n    % true\n        > Pick:\n          0 Alpha\n            Picked alpha\n            : break\n          0 Beta\n            Picked beta\n            : continue\n",
 	})
 	res, err := Compile(CompileOptions{GameDir: dir})
 	if err != nil {
@@ -280,15 +280,15 @@ process.stdout.write(JSON.stringify({
 	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
 		t.Fatalf("unmarshal: %v (%s)", err, out)
 	}
-	if !strings.Contains(parsed.RichOut, "[[SHOW_CANVAS 800 600]]") ||
-		!strings.Contains(parsed.RichOut, "[[B]]Welcome[[/B]]!") ||
-		!strings.Contains(parsed.RichOut, "[[PASSWORD_MODE]]") {
+	if !strings.Contains(parsed.RichOut, "<# show_canvas 800 600 #>") ||
+		!strings.Contains(parsed.RichOut, "<# b #>Welcome<# /b #>!") ||
+		!strings.Contains(parsed.RichOut, "<# password_mode #>") {
 		t.Fatalf("expected protocol tags in rich output, got:\n%s", parsed.RichOut)
 	}
 	if parsed.WaitKind != "input_password" || !strings.Contains(parsed.RichOut, "PW: secret123") {
 		t.Fatalf("expected password input flow, waitKind=%q out=%s", parsed.WaitKind, parsed.RichOut)
 	}
-	if strings.Contains(parsed.PlainOut, "[[") || !strings.Contains(parsed.PlainOut, "Welcome!") {
+	if strings.Contains(parsed.PlainOut, "<#") || !strings.Contains(parsed.PlainOut, "Welcome!") {
 		t.Fatalf("expected protocol stripped in plain mode, got:\n%s", parsed.PlainOut)
 	}
 	if len(parsed.SeenChoices) != 2 || parsed.SeenChoices[0]["key"] != "1" || parsed.Cleared != 2 {
@@ -549,8 +549,8 @@ const driver = {
 const IFShell = sandbox.window.IFShell;
 IFShell.mount(driver);
 
-// 1. Default shell has NO built-in [[B]] support (strips unrecognized tags cleanly)
-uiRef.onOutput('[[B]]Plain[[/B]]!\n');
+// 1. Default shell has NO built-in <# b #> support (strips unrecognized tags cleanly)
+uiRef.onOutput('<# b #>Plain<# /b #>!\n');
 assert.strictEqual(outputEl.textContent, 'Plain!\n');
 assert.strictEqual(outputEl.children.some(c => c.tagName === 'STRONG'), false);
 
@@ -561,7 +561,7 @@ IFShell.registerTag('B', function (ctx) {
 IFShell.registerTag('/B', function (ctx) {
     ctx.popElement('strong');
 });
-uiRef.onOutput('[[B]]Bold[[/B]]!\n');
+uiRef.onOutput('<# b #>Bold<# /b #>!\n');
 const strongNode = outputEl.children.find(c => c.tagName === 'STRONG');
 assert.ok(strongNode, 'expected <strong> created by registered B tag');
 assert.strictEqual(strongNode.textContent, 'Bold');
@@ -576,37 +576,55 @@ const unreg = IFShell.registerTagParser(function (ctx) {
     }
     return false;
 });
-uiRef.onOutput('[[ALERT watch out]]\n');
+uiRef.onOutput('<# alert watch out #>\n');
 assert.deepStrictEqual(seenAlerts, ['watch out']);
 assert.ok(outputEl.textContent.includes('[WATCH OUT]'));
 unreg();
 
 // 4. Built-in IMAGE inline when canvas hidden, and canvas draw when SHOW_CANVAS is active
-uiRef.onOutput('[[IMAGE pic1.png]]\n');
+uiRef.onOutput('<# image pic1.png #>\n');
 assert.ok(outputEl.children.some(c => c.tagName === 'IMG' && c.src === 'pic1.png'));
 
-uiRef.onOutput('[[SHOW_CANVAS 320 200]]\n[[CLEAR_CANVAS #000]]\n[[IMAGE pic2.png 10 20]]\n');
+uiRef.onOutput('<# show_canvas 320 200 #>\n<# clear_canvas #000 #>\n<# image pic2.png 10 20 #>\n');
 assert.strictEqual(canvasContainerEl.classList.contains('hidden'), false);
 assert.strictEqual(canvasEl.width, 320);
 assert.strictEqual(canvasEl.height, 200);
 assert.ok(canvasEl._ctxOps.some(op => op[0] === 'fillRect' && op[5] === '#000'));
 
-// 5. Built-in PLAY_MUSIC, STOP_MUSIC, PLAY_SOUND, PASSWORD_MODE
-uiRef.onOutput('[[PLAY_MUSIC theme.mp3]]\n[[PLAY_SOUND ding.wav]]\n[[PASSWORD_MODE]]\n');
+// 5. Built-in play_music, stop_music, play_sound, password_mode
+uiRef.onOutput('<# play_music theme.mp3 #>\n<# play_sound ding.wav #>\n<# password_mode #>\n');
 assert.strictEqual(musicEl.src, 'theme.mp3');
 assert.strictEqual(musicEl.played, 1);
 assert.strictEqual(soundEl.src, 'ding.wav');
 assert.strictEqual(soundEl.played, 1);
 assert.strictEqual(inputEl.type, 'password');
-uiRef.onOutput('[[STOP_MUSIC]]\n');
+uiRef.onOutput('<# stop_music #>\n');
 assert.strictEqual(musicEl.paused, true);
 
-// 6. Built-in PRE_START / PRE_END render preformatted blocks in <pre>
-uiRef.onOutput('[[PRE_START]]\n  [A] -- [B]\n    |\n[[PRE_END]]\nAfter\n');
-const preNode = outputEl.children.find(c => c.tagName === 'PRE');
-assert.ok(preNode, 'expected <pre> created by PRE_START');
-assert.strictEqual(preNode.textContent, '  [A] -- [B]\n    |\n');
-assert.ok(outputEl.textContent.endsWith('After\n'));
+// 6. Presentation tags render flat styled spans; state persists across lines.
+const beforeStyle = outputEl.children.length;
+uiRef.onOutput('<# red #><# bold #>Alert<# /bold #> plain<# /red #>!\n');
+const styleSpans = outputEl.children.slice(beforeStyle).filter(c => c.tagName === 'SPAN');
+assert.ok(styleSpans.some(c => c.className.indexOf('if-fg-red') !== -1 && c.className.indexOf('if-bold') !== -1 && c.textContent === 'Alert'));
+assert.ok(styleSpans.some(c => c.className.indexOf('if-fg-red') !== -1 && c.className.indexOf('if-bold') === -1 && c.textContent === ' plain'));
+assert.ok(outputEl.textContent.indexOf('Alert plain!') !== -1);
+
+const beforePersist = outputEl.children.length;
+uiRef.onOutput('<# bg_blue #>Persist\n<# color_default #>host\n<# /bg_blue #>After\n');
+const persistSpans = outputEl.children.slice(beforePersist).filter(c => c.tagName === 'SPAN');
+assert.ok(persistSpans.some(c => c.className.indexOf('if-bg-blue') !== -1 && c.textContent === 'Persist'));
+assert.ok(persistSpans.some(c => c.className.indexOf('if-bg-blue') !== -1 && c.textContent === 'host'));
+assert.ok(outputEl.textContent.indexOf('Persist\nhost\nAfter\n') !== -1);
+
+const beforeReset = outputEl.children.length;
+uiRef.onOutput('<# red #>A<# style_reset #>B\n');
+const resetSpans = outputEl.children.slice(beforeReset).filter(c => c.tagName === 'SPAN');
+assert.ok(resetSpans.some(c => c.className.indexOf('if-fg-red') !== -1 && c.textContent === 'A'));
+assert.ok(!resetSpans.some(c => c.className.indexOf('if-fg-red') !== -1 && c.textContent === 'B'));
+
+// Legacy/pre wrapper tags are not built in.
+uiRef.onOutput('<# pre #>plain<# /pre #>\n');
+assert.ok(!outputEl.children.some(c => c.tagName === 'PRE'));
 
 console.log('SHELL_TAGS_OK');
 `

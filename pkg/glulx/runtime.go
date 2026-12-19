@@ -15,6 +15,7 @@ func (c *compiler) emitRuntime() {
 	c.emitMathAndCmpWords()
 	c.emitVarAndGameWords()
 	c.emitLoopAndChoiceHelpers()
+	c.emitRtStyle()
 	c.emitGlkAndMain()
 }
 

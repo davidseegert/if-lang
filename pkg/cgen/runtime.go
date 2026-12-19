@@ -54,7 +54,10 @@ func (c *compiler) renderC() string {
 #include <string.h>
 #include <time.h>
 #ifdef _WIN32
+#include <io.h>
 #include <windows.h>
+#else
+#include <unistd.h>
 #endif
 
 #define TY_UNSET 0
@@ -354,6 +357,11 @@ void rt_init_state(void);
 	fmt.Fprintf(&out, "#define NUM_WORDS %d\n", len(c.words))
 	fmt.Fprintf(&out, "#define NUM_ROOMS %d\n", len(c.rooms))
 	fmt.Fprintf(&out, "#define NUM_OBJS %d\n", len(c.objs))
+	implicitParentID := -1
+	if id, ok := c.globalObjMap[ir.ImplicitObjectParent]; ok {
+		implicitParentID = id
+	}
+	fmt.Fprintf(&out, "#define IMPLICIT_PARENT_OID %d\n", implicitParentID)
 	fmt.Fprintf(&out, "#define GLOBAL_CMD_START %d\n", c.globalCmdStart)
 	fmt.Fprintf(&out, "#define GLOBAL_CMD_COUNT %d\n", c.globalCmdCount)
 	fmt.Fprintf(&out, "#define START_ROOM_ID %d\n", startRoomID)
@@ -383,6 +391,17 @@ static int g_focus_obj = -1;
 static int g_quit = 0;
 static int g_reset_req = 0;
 static int g_flow_sig = 0;
+
+int g_style_on = 0;
+int g_style_fg = 0;
+int g_style_bg = 0;
+int g_style_attrs[4] = {0, 0, 0, 0};
+int g_style_fg_stack[32];
+int g_style_bg_stack[32];
+int g_style_attr_stack[4][32];
+int g_style_fg_top = 0;
+int g_style_bg_top = 0;
+int g_style_attr_top[4] = {0, 0, 0, 0};
 
 static IfVal persist_vars[%d];
 static IfVal persist_init_vars[%d];
@@ -913,6 +932,9 @@ static int g_ovf_count = 0;
 		out.WriteString("};\n\n")
 	}
 
+	// Presentation style runtime (ANSI SGR, TTY/NO_COLOR gated)
+	out.WriteString(cStyleRuntime())
+
 	// rt_init_state
 	out.WriteString("void rt_init_state(void) {\n")
 	out.WriteString("    int i;\n")
@@ -928,6 +950,7 @@ static int g_ovf_count = 0;
 	out.WriteString(fmt.Sprintf("    for (i = 0; i < %d; i++) { temp_vars[i] = make_val(TY_UNSET, 0, 0, NULL); }\n", numTemp))
 	out.WriteString(fmt.Sprintf("    for (i = 0; i < %d; i++) { cmd_var_set[i] = 0; }\n", numVarNames))
 	out.WriteString(fmt.Sprintf("    for (i = 0; i < %d; i++) { obj_amount[i] = 0; obj_loc[i] = obj_state_init_loc[i]; obj_taken[i] = 0; }\n", numObjStates))
+	out.WriteString("    rt_style_reset_state();\n")
 	out.WriteString("}\n\n")
 
 	// Runtime implementation (strict C89)
@@ -4301,7 +4324,7 @@ static int rt_try_focus_match(void) {
     }
     focus_sid = obj_table[focus_oid].state_id;
     focus_parent = obj_table[focus_oid].parent_obj_id;
-    if (focus_parent >= 0) {
+    if (focus_parent >= 0 && focus_parent != IMPLICIT_PARENT_OID) {
         for (i = 0; i < NUM_OBJS; i++) {
             if (obj_table[i].state_id == focus_sid) {
                 continue;
@@ -4814,6 +4837,153 @@ static void rt_dispatch_input(void) {
 	)
 }
 
+func cStyleRuntime() string {
+	return `static const int STYLE_FG_CODE[12] = {39, 30, 31, 32, 33, 34, 35, 36, 97, 37, 90, 90};
+static const int STYLE_BG_CODE[12] = {49, 40, 41, 42, 43, 44, 45, 46, 107, 47, 100, 100};
+
+int rt_style_detect(void) {
+    const char *no_color = getenv("NO_COLOR");
+    if (no_color != NULL && no_color[0] != '\0') {
+        return 0;
+    }
+    {
+        const char *force = getenv("IF_COLOR");
+        if (force != NULL && force[0] != '\0' && strcmp(force, "1") == 0) {
+            return 1;
+        }
+    }
+    {
+        const char *term = getenv("TERM");
+        if (term != NULL && strcmp(term, "dumb") == 0) {
+            return 0;
+        }
+    }
+#ifdef _WIN32
+    return _isatty(_fileno(stdout)) ? 1 : 0;
+#else
+    return isatty(fileno(stdout)) ? 1 : 0;
+#endif
+}
+
+void rt_style_apply(void) {
+    if (!g_style_on) {
+        return;
+    }
+    printf("\033[0");
+    if (g_style_attrs[0]) {
+        printf(";1");
+    }
+    if (g_style_attrs[1]) {
+        printf(";3");
+    }
+    if (g_style_attrs[2]) {
+        printf(";7");
+    }
+    printf(";%d;%dm", STYLE_FG_CODE[g_style_fg], STYLE_BG_CODE[g_style_bg]);
+    fflush(stdout);
+}
+
+void rt_style_reset_state(void) {
+    int i;
+    g_style_fg = 0;
+    g_style_bg = 0;
+    g_style_fg_top = 0;
+    g_style_bg_top = 0;
+    for (i = 0; i < 4; i++) {
+        g_style_attrs[i] = 0;
+        g_style_attr_top[i] = 0;
+    }
+    if (g_style_on) {
+        printf("\033[0m");
+        fflush(stdout);
+    }
+}
+
+void rt_style_fg_open(int color) {
+    if (!g_style_on) {
+        return;
+    }
+    if (color < 0 || color > 11) {
+        color = 0;
+    }
+    if (g_style_fg_top < 32) {
+        g_style_fg_stack[g_style_fg_top++] = g_style_fg;
+    }
+    g_style_fg = color;
+    rt_style_apply();
+}
+
+void rt_style_fg_close(void) {
+    if (!g_style_on) {
+        return;
+    }
+    if (g_style_fg_top > 0) {
+        g_style_fg = g_style_fg_stack[--g_style_fg_top];
+    } else {
+        g_style_fg = 0;
+    }
+    rt_style_apply();
+}
+
+void rt_style_bg_open(int color) {
+    if (!g_style_on) {
+        return;
+    }
+    if (color < 0 || color > 11) {
+        color = 0;
+    }
+    if (g_style_bg_top < 32) {
+        g_style_bg_stack[g_style_bg_top++] = g_style_bg;
+    }
+    g_style_bg = color;
+    rt_style_apply();
+}
+
+void rt_style_bg_close(void) {
+    if (!g_style_on) {
+        return;
+    }
+    if (g_style_bg_top > 0) {
+        g_style_bg = g_style_bg_stack[--g_style_bg_top];
+    } else {
+        g_style_bg = 0;
+    }
+    rt_style_apply();
+}
+
+void rt_style_attr_open(int idx) {
+    if (!g_style_on || idx < 0 || idx > 3) {
+        return;
+    }
+    if (g_style_attr_top[idx] < 32) {
+        g_style_attr_stack[idx][g_style_attr_top[idx]++] = g_style_attrs[idx];
+    }
+    g_style_attrs[idx] = 1;
+    rt_style_apply();
+}
+
+void rt_style_attr_close(int idx) {
+    if (!g_style_on || idx < 0 || idx > 3) {
+        return;
+    }
+    if (g_style_attr_top[idx] > 0) {
+        g_style_attrs[idx] = g_style_attr_stack[idx][--g_style_attr_top[idx]];
+    } else {
+        g_style_attrs[idx] = 0;
+    }
+    rt_style_apply();
+}
+
+void rt_style_reset(void) {
+    if (!g_style_on) {
+        return;
+    }
+    rt_style_reset_state();
+}
+
+`
+}
+
 func cMainBody(cbs map[string]string) string {
 	return fmt.Sprintf(`static void rt_main(void) {
     char line[512];
@@ -4825,6 +4995,7 @@ func cMainBody(cbs map[string]string) string {
     }
 
     rt_init_state();
+    g_style_on = rt_style_detect();
     if (g_cur_room >= 1 && g_cur_room <= NUM_ROOMS) {
         g_ctx_room = g_cur_room;
         g_ctx_obj = 0;

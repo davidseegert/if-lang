@@ -17,7 +17,7 @@ type Token struct {
 	EndCol   int // 0-indexed byte/column offset (exclusive)
 }
 
-var tokenRegex = regexp.MustCompile(`\[\[.*?\]\]|"(?:[^"\\]|\\.)*"|[^\s]+`)
+var tokenRegex = regexp.MustCompile(`<#.*?#>|"(?:[^"\\]|\\.)*"|[^\s]+`)
 
 // TokenizeLine splits a line into tokens, stopping at a standalone comment token "'".
 func TokenizeLine(line string) []Token {

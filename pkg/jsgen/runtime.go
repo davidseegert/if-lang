@@ -19,52 +19,53 @@ type jsSplitAliasPayload struct {
 }
 
 type jsDataPayload struct {
-	ID             string                 `json:"id"`
-	Language       string                 `json:"language"`
-	StartRoomID    int                    `json:"startRoomId"`
-	RoomCanonID    int                    `json:"roomCanonId"`
-	HasEmptyCfg    bool                   `json:"hasEmptyCfg"`
-	HasIgnore      bool                   `json:"hasIgnore"`
-	Cfg            jsCfgPayload           `json:"cfg"`
-	MsgFns         map[string]int         `json:"msgFns"`
-	TempSlotCmd    int                    `json:"tempSlotCmd"`
-	TempSlotObj    int                    `json:"tempSlotObj"`
-	TempSlotObjs   int                    `json:"tempSlotObjs"`
-	PersistCount   int                    `json:"persistCount"`
-	PersistRoom    []int                  `json:"persistRoom"`
-	PersistObj     []int                  `json:"persistObj"`
-	PersistName    []int                  `json:"persistName"`
-	PersistInit    []jsLitPayload         `json:"persistInit"`
-	ObjVarRefs     [][]int                `json:"objVarRefs"`
-	TempCount      int                    `json:"tempCount"`
-	VarNameCount   int                    `json:"varNameCount"`
-	Words          []string               `json:"words"`
-	WordCanon      []int                  `json:"wordCanon"`
-	WordIgnore     []int                  `json:"wordIgnore"`
-	WordIsObjCmd   []int                  `json:"wordIsObjCmd"`
-	PhraseAliases  []jsPhraseAliasPayload `json:"phraseAliases"`
-	SplitAliases   []jsSplitAliasPayload  `json:"splitAliases"`
-	WordIDList     []int                  `json:"wordIdList"`
-	ObjStateRoom   []int                  `json:"objStateRoom"`
-	ObjStateName   []int                  `json:"objStateName"`
-	ObjStateDisp   []string               `json:"objStateDisp"`
-	ObjStateLabel  []string               `json:"objStateLabel"`
-	ObjStateInit   []int                  `json:"objStateInit"`
-	ObjStateSort   []int                  `json:"objStateSort"`
-	VarOpenID      int                    `json:"varOpenId"`
-	VarSysOpenID   int                    `json:"varSysOpenId"`
-	RoomObjList    []int                  `json:"roomObjList"`
-	Patterns       [][]int                `json:"patterns"`
-	Cmds           [][]int                `json:"cmds"`
-	GlobalCmdStart int                    `json:"globalCmdStart"`
-	GlobalCmdCount int                    `json:"globalCmdCount"`
-	Objs           [][]int                `json:"objs"`
-	Rooms          []jsRoomPayload        `json:"rooms"`
-	Choices        []jsChoiceData         `json:"choices"`
-	Callbacks      map[string]int         `json:"callbacks"`
-	WordParams     [][]int                `json:"wordParams"`
-	WordDispatches [][]int                `json:"wordDispatches"`
-	Funcs          [][][]any              `json:"funcs"`
+	ID               string                 `json:"id"`
+	Language         string                 `json:"language"`
+	StartRoomID      int                    `json:"startRoomId"`
+	RoomCanonID      int                    `json:"roomCanonId"`
+	ImplicitParentID int                    `json:"implicitParentId"`
+	HasEmptyCfg      bool                   `json:"hasEmptyCfg"`
+	HasIgnore        bool                   `json:"hasIgnore"`
+	Cfg              jsCfgPayload           `json:"cfg"`
+	MsgFns           map[string]int         `json:"msgFns"`
+	TempSlotCmd      int                    `json:"tempSlotCmd"`
+	TempSlotObj      int                    `json:"tempSlotObj"`
+	TempSlotObjs     int                    `json:"tempSlotObjs"`
+	PersistCount     int                    `json:"persistCount"`
+	PersistRoom      []int                  `json:"persistRoom"`
+	PersistObj       []int                  `json:"persistObj"`
+	PersistName      []int                  `json:"persistName"`
+	PersistInit      []jsLitPayload         `json:"persistInit"`
+	ObjVarRefs       [][]int                `json:"objVarRefs"`
+	TempCount        int                    `json:"tempCount"`
+	VarNameCount     int                    `json:"varNameCount"`
+	Words            []string               `json:"words"`
+	WordCanon        []int                  `json:"wordCanon"`
+	WordIgnore       []int                  `json:"wordIgnore"`
+	WordIsObjCmd     []int                  `json:"wordIsObjCmd"`
+	PhraseAliases    []jsPhraseAliasPayload `json:"phraseAliases"`
+	SplitAliases     []jsSplitAliasPayload  `json:"splitAliases"`
+	WordIDList       []int                  `json:"wordIdList"`
+	ObjStateRoom     []int                  `json:"objStateRoom"`
+	ObjStateName     []int                  `json:"objStateName"`
+	ObjStateDisp     []string               `json:"objStateDisp"`
+	ObjStateLabel    []string               `json:"objStateLabel"`
+	ObjStateInit     []int                  `json:"objStateInit"`
+	ObjStateSort     []int                  `json:"objStateSort"`
+	VarOpenID        int                    `json:"varOpenId"`
+	VarSysOpenID     int                    `json:"varSysOpenId"`
+	RoomObjList      []int                  `json:"roomObjList"`
+	Patterns         [][]int                `json:"patterns"`
+	Cmds             [][]int                `json:"cmds"`
+	GlobalCmdStart   int                    `json:"globalCmdStart"`
+	GlobalCmdCount   int                    `json:"globalCmdCount"`
+	Objs             [][]int                `json:"objs"`
+	Rooms            []jsRoomPayload        `json:"rooms"`
+	Choices          []jsChoiceData         `json:"choices"`
+	Callbacks        map[string]int         `json:"callbacks"`
+	WordParams       [][]int                `json:"wordParams"`
+	WordDispatches   [][]int                `json:"wordDispatches"`
+	Funcs            [][][]any              `json:"funcs"`
 }
 
 type jsCfgPayload struct {
@@ -340,13 +341,18 @@ func (c *compiler) renderJS(gameDir string) string {
 		wordDispatches[i+1] = []int{fnIdx, int(d.ScopeKind), rid, oid, d.NameID, sw, pstart, pcount, variadicFlag}
 	}
 
+	implicitParentID := -1
+	if id, ok := c.globalObjMap[ir.ImplicitObjectParent]; ok {
+		implicitParentID = id
+	}
 	payload := jsDataPayload{
-		ID:          computeGameID(gameDir, c.proj),
-		Language:    c.proj.Language,
-		StartRoomID: startRoomID,
-		RoomCanonID: roomCanonID,
-		HasEmptyCfg: hasEmpty,
-		HasIgnore:   c.proj.HasIgnore,
+		ID:               computeGameID(gameDir, c.proj),
+		Language:         c.proj.Language,
+		StartRoomID:      startRoomID,
+		RoomCanonID:      roomCanonID,
+		ImplicitParentID: implicitParentID,
+		HasEmptyCfg:      hasEmpty,
+		HasIgnore:        c.proj.HasIgnore,
 		Cfg: jsCfgPayload{
 			Prompt: promptStr,
 		},
@@ -2350,7 +2356,7 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
             }
             if (w === 'input' || w === 'input_word' || w === 'input_password') {
                 if (w === 'input_password' && !stripProtocol) {
-                    emitRaw('[[PASSWORD_MODE]]\n');
+                    emitRaw('<# password_mode #>\n');
                 }
                 printPrompt();
                 waitState = { kind: w };
@@ -3177,7 +3183,7 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
             var focusSid = DATA.objs[foid][2];
             var focusParent = DATA.objs[foid][5];
             var j;
-            if (focusParent >= 0) {
+            if (focusParent >= 0 && focusParent !== DATA.implicitParentId) {
                 for (j = 0; j < DATA.objs.length; j++) {
                     if (DATA.objs[j][2] === focusSid) {
                         continue;
@@ -3809,8 +3815,8 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
                         break;
                     case OP_LINE_END:
                         inLine = false;
-                        if (stripProtocol && lineBuf.indexOf('[[') !== -1) {
-                            var noTags = lineBuf.replace(/\[\[[^\]]*\]\]/g, '');
+                        if (stripProtocol && lineBuf.indexOf('<#') !== -1) {
+                            var noTags = lineBuf.replace(/<#.*?#>/g, '');
                             if (trimStr(noTags).length > 0) {
                                 var outStr = ins[1] ? noTags.replace(/^\s+/, '') : (trimStr(noTags) + '\n');
                                 emitRaw(outStr);

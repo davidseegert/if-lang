@@ -1,0 +1,5 @@
+@ globe
+    $ _name "Globe"
+    $ own_var "GLOBEv"
+    ! globe_check
+        GLOBE obj $_object own $own_var d $default_var temp &default_temp

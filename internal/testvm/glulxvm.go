@@ -148,10 +148,13 @@ type testGlulxVM struct {
 	lineBufMax  uint32
 	linePending bool
 
-	inputs   []string
-	inputIdx int
-	out      bytes.Buffer
-	rng      *rand.Rand
+	inputs      []string
+	inputIdx    int
+	out         bytes.Buffer
+	style       uint32
+	styleHints  map[uint32]uint32
+	styleEvents []string
+	rng         *rand.Rand
 
 	frefs       map[uint32]string
 	nextFref    uint32
@@ -164,14 +167,21 @@ type testGlulxVM struct {
 
 // RunGlulx executes a Glulx 3.1.2 binary in a strict Go Glulx + Glk 0.7.5 test VM.
 func RunGlulx(story []byte, inputs []string) (string, error) {
+	out, _, err := RunGlulxWithStyleEvents(story, inputs)
+	return out, err
+}
+
+// RunGlulxWithStyleEvents also returns the ordered Glk stylehint/set_style
+// events observed while running the story.
+func RunGlulxWithStyleEvents(story []byte, inputs []string) (string, []string, error) {
 	vm, err := newTestGlulxVM(story, inputs)
 	if err != nil {
-		return "", fmt.Errorf("glulx VM init: %w", err)
+		return "", nil, fmt.Errorf("glulx VM init: %w", err)
 	}
 	if err := vm.run(2_000_000); err != nil {
-		return vm.out.String(), fmt.Errorf("glulx VM runtime error at pc=0x%X: %w", vm.pc, err)
+		return vm.out.String(), vm.styleEvents, fmt.Errorf("glulx VM runtime error at pc=0x%X: %w", vm.pc, err)
 	}
-	return vm.out.String(), nil
+	return vm.out.String(), vm.styleEvents, nil
 }
 
 func newTestGlulxVM(story []byte, inputs []string) (*testGlulxVM, error) {
@@ -227,6 +237,7 @@ func newTestGlulxVM(story []byte, inputs []string) (*testGlulxVM, error) {
 		streams:     make(map[uint32]*glkStream),
 		nextStream:  1,
 		savedStates: make(map[string]*glulxSnapshot),
+		styleHints:  make(map[uint32]uint32),
 	}
 	if err := vm.resetMemory(); err != nil {
 		return nil, err
@@ -1123,6 +1134,24 @@ func (vm *testGlulxVM) handleGlk(sel uint32, args []uint32) (uint32, error) {
 	case 0x002F: // glk_set_window
 		if len(args) >= 1 {
 			vm.curWin = args[0]
+		}
+		return 0, nil
+	case 0x0086: // glk_set_style
+		if len(args) >= 1 {
+			vm.style = args[0]
+			vm.styleEvents = append(vm.styleEvents, fmt.Sprintf("set_style:%d", args[0]))
+		}
+		return 0, nil
+	case 0x00B0: // glk_stylehint_set
+		if len(args) >= 4 {
+			vm.styleHints[args[2]] = args[3]
+			vm.styleEvents = append(vm.styleEvents, fmt.Sprintf("hint_set:%d=%d", args[2], args[3]))
+		}
+		return 0, nil
+	case 0x00B1: // glk_stylehint_clear
+		if len(args) >= 3 {
+			delete(vm.styleHints, args[2])
+			vm.styleEvents = append(vm.styleEvents, fmt.Sprintf("hint_clear:%d", args[2]))
 		}
 		return 0, nil
 	case 0x0141: // glk_request_line_event_uni(win, bufAddr, maxLen, initLen)

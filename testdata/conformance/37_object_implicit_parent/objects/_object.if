@@ -1,0 +1,13 @@
+@ _object
+    $ default_var "DEFAULT"
+    $ _name "Default Thing"
+    & default_temp "TEMP_FROM_OBJECT"
+
+    ! inspect_default
+        DEFAULT obj $_object var $default_var temp &default_temp
+
+    ! shared_cmd
+        SHARED obj $_object var $default_var
+
+    ^ describe_word
+        WORD obj $_object var $default_var

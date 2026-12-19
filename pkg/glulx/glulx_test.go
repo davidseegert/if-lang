@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"seegert.org/interactive-fiction/internal/testvm"
 	"seegert.org/interactive-fiction/pkg/engine"
 )
 
@@ -491,5 +492,39 @@ func TestGlulxTargetFlags(t *testing.T) {
 	want := "GO= false JS= false C= false Z= false GLULX= true MUD= false"
 	if !strings.Contains(out, want) {
 		t.Fatalf("expected Glulx target flags %q, got:\n%s", want, out)
+	}
+}
+
+func TestStyleTagsGlkEvents(t *testing.T) {
+	dir := writeTestProject(t, map[string]string{
+		"config.if": "$ _prompt \"> \"\n$ _start_room \"#_main\"\n",
+		"rooms/_main.if": `Hello <#red#>red<#/red#> <#bg_blue#><#white#>bg<#/white#><#/bg_blue#> <#bold#>bold<#/bold#> <#red#>x<#style_reset#>end
+! quit
+    : quit
+`,
+	})
+	res, err := Compile(CompileOptions{GameDir: dir})
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	out, events, err := testvm.RunGlulxWithStyleEvents(res.StoryBytes, []string{"quit"})
+	if err != nil {
+		t.Fatalf("RunGlulxWithStyleEvents: %v", err)
+	}
+	if strings.Contains(out, "<#") {
+		t.Fatalf("raw tags leaked into Glulx output: %q", out)
+	}
+	if !strings.Contains(out, "Hello red bg bold xend") {
+		t.Fatalf("unexpected text output: %q", out)
+	}
+	joined := strings.Join(events, "\n")
+	if !strings.Contains(joined, "set_style:7") {
+		t.Errorf("expected custom User1 style while styled; events:\n%s", joined)
+	}
+	if !strings.Contains(joined, "hint_set:7=") {
+		t.Errorf("expected TextColor style hint; events:\n%s", joined)
+	}
+	if !strings.HasSuffix(strings.TrimSpace(joined), "set_style:0") {
+		t.Errorf("expected style_reset to restore Normal style; events:\n%s", joined)
 	}
 }

@@ -6,6 +6,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"seegert.org/interactive-fiction/pkg/tagreg"
 )
 
 // RunCLI runs the standalone / --zcode compiler CLI.
@@ -14,6 +16,7 @@ func RunCLI(args []string) int {
 	gameDir := flags.String("game", "data", "Game data directory")
 	outPath := flags.String("out", "", "Output Z-code story file (.z5 or .z8)")
 	verStr := flags.String("version", "auto", "Z-machine target version: auto, 5, or 8")
+	tagsFlag := flags.String("tags", "", "Enable/disable <#...#> output tags (true/false; default from config)")
 
 	if err := flags.Parse(args); err != nil {
 		return 1
@@ -50,11 +53,21 @@ func RunCLI(args []string) int {
 		}
 	}
 
+	var tagsOverride *bool
+	if v := strings.TrimSpace(*tagsFlag); v != "" {
+		b, ok := tagreg.ParseBoolStrict(v)
+		if !ok {
+			fmt.Fprintf(os.Stderr, "Error: invalid --tags value %q (use true or false)\n", v)
+			return 1
+		}
+		tagsOverride = &b
+	}
 	res, err := Compile(CompileOptions{
 		GameDir:    *gameDir,
 		OutputPath: output,
 		Version:    version,
 		WarnWriter: os.Stderr,
+		Tags:       tagsOverride,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)

@@ -3,7 +3,7 @@
 ## 1. File Structure
 All game assets are stored within the `data/` folder (or a custom game directory passed via `-game`):
 * **`rooms/`**: Room `.if` files defining locations, room descriptions, and local commands.
-* **`objects/`**: Global object definitions and templates (e.g. `data/objects/lamp.if`).
+* **`objects/`**: Global object definitions and templates (e.g. `data/objects/lamp.if`). An optional `@ _object` template in `objects/_object.if` or `objects.if` provides an implicit fallback for every object.
 * **`commands.if`** & **`commands/`**: Globally available interaction commands.
 * **`aliases.if`** & **`aliases/`**: Global synonyms and aliases.
 * **`config.if`** & **`config/`**: System configuration and default output variables.
@@ -27,7 +27,7 @@ All game assets are stored within the `data/` folder (or a custom game directory
 | `%`  | While loop (repeats indented block while condition is true) |
 | `%var` | Iterator loop (e.g. `%i 1..3` or `%fruit apple banana`) |
 | `>`  | Multiple-choice input prompt |
-| `$`  | Persistent variable (`$var` — bubbles up local object (+ `< parent` chain) → room → global object (+ parents) → global; copy-on-write on inherited `set` writes) |
+| `$`  | Persistent variable (`$var` — bubbles up local object (+ `< parent` chain, ending at implicit `_object` when defined) → room → global object (+ parents) → global; copy-on-write on inherited `set` writes) |
 | `$$` | Explicit global variable reference (bypasses local room/object shadowing) |
 | `&`  | Temporary in-memory variable (cleared each turn) |
 | `#`  | Room reference (e.g. `#kitchen`) |
@@ -40,6 +40,8 @@ All game assets are stored within the `data/` folder (or a custom game directory
 Command matching is bag-of-words (any order, extra filler ignored), and every input word is spent **only once** across the whole match: words that matched the object are consumed before its command pattern is tried, so `ask polly about banana` cannot fire a `! ask polly` handler — the word must be typed twice (`ask polly about polly`). The same pooling applies inside a pattern (`! double double` needs `double double`). Identical in the Go engine and all compiled runtimes (conformance case `14_parrot_word_once`).
 
 Stacked `@` lines directly above an object body are alternative names (nicknames) for **one** object — the body, commands, and variables belong to all of them, and each line keeps its own mandatory/optional words (`@ regenschirm < takeable` / `@ brolly, black`). The **first line is always the canonical name** (put `< parent` there, mirroring stacked `!` commands whose first line is primary); blank lines and comments between stacked lines do not split the group. All state (`$_location`, `$_amount`, inventory display, `$_object`) is stored under the canonical name, and scripts may reference any name interchangeably (`player_take @brolly`, `: set @umbrella$polished 1`). Works identically in the Go engine and all compiled runtimes (conformance case `20_object_aliases`). `aliases.if` instead equates *words* everywhere in the game.
+
+Every object also implicitly falls back to a global `@ _object` template **after** its explicit `< parent` chain. Define `@ _object` in `data/objects/_object.if` or `data/objects.if` for shared default commands/guards/variables/temp variables/`^` words/`_name` values; if `_object` is undefined the fallback is silently ignored and behavior is unchanged. `_object` itself never self-inherits, and explicit parents still take precedence (`child < furniture` checks `child` → `furniture` → `_object`). `_object` is a normal global template (copy-on-write variables, `@@_object$var`, explicit `@ thing < _object` all work). Works identically in the Go engine and all compiled runtimes (conformance case `37_object_implicit_parent`).
 
 A `!` pattern may name an object directly with `@name` or `#room@name`. The token expands to every stacked `@` name of that object, so one command covers all its aliases:
 
@@ -57,7 +59,19 @@ matches `take regenschirm` and `take brolly`. A bare `@name` uses the first defi
 * Mid-line `..` (between words on the same line) **removes** the space around it, gluing the words together — e.g. `You have $gold .. coins!` puts no space before the punctuation following the value; `Day $days .. now.` prints `Day 1now.`.
 * `..` alone on a line outputs an empty blank line.
 * `\n` tokens inside text output explicit extra line breaks.
-* A line whose first non-whitespace character is `|` is **preformatted**: everything after the `|` is printed verbatim — leading spaces are content (not structure), `..` glue and `\n` escapes are not processed, and the content is never parsed as a directive, command, or object. `$variables` still interpolate per token. A bare `|` line prints an empty line. Use for ASCII maps, tables, and aligned columns. Works identically in the Go engine and all compiled runtimes (conformance case `17_raw_text_blocks`). When `$_pre_control_codes` is `"true"`, contiguous preformatted output runs are wrapped in standalone `[[PRE_START]]` / `[[PRE_END]]` client protocol lines (stripped by CLI/log output).
+* A line whose first non-whitespace character is `|` is **preformatted**: everything after the `|` is printed verbatim — leading spaces are content (not structure), `..` glue and `\n` escapes are not processed, and the content is never parsed as a directive, command, or object. `$variables` still interpolate per token. A bare `|` line prints an empty line. Use for ASCII maps, tables, and aligned columns. Works identically in the Go engine and all compiled runtimes (conformance case `17_raw_text_blocks`). Use paired `<# fixed #>` / `<# /fixed #>` presentation tags when you also want fixed-pitch styling.
+
+### Tags (`<# ... #>`)
+
+Tags are engine output events embedded in story text or placed standalone; each target has a registry of tags it renders, maps, or drops. Presentation tags (colours/styles) are cross-target; engine tags such as choices are emitted by the engine; web/media and custom tags are handled by the web frontend only. Standalone style-only lines emit no visible newline. Style state persists across lines/turns until closed or reset; closing tags pop the previous value of that channel.
+
+* **Foreground colours:** `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `lightgray`, `mediumgray`, `darkgray`, `color_default` (host default).
+* **Background colours:** the same palette prefixed with `bg_` (`bg_red`, `bg_lightgray`, `bg_default`, …).
+* **Text styles:** `bold`, `italic`, `reverse`, `fixed` (no underline).
+* **Closing:** `<# /red #>`, `<# /bg_red #>`, `<# /color_default #>`, `<# /bg_default #>`, `<# /bold #>`, etc.
+* **Reset:** `<# style_reset #>` (unpaired) restores all styles/colours to host defaults and clears open scopes.
+* **Global switch:** `$ _tags true|false` in `config.if`; `--tags=true|false` on CLI/compiler commands.
+* **Rendering:** web → styled spans; ANSI-capable terminals (C89 / Go CLI) → SGR on TTY unless `NO_COLOR` is set; Z-Machine → `set_colour` / `set_text_style`; Glulx → Glk style hints (best-effort). With tags disabled, all `<# ... #>` commands and media annotations are stripped. Host/media tags (`show_canvas`, `image`, `play_music`, `play_sound`, custom tags) are rendered only by the browser shell.
 
 ---
 
@@ -141,9 +155,9 @@ Script lines (`:` and `;`) execute tokens from **right to left** using a stack-b
 | `player_has` | Checks if player possesses item in inventory. | `<item>` → `<bool>` |
 | `exists` | True if reference is defined: `#room`, `@obj` (defined anywhere), or variable (`$var`/`@obj$var`/`#room$var`, bubble-up). `&temp` holding a constructed ref string resolves first. | `<ref>` → `<bool>` |
 | `player_inventory` | Pushes refs to all direct inventory items for `%var` loops (e.g. drop-all); bare name = stack (default). | (void) → `<item>...` |
-| `player_inventory_print` | Displays player inventory: bare name per item, `name (xN)` when amount > 1. Displayed names use the object's authored `$ _name` (including inherited `< parent` names) when set, otherwise `_` is rendered as spaces (e.g. `@silver_key` shows as `silver key`). | (void) → (void) |
+| `player_inventory_print` | Displays player inventory: bare name per item, `name (xN)` when amount > 1. Displayed names use the object's authored `$ _name` (including inherited `< parent`/`_object` names) when set, otherwise `_` is rendered as spaces (e.g. `@silver_key` shows as `silver key`). | (void) → (void) |
 | `room_name` | Pushes the display name of a room reference (`$ _name` or humanized room id). | `<#room>` → `<string>` |
-| `object_name` | Pushes the display name of an object reference (`$ _name`, inherited template name, or humanized canonical id). | `<@obj>` → `<string>` |
+| `object_name` | Pushes the display name of an object reference (`$ _name`, inherited `< parent`/`_object` name, or humanized canonical id). | `<@obj>` → `<string>` |
 | `current_room_name` | Pushes the current room's display name (same as `$_room_name`). | (void) → `<string>` |
 | `current_object_name` | Pushes the active object's display name (same as `$_object_name`; empty outside object context). | (void) → `<string>` |
 | `object_move` | Moves object into a `#room`, `#_hidden`, `_inventory`, or another object (`@parent`) and sets amount to 0. Rejects cycles. | `<@obj> <#room\|@parent\|_inventory>` → (void) |
@@ -170,8 +184,8 @@ Script lines (`:` and `;`) execute tokens from **right to left** using a stack-b
 ## 5. System Variables
 
 * `$_room`: Current room reference (e.g. `#kitchen`).
-* `$_object`: Current active object reference (e.g. `@key`) inside object commands, guards, descriptions, and `< parent` templates.
-* `$_name`: Display name of the current script context: the active object's `$ _name` inside object context, otherwise the current room's `$ _name`, falling back to the humanized canonical identifier. Empty outside room/object context. Display-name metadata is authored as `$ _name "..."` in a room or object definition, is not persisted in save state, and supports inheritance through `< parent`. Explicit scoped reads `@obj$_name`, `#room$_name`, and `#room@obj$_name` work everywhere.
+* `$_object`: Current active object reference (e.g. `@key`) inside object commands, guards, descriptions, and `< parent`/`_object` templates.
+* `$_name`: Display name of the current script context: the active object's `$ _name` inside object context, otherwise the current room's `$ _name`, falling back to the humanized canonical identifier. Empty outside room/object context. Display-name metadata is authored as `$ _name "..."` in a room or object definition, is not persisted in save state, and supports inheritance through `< parent` (and the implicit `_object` fallback). Explicit scoped reads `@obj$_name`, `#room$_name`, and `#room@obj$_name` work everywhere.
 * `$_room_name`: Display name of the current room (authored `$ _name` or humanized room identifier), even inside object context.
 * `$_object_name`: Display name of the active object context, or empty string outside object context.
 * `$_focus`: Last object explicitly referenced by the player (e.g. `@mara`). When a later command omits the object, the engine tries that object's commands as a fallback. Cleared on room changes. Read-only; stored in the active state file.
@@ -207,7 +221,7 @@ Rooms and objects can declare an optional player-facing label:
 ```text
 ' data/rooms/dorfplatz.if
 $ _name "Der Dorfplatz von Rabental"
-[[B]]$_name [[/B]]
+<# b #>$_name <# /b #>
 ```
 
 ```text
@@ -215,9 +229,8 @@ $ _name "Der Dorfplatz von Rabental"
     $ _name "rostiger Eisenschlüssel"
 ```
 
-When `$ _name` is unset or empty, the engine falls back to the humanized canonical identifier (`@silver_key` → `silver key`, `#dorfplatz` → `dorfplatz`). Object `_name` values inherit through `< parent` templates; room and object names never bubble into each other. Display names are presentation-only metadata: they are never persisted in save files and never affect parsing, aliases, object matching, or state keys. Inventory listings, container contents, ambiguity/near-miss messages, and `room_name` / `object_name` / `current_room_name` / `current_object_name` use display names. All compiled targets (C89, ES5 JS, Z-Machine, Glulx) implement the same rules (conformance case `27_display_names`).
-* `$_choice_control_codes`: Enables `[[CHOICE_...]]` control codes for choices when `"true"` (default `false`).
-* `$_pre_control_codes`: Enables `[[PRE_START]]` / `[[PRE_END]]` control codes around contiguous preformatted (`|`) output blocks when `"true"` (default `false`).
+When `$ _name` is unset or empty, the engine falls back to the humanized canonical identifier (`@silver_key` → `silver key`, `#dorfplatz` → `dorfplatz`). Object `_name` values inherit through `< parent` templates and the implicit `_object` fallback; room and object names never bubble into each other. Display names are presentation-only metadata: they are never persisted in save files and never affect parsing, aliases, object matching, or state keys. Inventory listings, container contents, ambiguity/near-miss messages, and `room_name` / `object_name` / `current_room_name` / `current_object_name` use display names. All compiled targets (C89, ES5 JS, Z-Machine, Glulx) implement the same rules (conformance case `27_display_names`).
+* `$_tags`: Enables `<# ... #>` output commands (presentation styles/colours, engine tags, web/media annotations) when `"true"` (default `true`). Set `"false"` or pass `--tags=false` for clean plain output. CLI/compiler flags `--tags=true|false` override the config value.
 * `$_id`: Stable game identifier from `$ _id "my-game"` in `config.if` (sanitized), or an 8-character hash fallback when unset. Used for browser storage namespaces (`if:<id>:...`) and available to scripts.
 * `$_start_room`: Starting room reference (default `"#_main"`).
 * `$_language`: Default language code (default `"EN"`).
@@ -230,7 +243,7 @@ When `$ _name` is unset or empty, the engine falls back to the humanized canonic
 ## 6. Custom Words (`^`) & Callbacks
 
 ### Custom Words (`^`)
-Define reusable words in `data/words.if`, `data/words/*.if`, inside rooms, or inside `@ objects` (inherited via `< parent`).
+Define reusable words in `data/words.if`, `data/words/*.if`, inside rooms, or inside `@ objects` (inherited via `< parent` and the implicit `_object` fallback).
 
 * **Input Variables & Variadic `...`:** Declare fixed stack inputs right on the `^` header using `&var` (any type) or `<type&var>` (`number`, `integer`/`int`, `float`, `string`/`text`, `boolean`/`bool`, `room`, `object`, `word`). Inputs are popped from the caller's stack left-to-right (matching right-to-left call syntax), validated at runtime, and automatically saved/restored around the call.
   Append `...` as the last token on the `^` header (`^ sum ...` or `^ weighted_sum <number&factor> ...`) to move all remaining items (0 or more) from the caller's current stack frame into the word's stack (variable refs in that slice are resolved in the caller's context before binding any leading `&` variables). Inside a variadic word, start lines that consume those items with `;` (`:` clears the frame), and compare `stack_size` with `% < 0 stack_size` because right-to-left RPN pushes literals to the right of `stack_size` first.

@@ -87,7 +87,7 @@ func setupLoggerTestGame(t *testing.T) (baseDir, gameDir string) {
 	}
 
 	mainIF := strings.Join([]string{
-		`Welcome to the lobby. [[IMAGE lobby.png]]`,
+		`Welcome to the lobby. <# image lobby.png #>`,
 		`@ lamp`,
 		`    ! take`,
 		`        : player_take @lamp`,
@@ -188,7 +188,7 @@ func TestSessionLoggerModes(t *testing.T) {
 				t.Errorf("full log missing %q\n--- LOG ---\n%s", want, content)
 			}
 		}
-		if strings.Contains(content, "[[IMAGE") {
+		if strings.Contains(content, "<# image") {
 			t.Errorf("full log should filter protocol tags, got:\n%s", content)
 		}
 	})

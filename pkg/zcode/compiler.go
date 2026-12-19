@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"seegert.org/interactive-fiction/pkg/ir"
+	"seegert.org/interactive-fiction/pkg/tagreg"
 )
 
 // CompileOptions configures compiling a .if game directory to Z-machine bytecode.
@@ -18,6 +19,7 @@ type CompileOptions struct {
 	OutputPath string
 	Version    int       // 0 = auto (prefer v5, fallback to v8 if >256KB), 5 = .z5, 8 = .z8
 	WarnWriter io.Writer // optional; defaults to io.Discard
+	Tags       *bool     // override $ _tags (default true)
 }
 
 // CompileResult describes the compiled story artifact.
@@ -217,6 +219,7 @@ type compiler struct {
 	asm      *StoryAssembler
 	warnings []string
 	warnSeen map[string]bool
+	tags     bool
 
 	// String pool
 	strMap       map[string]uint16
@@ -315,6 +318,9 @@ type compiler struct {
 	addrInpNumValid  int
 	addrInpNumVal    int
 	addrDynStrPool   int
+	addrStyleState   int
+	addrStyleDepth   int
+	addrStyleStacks  int
 	addrOvfRoom      int
 	addrOvfObj       int
 	addrOvfName      int
@@ -368,6 +374,10 @@ func Compile(opts CompileOptions) (*CompileResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	tags := proj.TagsEnabled()
+	if opts.Tags != nil {
+		tags = *opts.Tags
+	}
 
 	version := opts.Version
 	if version == 0 {
@@ -375,9 +385,9 @@ func Compile(opts CompileOptions) (*CompileResult, error) {
 		if ext == ".z8" {
 			version = 8
 		} else {
-			res, err := compileWithVersion(proj, 5)
+			res, err := compileWithVersion(proj, 5, tags)
 			if err != nil && strings.Contains(err.Error(), "exceeds Z-machine v5 maximum") {
-				res, err = compileWithVersion(proj, 8)
+				res, err = compileWithVersion(proj, 8, tags)
 				if err != nil {
 					return nil, err
 				}
@@ -390,7 +400,7 @@ func Compile(opts CompileOptions) (*CompileResult, error) {
 		}
 	}
 
-	res, err := compileWithVersion(proj, version)
+	res, err := compileWithVersion(proj, version, tags)
 	if err != nil {
 		return nil, err
 	}
@@ -420,7 +430,7 @@ func finalizeCompileResult(res *CompileResult, opts CompileOptions) (*CompileRes
 	return res, nil
 }
 
-func compileWithVersion(proj *ir.GameProject, version int) (*CompileResult, error) {
+func compileWithVersion(proj *ir.GameProject, version int, tags bool) (*CompileResult, error) {
 	zscii := NewZSCIITable()
 	registerProjectRunes(proj, zscii)
 
@@ -431,6 +441,7 @@ func compileWithVersion(proj *ir.GameProject, version int) (*CompileResult, erro
 
 	c := &compiler{
 		proj:           proj,
+		tags:           tags,
 		version:        version,
 		zscii:          zscii,
 		asm:            sa,
@@ -1788,6 +1799,42 @@ func (c *compiler) emitNodes(rb *RoutineBuilder, roomID, objNameID uint16, nodes
 	}
 }
 
+func emitZStyleCall(rb *RoutineBuilder, st tagreg.StyleTag) {
+	channel := -1
+	val := 0
+	switch st.Kind {
+	case tagreg.StyleFg:
+		channel = 0
+		val = tagreg.PaletteIndex(st.Color)
+	case tagreg.StyleBg:
+		channel = 1
+		val = tagreg.PaletteIndex(st.Color)
+	case tagreg.StyleBold:
+		channel = 2
+		val = 1
+	case tagreg.StyleItalic:
+		channel = 3
+		val = 1
+	case tagreg.StyleReverse:
+		channel = 4
+		val = 1
+	case tagreg.StyleFixed:
+		channel = 5
+		val = 1
+	case tagreg.StyleReset:
+		rb.CallN(SymPacked("rt_style_reset"))
+		return
+	}
+	if channel < 0 {
+		return
+	}
+	if st.Close {
+		rb.CallN(SymPacked("rt_style_close"), Imm(channel))
+	} else {
+		rb.CallN(SymPacked("rt_style_open"), Imm(channel), Imm(val))
+	}
+}
+
 func (c *compiler) emitTextNode(rb *RoutineBuilder, roomID, objNameID uint16, tn ir.TextNode) {
 	for _, p := range tn.Parts {
 		switch p.Kind {
@@ -1802,6 +1849,10 @@ func (c *compiler) emitTextNode(rb *RoutineBuilder, roomID, objNameID uint16, tn
 		case ir.TextVar:
 			c.emitPushVarRef(rb, roomID, objNameID, p.Value)
 			rb.Call1N(SymPacked("rt_print_popped_resolved"))
+		case ir.TextStylePart:
+			if c.tags {
+				emitZStyleCall(rb, p.Style)
+			}
 		}
 	}
 	if !tn.SuppressNewline {

@@ -43,7 +43,6 @@ type Engine struct {
 	TempVariables           map[string]string // In-memory temporary variables (&), cleared each interaction cycle
 	quietVarErrors          bool              // Suppresses "variable not defined" diagnostics (used by the exists word)
 	flowSignal              flowSignal
-	preBlockOpen            bool      // True while [[PRE_START]] has been emitted without [[PRE_END]]
 	interpretDepth          int       // Nesting depth of interpret() calls
 	currentUser             string    // Username of the currently logged in user (empty if none)
 	SessionID               string    // Unique ID for the session (used for temp files in MUD mode)
@@ -101,6 +100,7 @@ type Engine struct {
 	ignoreCache         map[string]bool
 	objectsCache        map[string]string
 	configCache         map[string]string
+	configOverrides     map[string]string
 	objectCmdWordsCache map[string]bool
 	globalWordsCache    map[string]wordEntry
 	callbacksCache      map[string]wordEntry
@@ -654,27 +654,25 @@ func (e *Engine) seedTempVariables(room room) {
 		e.TempVariables[key] = value
 	}
 	for _, obj := range room.Objects {
-		if obj.Parent != "" {
-			var chain []object
-			visited := make(map[string]bool)
-			curr := strings.TrimPrefix(obj.Parent, "@")
-			for depth := 0; curr != "" && depth < 32; depth++ {
-				low := strings.ToLower(curr)
-				if visited[low] {
-					break
-				}
-				visited[low] = true
-				parentObj, _, ok := e.loadGlobalObjectDef(curr)
-				if !ok {
-					break
-				}
-				chain = append(chain, parentObj)
-				curr = strings.TrimPrefix(parentObj.Parent, "@")
+		var chain []object
+		visited := make(map[string]bool)
+		curr, _ := effectiveObjectParent(obj.Name, obj.Parent)
+		for depth := 0; curr != "" && depth < 32; depth++ {
+			low := strings.ToLower(curr)
+			if visited[low] {
+				break
 			}
-			for i := len(chain) - 1; i >= 0; i-- {
-				for key, value := range chain[i].TempVariables {
-					e.TempVariables[key] = value
-				}
+			visited[low] = true
+			parentObj, _, ok := e.loadGlobalObjectDef(curr)
+			if !ok {
+				break
+			}
+			chain = append(chain, parentObj)
+			curr, _ = effectiveObjectParent(parentObj.Name, parentObj.Parent)
+		}
+		for i := len(chain) - 1; i >= 0; i-- {
+			for key, value := range chain[i].TempVariables {
+				e.TempVariables[key] = value
 			}
 		}
 		for key, value := range obj.TempVariables {

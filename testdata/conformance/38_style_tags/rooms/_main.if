@@ -1,0 +1,12 @@
+Start.
+Alice <#red#>red<#/red#> and <#bold#>bold<#/bold#>.
+<#bg_blue#><#white#>highlight<#/white#><#/bg_blue#>
+<#red#>outer <#blue#>inner<#/blue#> outer<#/red#>
+<#red#>red <#color_default#>host<#/color_default#> red<#/red#>
+<#bold#><#italic#><#reverse#><#fixed#>attrs<#/fixed#><#/reverse#><#/italic#><#/bold#>
+<#style_reset#>
+After reset.
+<#bold#>Persistent bold
+still bold<#/bold#> normal
+! quit
+    : quit

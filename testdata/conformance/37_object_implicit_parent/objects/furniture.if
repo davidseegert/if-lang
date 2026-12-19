@@ -1,0 +1,4 @@
+@ furniture
+    $ furniture_var "FURN"
+    ! sit
+        SIT $_object f $furniture_var d $default_var

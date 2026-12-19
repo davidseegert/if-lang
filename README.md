@@ -37,13 +37,13 @@ Write your story once in `.if` files and run or compile it across multiple targe
 
 | Target / Tool | Binary / Flag | Best For | Key Capabilities |
 | :--- | :--- | :--- | :--- |
-| **CLI** | `if-cli` / `if` | Terminal play & scripting | Pure text terminal I/O, local file saves, strips `[[...]]` media protocol tags, optional `--debug` inspection in `if`. |
+| **CLI** | `if-cli` / `if` | Terminal play & scripting | Pure text terminal I/O, local file saves, renders style tags as ANSI on TTY (`NO_COLOR` respected) and drops web/media tags, optional `--debug` inspection in `if`. |
 | **Embedded CLI** | `if-cli` (`-tags embedded`) | Single-binary distribution | Packages `data/` into `assets.blob` encrypted with AES-256-GCM (`if-encrypt`) for spoiler-free distribution. |
 | **Z-Machine** | `if-zcode` / `if --zcode` | Retro & cross-platform interpreters | Direct Go compiler emitting standard `.z5` / `.z8` story files for Frotz, `dfrotz`, Gargoyle, etc. Supports rooms, objects, inheritance, aliases, choices, loops, Unicode/umlauts, and `@save`/`@restore`. |
 | **Glulx (`.ulx`)** | `if-glulx` / `if --glulx` | Modern IF interpreters (32-bit + floats) | Direct Go compiler emitting **Glulx 3.1.2** binaries with Glk 0.7.5 Unicode I/O, 32-bit integers, IEEE-754 floats, full-memory `@save`/`@restore`/`@restart`, and no 64 KB RAM cap. |
 | **ANSI C89** | `if-c` / `if --c` | Maximum native portability | Self-contained, dependency-free **C89** transpiler (`cc -std=c89 -pedantic -Wall -Wextra -Werror game.c -lm`) compiling to native binaries on Linux, macOS, Windows, BSD, DOS, and embedded targets. |
 | **ES5 JavaScript (UMD)** | `if-js` / `if --js` | Browsers, `file://`, Node.js, embedded VMs | Compiles `.if` stories into a zero-dependency **ES5 UMD** `game.js` (and optional bundled HTML player sharing `pkg/web`'s shell) with `localStorage` or host-injected JSON saves. |
-| **Web Server (HTML/Multimedia)** | `if-server` / `if --server` | Rich browser & visual-novel games | Hosted HTTP REST API + vanilla HTML/JS/CSS client with split-screen graphics (`[[SHOW_CANVAS]]`, `[[IMAGE]]`, `[[CLEAR_CANVAS]]`), looping music & SFX (`[[PLAY_MUSIC]]`, `[[PLAY_SOUND]]`), and clickable choice buttons (`[[CHOICE_START]]`). |
+| **Web Server (HTML/Multimedia)** | `if-server` / `if --server` | Rich browser & visual-novel games | Hosted HTTP REST API + vanilla HTML/JS/CSS client with split-screen graphics (`<# show_canvas #>`, `<# image #>`, `<# clear_canvas #>`), looping music & SFX (`<# play_music #>`, `<# play_sound #>`), and clickable choice buttons (`<# choice #>`). |
 | **WebAssembly** | `if-wasm` | Static web hosting | Runs the full engine + HTML/multimedia UI client-side in the browser with `localStorage` saves and encrypted `assets.blob`. |
 | **Multiplayer MUD** | `if-mud-server` / `if-mud-client` | Shared-world multiplayer | Session-based REST server + terminal client with user accounts, password hashing, room broadcasts, `say`/`do`/`'` emotes, and `@user` whispers. |
 | **Developer Tooling** | `if --check`, `if --new`, `if-lsp` | Authoring & CI | Static story linter (broken links, stack underflows, unknown words), project scaffolder, and stdio LSP server for [if-vscode](https://github.com/davidseegert/if-vscode). |
@@ -52,7 +52,7 @@ Write your story once in `.if` files and run or compile it across multiple targe
 
 - **Indentation-Based World Model**: Rooms (`rooms/*.if`), objects (`@name, optional < parent`), inheritance, bag-of-words `!` commands, and `<word$x>` / `<number$x>` placeholders.
 - **Right-to-Left Stack & Scoping**: Forth-style `:` / `;` stack execution, `?`/`~` conditionals, `%` conditional & `%var` iterator loops, bubble-up persistent `$` variables, per-turn `&` temp variables, and lifecycle callbacks (`^ _load`, `^ _before_input`, `^ _after_output`, etc.).
-- **Multimedia Protocol (`[[...]]`)**: Embed `[[SHOW_CANVAS 1024 768]]`, `[[IMAGE path x y]]`, `[[PLAY_MUSIC track.mp3]]`, and `[[PLAY_SOUND sfx.wav]]` on their own lines. Web and WASM clients render them, while CLI, Z-machine, Glulx, and C89 builds ignore them.
+- **Multimedia Protocol (`<# ... #>`)**: Embed `<# show_canvas 1024 768 #>`, `<# image path x y #>`, `<# play_music track.mp3 #>`, and `<# play_sound sfx.wav #>` on their own lines. Web and WASM clients render them, while CLI, Z-machine, Glulx, and C89 builds ignore them.
 
 ## Quick Start
 

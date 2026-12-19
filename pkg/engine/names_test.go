@@ -21,7 +21,7 @@ Room body: $_name
 		"rooms/cellar.if": `Cellar body: $_name
 `,
 		"rooms/_main.if": `$ _name "Der Saal"
-[[B]]$_name[[/B]]
+<# b #>$_name<# /b #>
 Raum: $_room_name
 Objekt: $_object_name
 
