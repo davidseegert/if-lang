@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"seegert.org/interactive-fiction/pkg/engine"
-	"seegert.org/interactive-fiction/pkg/ir"
-	"seegert.org/interactive-fiction/pkg/langspec"
-	"seegert.org/interactive-fiction/pkg/lint"
+	"github.com/davidseegert/if-lang/pkg/engine"
+	"github.com/davidseegert/if-lang/pkg/ir"
+	"github.com/davidseegert/if-lang/pkg/langspec"
+	"github.com/davidseegert/if-lang/pkg/lint"
 )
 
 func TestRegistryIntegrity(t *testing.T) {

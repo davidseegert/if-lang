@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"os"
 
-	"seegert.org/interactive-fiction/pkg/glulx"
-	"seegert.org/interactive-fiction/pkg/version"
+	"github.com/davidseegert/if-lang/pkg/glulx"
+	"github.com/davidseegert/if-lang/pkg/version"
 )
 
 func main() {

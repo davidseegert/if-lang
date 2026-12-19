@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"syscall/js"
 
-	"seegert.org/interactive-fiction/pkg/engine"
+	"github.com/davidseegert/if-lang/pkg/engine"
 )
 
 var errSessionStopped = errors.New("game session stopped")

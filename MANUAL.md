@@ -71,6 +71,7 @@ Tags are engine output events embedded in story text or placed standalone; each 
 * **Closing:** `<# /red #>`, `<# /bg_red #>`, `<# /color_default #>`, `<# /bg_default #>`, `<# /bold #>`, etc.
 * **Reset:** `<# style_reset #>` (unpaired) restores all styles/colours to host defaults and clears open scopes.
 * **Global switch:** `$ _tags true|false` in `config.if`; `--tags=true|false` on CLI/compiler commands.
+* **Variables inside tags:** `$var` / `&temp` references inside a `<# ... #>` marker are interpolated in place, both inline and on standalone tag lines (quoted string values are unquoted). Keep machine-readable payloads inside the tag (`<# state $cash $day $city #>`) so text-only targets strip them along with the tag.
 * **Rendering:** web → styled spans; ANSI-capable terminals (C89 / Go CLI) → SGR on TTY unless `NO_COLOR` is set; Z-Machine → `set_colour` / `set_text_style`; Glulx → Glk style hints (best-effort). With tags disabled, all `<# ... #>` commands and media annotations are stripped. Host/media tags (`show_canvas`, `image`, `play_music`, `play_sound`, custom tags) are rendered only by the browser shell.
 
 ---
@@ -221,7 +222,7 @@ Rooms and objects can declare an optional player-facing label:
 ```text
 ' data/rooms/dorfplatz.if
 $ _name "Der Dorfplatz von Rabental"
-<# b #>$_name <# /b #>
+<# bold #>$_name <# /bold #>
 ```
 
 ```text
@@ -301,8 +302,8 @@ The engine supports Go build tags (`-tags`) to configure release builds and secu
 * **Static Story Linter:** `./if --check [dir]`
 * **Start Language Server (LSP):** `./if --lsp` (or standalone `if-lsp`)
 * **Standalone LSP Binary (for VS Code Extension):** `go build -ldflags="-s -w" -o if-lsp ./cmd/if-lsp`
-* **Production Standalone Release (Encrypted & Embedded):** `./cli-embedded.sh` or `go build -tags embedded ./cmd/if-cli`
-* **WebAssembly (WASM):** `./wasm.sh` (compiles with `-tags embedded`)
+* **Production Standalone Release (Encrypted & Embedded):** encrypt your game with `if-encrypt` to `pkg/engine/assets.blob`, then `go build -tags embedded -o if-cli-embedded ./cmd/if-cli`
+* **WebAssembly (WASM):** `GOOS=js GOARCH=wasm go build -tags embedded -o if-wasm.wasm ./cmd/if-wasm` and assemble the player shell (`pkg/wasm/index.html`, `pkg/web/static/if.js`, `wasm_exec.js`)
 
 ---
 

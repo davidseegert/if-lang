@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"seegert.org/interactive-fiction/pkg/tagreg"
+	"github.com/davidseegert/if-lang/pkg/tagreg"
 )
 
 // RunCLI runs the standalone / --c transpiler CLI.

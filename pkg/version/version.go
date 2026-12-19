@@ -2,7 +2,7 @@
 //
 // Version is injected via ldflags during release builds:
 //
-//	go build -ldflags="-X seegert.org/interactive-fiction/pkg/version.Version=0.1.0" ...
+//	go build -ldflags="-X github.com/davidseegert/if-lang/pkg/version.Version=0.1.0" ...
 package version
 
 import (

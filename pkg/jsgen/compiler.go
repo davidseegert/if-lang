@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"seegert.org/interactive-fiction/pkg/ir"
-	"seegert.org/interactive-fiction/pkg/web"
+	"github.com/davidseegert/if-lang/pkg/ir"
+	"github.com/davidseegert/if-lang/pkg/web"
 )
 
 // CompileOptions configures compiling a .if game directory to ES5 JavaScript.

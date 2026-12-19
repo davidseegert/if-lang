@@ -1,8 +1,8 @@
 package ir
 
 import (
-	"seegert.org/interactive-fiction/pkg/diag"
-	"seegert.org/interactive-fiction/pkg/tagreg"
+	"github.com/davidseegert/if-lang/pkg/diag"
+	"github.com/davidseegert/if-lang/pkg/tagreg"
 )
 
 // Node is an AST node inside a .if script block.

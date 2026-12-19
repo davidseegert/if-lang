@@ -56,6 +56,18 @@ Write your story once in `.if` files and run or compile it across multiple targe
 
 ## Quick Start
 
+Install the latest release with Go (requires Go 1.23+):
+
+```bash
+go install github.com/davidseegert/if-lang/cmd/if-cli@latest
+go install github.com/davidseegert/if-lang/cmd/if-server@latest
+go install github.com/davidseegert/if-lang/cmd/if-mud-server@latest
+go install github.com/davidseegert/if-lang/cmd/if@latest
+# Binaries land in $(go env GOPATH)/bin
+```
+
+Or build from source:
+
 ```bash
 # Run all tests
 go test ./...
@@ -63,11 +75,11 @@ go test ./...
 # Build unified developer binary (all modes + --debug)
 go build -tags dev -o if ./cmd/if
 
-# Play default adventure in CLI
-./if
-
-# Scaffold a new project
+# Scaffold a new project (creates ./my_story)
 ./if --new my_story
+
+# Play your project in the terminal
+./if -game my_story
 
 # Validate story files statically
 ./if --check my_story
@@ -105,14 +117,15 @@ go build -ldflags="-s -w" -o if-lsp ./cmd/if-lsp
 ### Common Modes
 
 ```bash
-./if --server -game data -port 8080       # Single-player web server
-./if --mud-server -game data -port 8080   # Multiplayer MUD server
+./if -game my_story                       # Single-player CLI
+./if --server -game my_story -port 8080   # Single-player web server
+./if --mud-server -game my_story -port 8080  # Multiplayer MUD server
 ./if --mud-client                         # Terminal MUD client
 ./if --lsp                                # Language Server over stdio
-./if --zcode -game data -out story.z8 -version 8
-./if --glulx -game data -out story.ulx
-./if --c -game data -out story.c
-./if --js -game data -out game.js
+./if --zcode -game my_story -out story.z8 -version 8
+./if --glulx -game my_story -out story.ulx
+./if --c -game my_story -out story.c
+./if --js -game my_story -out game.js
 ```
 
 ## Repository Structure

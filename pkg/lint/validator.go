@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"seegert.org/interactive-fiction/pkg/ir"
+	"github.com/davidseegert/if-lang/pkg/ir"
 )
 
 // Severity represents diagnostic severity matching LSP DiagnosticSeverity.

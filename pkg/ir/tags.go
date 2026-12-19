@@ -1,6 +1,6 @@
 package ir
 
-import "seegert.org/interactive-fiction/pkg/tagreg"
+import "github.com/davidseegert/if-lang/pkg/tagreg"
 
 // TagsEnabled resolves the project's `$ _tags` setting (default true).
 func (p *GameProject) TagsEnabled() bool {

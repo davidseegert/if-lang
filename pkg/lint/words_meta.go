@@ -3,7 +3,7 @@
 
 package lint
 
-import "seegert.org/interactive-fiction/pkg/langspec"
+import "github.com/davidseegert/if-lang/pkg/langspec"
 
 // WordInfo describes a built-in Forth word in the .if language.
 type WordInfo struct {

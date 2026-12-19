@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"seegert.org/interactive-fiction/internal/testvm"
-	"seegert.org/interactive-fiction/pkg/engine"
-	"seegert.org/interactive-fiction/pkg/ir"
+	"github.com/davidseegert/if-lang/internal/testvm"
+	"github.com/davidseegert/if-lang/pkg/engine"
+	"github.com/davidseegert/if-lang/pkg/ir"
 )
 
 func TestZSCIIEncoding(t *testing.T) {

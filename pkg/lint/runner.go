@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"seegert.org/interactive-fiction/pkg/diag"
+	"github.com/davidseegert/if-lang/pkg/diag"
 )
 
 // RunCLI executes the static linter from command-line arguments and writes human-readable output.

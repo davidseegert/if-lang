@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"seegert.org/interactive-fiction/pkg/diag"
+	"github.com/davidseegert/if-lang/pkg/diag"
 )
 
 // WordParamType classifies an optional type constraint on a '^' word input variable.

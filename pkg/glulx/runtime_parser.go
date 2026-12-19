@@ -1,6 +1,6 @@
 package glulx
 
-import "seegert.org/interactive-fiction/pkg/ir"
+import "github.com/davidseegert/if-lang/pkg/ir"
 
 func (c *compiler) emitParserRuntime() {
 	c.emitParserHelpers()

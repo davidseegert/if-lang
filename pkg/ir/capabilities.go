@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"seegert.org/interactive-fiction/pkg/diag"
-	"seegert.org/interactive-fiction/pkg/langspec"
+	"github.com/davidseegert/if-lang/pkg/diag"
+	"github.com/davidseegert/if-lang/pkg/langspec"
 )
 
 // TargetCaps declares the language features supported by a compiled backend.

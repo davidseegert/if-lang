@@ -3,7 +3,7 @@
 
 package ir
 
-import "seegert.org/interactive-fiction/pkg/langspec"
+import "github.com/davidseegert/if-lang/pkg/langspec"
 
 // ValidCallbackNames lists all recognized global lifecycle callback names (snake_case).
 var ValidCallbackNames = func() map[string]bool {

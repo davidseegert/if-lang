@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"seegert.org/interactive-fiction/pkg/ir"
+	"github.com/davidseegert/if-lang/pkg/ir"
 )
 
 type jsPhraseAliasPayload struct {

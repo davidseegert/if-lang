@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"seegert.org/interactive-fiction/pkg/ir"
-	"seegert.org/interactive-fiction/pkg/tagreg"
+	"github.com/davidseegert/if-lang/pkg/ir"
+	"github.com/davidseegert/if-lang/pkg/tagreg"
 )
 
 // CompileOptions configures Glulx (.ulx) compilation.

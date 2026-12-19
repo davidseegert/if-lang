@@ -784,6 +784,70 @@ func (e *Engine) resolveValue(val string) string {
 	return val
 }
 
+// resolveProtocolTokens expands variable references embedded inside
+// <#...#> protocol spans (e.g. "<# state $cash $day #>") so payloads can
+// travel inside the tag as one unit. Only the reference spans are replaced;
+// all other bytes (spacing, literals, quoted strings) are preserved, so
+// untouched tags pass through verbatim.
+func (e *Engine) resolveProtocolTokens(s string) string {
+	if !strings.Contains(s, ProtocolStart) {
+		return s
+	}
+	var b strings.Builder
+	rest := s
+	for {
+		start := strings.Index(rest, ProtocolStart)
+		if start == -1 {
+			b.WriteString(rest)
+			break
+		}
+		relEnd := strings.Index(rest[start:], ProtocolEnd)
+		if relEnd == -1 {
+			b.WriteString(rest)
+			break
+		}
+		end := start + relEnd + len(ProtocolEnd)
+		b.WriteString(rest[:start])
+		b.WriteString(e.expandProtocolSpan(rest[start:end]))
+		rest = rest[end:]
+	}
+	return b.String()
+}
+
+// resolveTextToken resolves one token of a printed text line: protocol tokens
+// get their embedded variables expanded in place, everything else resolves
+// through the normal variable-reference path.
+func (e *Engine) resolveTextToken(val string) string {
+	if strings.HasPrefix(val, ProtocolStart) && strings.HasSuffix(val, ProtocolEnd) {
+		return e.resolveProtocolTokens(val)
+	}
+	return e.resolveValue(val)
+}
+
+// expandProtocolSpan resolves each variable-reference sub-token inside one
+// <#...#> span, preserving the span's original spacing and literals.
+func (e *Engine) expandProtocolSpan(span string) string {
+	inner := span[len(ProtocolStart) : len(span)-len(ProtocolEnd)]
+	var b strings.Builder
+	b.WriteString(ProtocolStart)
+	last := 0
+	for _, m := range tokenRegex.FindAllStringIndex(inner, -1) {
+		b.WriteString(inner[last:m[0]])
+		// Mirror printFormattedLine: string values are unquoted when printed.
+		val := e.resolveValue(inner[m[0]:m[1]])
+		if isString(val) {
+			if unquoted, err := strconv.Unquote(val); err == nil {
+				val = unquoted
+			}
+		}
+		b.WriteString(val)
+		last = m[1]
+	}
+	b.WriteString(inner[last:])
+	b.WriteString(ProtocolEnd)
+	return b.String()
+}
+
 // canonicalizeObjectVarRef rewrites the object segment of a variable
 // reference (@obj$var, @@obj$var, #room@obj$var) to the canonical primary
 // name when obj is a stacked-@ alias. Other forms are returned unchanged.

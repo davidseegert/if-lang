@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"os"
 
-	"seegert.org/interactive-fiction/pkg/version"
-	"seegert.org/interactive-fiction/pkg/zcode"
+	"github.com/davidseegert/if-lang/pkg/version"
+	"github.com/davidseegert/if-lang/pkg/zcode"
 )
 
 func main() {

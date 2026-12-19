@@ -2,7 +2,7 @@ package zcode
 
 import (
 	"fmt"
-	"seegert.org/interactive-fiction/pkg/ir"
+	"github.com/davidseegert/if-lang/pkg/ir"
 	"strings"
 	"unicode/utf8"
 )

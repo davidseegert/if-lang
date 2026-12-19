@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"seegert.org/interactive-fiction/pkg/engine"
+	"github.com/davidseegert/if-lang/pkg/engine"
 )
 
 const (

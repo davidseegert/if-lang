@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"seegert.org/interactive-fiction/pkg/ir"
+	"github.com/davidseegert/if-lang/pkg/ir"
 )
 
 // Token represents a parsed token on a line with 0-indexed column bounds.

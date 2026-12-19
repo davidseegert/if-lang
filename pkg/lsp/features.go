@@ -6,8 +6,8 @@ import (
 	"sort"
 	"strings"
 
-	"seegert.org/interactive-fiction/pkg/ir"
-	"seegert.org/interactive-fiction/pkg/lint"
+	"github.com/davidseegert/if-lang/pkg/ir"
+	"github.com/davidseegert/if-lang/pkg/lint"
 )
 
 func (s *Server) onCompletion(params TextDocumentPositionParams) []CompletionItem {

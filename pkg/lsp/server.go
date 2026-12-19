@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync"
 
-	"seegert.org/interactive-fiction/pkg/lint"
-	"seegert.org/interactive-fiction/pkg/version"
+	"github.com/davidseegert/if-lang/pkg/lint"
+	"github.com/davidseegert/if-lang/pkg/version"
 )
 
 // Server implements the Language Server Protocol for .if files.

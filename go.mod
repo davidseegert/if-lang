@@ -1,3 +1,3 @@
-module seegert.org/interactive-fiction
+module github.com/davidseegert/if-lang
 
 go 1.23

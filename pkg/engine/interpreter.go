@@ -517,7 +517,7 @@ func (e *Engine) printFormattedLine(line string, stopOnComment bool) {
 	line = strings.Trim(line, "\t\n\r ")
 
 	if line != "" && FilterProtocol(line) == "" {
-		e.printlnOut(line)
+		e.printlnOut(e.resolveProtocolTokens(line))
 		return
 	}
 
@@ -550,7 +550,7 @@ func (e *Engine) printFormattedLine(line string, stopOnComment bool) {
 			continue
 		}
 
-		resolved := e.resolveValue(token.Value)
+		resolved := e.resolveTextToken(token.Value)
 		if resolved != token.Value && isString(resolved) {
 			if unquoted, err := strconv.Unquote(resolved); err == nil {
 				resolved = unquoted

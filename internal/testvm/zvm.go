@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"seegert.org/interactive-fiction/pkg/ir"
+	"github.com/davidseegert/if-lang/pkg/ir"
 )
 
 const a2Alphabet = "0123456789.,!?_#'\"/\\-:()"

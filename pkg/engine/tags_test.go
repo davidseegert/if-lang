@@ -35,3 +35,18 @@ func TestTagsDefaultOnPassesPresentationCommands(t *testing.T) {
 		t.Fatalf("FilterProtocol = %q", filtered)
 	}
 }
+
+func TestProtocolTokenExpandsEmbeddedVariables(t *testing.T) {
+	e, mockIO := setupTempGame(t, map[string]string{
+		"variables.if":   "$ cash 500\n$ day 3\n$ city \"aldenmark\"\n",
+		"rooms/_main.if": "<# state $cash $day $city #>\nvisible\n",
+	})
+	e.initNewGame()
+	out := strings.Join(mockIO.Output, "")
+	if !strings.Contains(out, "<# state 500 3 aldenmark #>") {
+		t.Fatalf("expected embedded variables expanded inside protocol token, got %q", out)
+	}
+	if filtered := FilterProtocol(out); filtered != "\nvisible\n" {
+		t.Fatalf("FilterProtocol = %q, want payload fully inside tag", filtered)
+	}
+}

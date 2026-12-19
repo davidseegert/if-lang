@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"seegert.org/interactive-fiction/pkg/ir"
+	"github.com/davidseegert/if-lang/pkg/ir"
 )
 
 func (c *compiler) renderC() string {

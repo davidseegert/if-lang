@@ -4,8 +4,8 @@ import (
 	"os"
 	"strings"
 
-	"seegert.org/interactive-fiction/pkg/engine"
-	"seegert.org/interactive-fiction/pkg/tagreg"
+	"github.com/davidseegert/if-lang/pkg/engine"
+	"github.com/davidseegert/if-lang/pkg/tagreg"
 )
 
 // styleRenderer converts <#...#> presentation tags into ANSI SGR codes (when

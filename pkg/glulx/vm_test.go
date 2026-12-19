@@ -3,7 +3,7 @@ package glulx
 import (
 	"testing"
 
-	"seegert.org/interactive-fiction/internal/testvm"
+	"github.com/davidseegert/if-lang/internal/testvm"
 )
 
 func runTestGlulxVM(t *testing.T, story []byte, inputs []string) string {

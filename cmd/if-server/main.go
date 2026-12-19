@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"os"
 
-	"seegert.org/interactive-fiction/pkg/server"
-	"seegert.org/interactive-fiction/pkg/version"
+	"github.com/davidseegert/if-lang/pkg/server"
+	"github.com/davidseegert/if-lang/pkg/version"
 )
 
 func main() {

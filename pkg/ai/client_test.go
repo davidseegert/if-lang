@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"seegert.org/interactive-fiction/pkg/engine"
+	"github.com/davidseegert/if-lang/pkg/engine"
 )
 
 func TestEncodeRequestAndParseResponse(t *testing.T) {

@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"os"
 
-	"seegert.org/interactive-fiction/pkg/lint"
-	"seegert.org/interactive-fiction/pkg/lsp"
-	"seegert.org/interactive-fiction/pkg/version"
+	"github.com/davidseegert/if-lang/pkg/lint"
+	"github.com/davidseegert/if-lang/pkg/lsp"
+	"github.com/davidseegert/if-lang/pkg/version"
 )
 
 func main() {

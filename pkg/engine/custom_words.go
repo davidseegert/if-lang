@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"seegert.org/interactive-fiction/pkg/ir"
+	"github.com/davidseegert/if-lang/pkg/ir"
 )
 
 type wordDef struct {

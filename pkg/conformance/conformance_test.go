@@ -10,13 +10,13 @@ import (
 	"strings"
 	"testing"
 
-	"seegert.org/interactive-fiction/internal/testvm"
-	"seegert.org/interactive-fiction/pkg/cgen"
-	"seegert.org/interactive-fiction/pkg/engine"
-	"seegert.org/interactive-fiction/pkg/glulx"
-	"seegert.org/interactive-fiction/pkg/jsgen"
-	"seegert.org/interactive-fiction/pkg/lint"
-	"seegert.org/interactive-fiction/pkg/zcode"
+	"github.com/davidseegert/if-lang/internal/testvm"
+	"github.com/davidseegert/if-lang/pkg/cgen"
+	"github.com/davidseegert/if-lang/pkg/engine"
+	"github.com/davidseegert/if-lang/pkg/glulx"
+	"github.com/davidseegert/if-lang/pkg/jsgen"
+	"github.com/davidseegert/if-lang/pkg/lint"
+	"github.com/davidseegert/if-lang/pkg/zcode"
 )
 
 type skipSpec struct {

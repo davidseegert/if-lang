@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"seegert.org/interactive-fiction/pkg/diag"
+	"github.com/davidseegert/if-lang/pkg/diag"
 )
 
 //go:embed i18n/*

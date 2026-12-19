@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"seegert.org/interactive-fiction/pkg/ai"
-	"seegert.org/interactive-fiction/pkg/engine"
-	"seegert.org/interactive-fiction/pkg/web"
+	"github.com/davidseegert/if-lang/pkg/ai"
+	"github.com/davidseegert/if-lang/pkg/engine"
+	"github.com/davidseegert/if-lang/pkg/web"
 )
 
 type WebIO struct {

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"seegert.org/interactive-fiction/pkg/ir"
-	"seegert.org/interactive-fiction/pkg/web"
+	"github.com/davidseegert/if-lang/pkg/ir"
+	"github.com/davidseegert/if-lang/pkg/web"
 )
 
 func writeTestProject(t *testing.T, files map[string]string) string {

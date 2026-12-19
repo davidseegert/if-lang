@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"seegert.org/interactive-fiction/pkg/ir"
+	"github.com/davidseegert/if-lang/pkg/ir"
 )
 
 const GlobalSalt = "interactive-fiction-global-salt-v1" // In a real app this would be in env or config file

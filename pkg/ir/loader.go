@@ -11,8 +11,8 @@ import (
 	"strings"
 	"unicode"
 
-	"seegert.org/interactive-fiction/pkg/diag"
-	"seegert.org/interactive-fiction/pkg/tagreg"
+	"github.com/davidseegert/if-lang/pkg/diag"
+	"github.com/davidseegert/if-lang/pkg/tagreg"
 )
 
 var (
