@@ -49,9 +49,18 @@ type testZVM struct {
 	unicodeTbl map[byte]rune
 	unicodeRev map[rune]byte
 
-	inputs      []string
-	inputIdx    int
-	out         bytes.Buffer
+	inputs   []string
+	inputIdx int
+	out      bytes.Buffer
+
+	// Minimal screen model for the v4+ upper/lower windows.
+	curWin      int
+	screenW     int
+	screenH     int
+	upperRows   int
+	grid        [][]rune
+	gridRow     int
+	gridCol     int
 	styleFlags  uint16
 	styleFg     uint16
 	styleBg     uint16
@@ -78,6 +87,19 @@ func RunZMachineWithStyleEvents(story []byte, inputs []string) (string, []string
 		return vm.out.String(), vm.styleEvents, fmt.Errorf("zvm runtime error at pc=0x%X: %w", vm.pc, err)
 	}
 	return vm.out.String(), vm.styleEvents, nil
+}
+
+// RunZMachineWithStatus runs the story and also returns the current upper-window
+// status line (row 1, trailing spaces trimmed).
+func RunZMachineWithStatus(story []byte, inputs []string) (string, string, error) {
+	vm, err := newTestZVM(story, inputs)
+	if err != nil {
+		return "", "", fmt.Errorf("zvm init: %w", err)
+	}
+	if err := vm.run(2_000_000); err != nil {
+		return vm.out.String(), vm.statusLine(), fmt.Errorf("zvm runtime error at pc=0x%X: %w", vm.pc, err)
+	}
+	return vm.out.String(), vm.statusLine(), nil
 }
 
 func newTestZVM(story []byte, inputs []string) (*testZVM, error) {
@@ -150,7 +172,15 @@ func newTestZVM(story []byte, inputs []string) (*testZVM, error) {
 		unicodeTbl: uniTbl,
 		unicodeRev: uniRev,
 		inputs:     inputs,
+		screenW:    int(story[0x21]),
+		screenH:    int(story[0x20]),
 		rng:        rand.New(rand.NewSource(42)),
+	}
+	if vm.screenW <= 0 {
+		vm.screenW = 80
+	}
+	if vm.screenH <= 0 {
+		vm.screenH = 25
 	}
 	vm.resetMemory()
 	return vm, nil
@@ -162,6 +192,67 @@ func (vm *testZVM) resetMemory() {
 	vm.stack = nil
 	vm.frames = []zFrame{{stackBase: 0}}
 	vm.pc = vm.initPC
+	vm.curWin = 0
+	vm.upperRows = 0
+	vm.grid = nil
+	vm.gridRow = 0
+	vm.gridCol = 0
+}
+
+func (vm *testZVM) allocateUpper(rows int) {
+	if rows < 0 {
+		rows = 0
+	}
+	vm.upperRows = rows
+	vm.grid = make([][]rune, rows)
+	for r := range vm.grid {
+		vm.grid[r] = make([]rune, vm.screenW)
+		for c := range vm.grid[r] {
+			vm.grid[r][c] = ' '
+		}
+	}
+	vm.gridRow = 0
+	vm.gridCol = 0
+}
+
+func (vm *testZVM) writeChar(r rune) {
+	if vm.curWin == 1 {
+		if vm.upperRows <= 0 || vm.gridRow < 0 || vm.gridRow >= vm.upperRows {
+			return
+		}
+		if r == '\n' {
+			vm.gridRow++
+			vm.gridCol = 0
+			return
+		}
+		if r == '\r' {
+			return
+		}
+		if vm.gridCol >= 0 && vm.gridCol < vm.screenW {
+			vm.grid[vm.gridRow][vm.gridCol] = r
+		}
+		vm.gridCol++
+		return
+	}
+	vm.out.WriteRune(r)
+}
+
+func (vm *testZVM) writeString(s string) {
+	for _, r := range s {
+		vm.writeChar(r)
+	}
+}
+
+func (vm *testZVM) statusLine() string {
+	if vm.upperRows <= 0 || len(vm.grid) == 0 {
+		return ""
+	}
+	row := vm.grid[0]
+	end := len(row)
+	for end > 0 && (row[end-1] == ' ' || row[end-1] == 0) {
+		end--
+	}
+	return string(row[:end])
 }
 
 func (vm *testZVM) read8(addr int) (byte, error) {
@@ -352,17 +443,17 @@ func (vm *testZVM) emitZSCII(c uint16) {
 	switch {
 	case c == 0:
 	case c == 13:
-		vm.out.WriteByte('\n')
+		vm.writeChar('\n')
 	case c >= 32 && c <= 126:
-		vm.out.WriteByte(byte(c))
+		vm.writeChar(rune(c))
 	case c >= 155 && c <= 251:
 		if r, ok := vm.unicodeTbl[byte(c)]; ok {
-			vm.out.WriteRune(r)
+			vm.writeChar(r)
 		} else {
-			vm.out.WriteByte('?')
+			vm.writeChar('?')
 		}
 	default:
-		vm.out.WriteByte('?')
+		vm.writeChar('?')
 	}
 }
 
@@ -408,7 +499,7 @@ func (vm *testZVM) decodeZString(addr int) (int, error) {
 
 			switch zc {
 			case 0:
-				vm.out.WriteByte(' ')
+				vm.writeChar(' ')
 				shift = 0
 			case 1, 2, 3:
 				abbrevSet = int(zc)
@@ -421,19 +512,19 @@ func (vm *testZVM) decodeZString(addr int) (int, error) {
 				switch shift {
 				case 0:
 					if zc >= 6 && zc <= 31 {
-						vm.out.WriteByte('a' + (zc - 6))
+						vm.writeChar(rune('a' + (zc - 6)))
 					}
 				case 1:
 					if zc >= 6 && zc <= 31 {
-						vm.out.WriteByte('A' + (zc - 6))
+						vm.writeChar(rune('A' + (zc - 6)))
 					}
 				case 2:
 					if zc == 6 {
 						escState = 1
 					} else if zc == 7 {
-						vm.out.WriteByte('\n')
+						vm.writeChar('\n')
 					} else if zc >= 8 && int(zc-8) < len(a2Alphabet) {
-						vm.out.WriteByte(a2Alphabet[zc-8])
+						vm.writeChar(rune(a2Alphabet[zc-8]))
 					}
 				}
 				shift = 0
@@ -741,7 +832,7 @@ func (vm *testZVM) run(maxSteps int) error {
 						return err
 					}
 					vm.pc = nextPC
-					vm.out.WriteByte('\n')
+					vm.writeChar('\n')
 					if err := vm.retRoutine(1); err != nil {
 						return err
 					}
@@ -759,7 +850,7 @@ func (vm *testZVM) run(maxSteps int) error {
 				case 0x0A: // quit
 					vm.halted = true
 				case 0x0B: // new_line
-					vm.out.WriteByte('\n')
+					vm.writeChar('\n')
 				default:
 					return fmt.Errorf("unhandled 0OP 0x%02X", op)
 				}
@@ -902,7 +993,34 @@ func (vm *testZVM) run(maxSteps int) error {
 			case 0x05: // print_char
 				vm.emitZSCII(ops[0])
 			case 0x06: // print_num
-				fmt.Fprintf(&vm.out, "%d", int16(ops[0]))
+				vm.writeString(fmt.Sprintf("%d", int16(ops[0])))
+			case 0x0A: // split_window
+				vm.allocateUpper(int(ops[0]))
+			case 0x0B: // set_window
+				vm.curWin = int(ops[0])
+			case 0x0D: // erase_window
+				w := int(int16(ops[0]))
+				if w == 1 || w == -1 {
+					vm.allocateUpper(vm.upperRows)
+				}
+				if w == 0 || w == -1 {
+					vm.out.Reset()
+				}
+			case 0x0E: // erase_line
+				if vm.curWin == 1 && vm.gridRow >= 0 && vm.gridRow < vm.upperRows {
+					start := 0
+					if int16(ops[0]) == 0 {
+						start = vm.gridCol
+					}
+					for c := start; c < vm.screenW; c++ {
+						vm.grid[vm.gridRow][c] = ' '
+					}
+				}
+			case 0x0F: // set_cursor(row, col)
+				if len(ops) >= 2 {
+					vm.gridRow = int(int16(ops[0])) - 1
+					vm.gridCol = int(int16(ops[1])) - 1
+				}
 			case 0x07: // random
 				sv, err := vm.fetch8()
 				if err != nil {

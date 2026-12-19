@@ -4029,7 +4029,17 @@ func (c *compiler) emitVarAndGameWords() {
 	c.asm.AddFunc(fb)
 
 	// rt_word_reset()
-	fb = NewFuncBuilder("rt_word_reset", 0)
+	fb = NewFuncBuilder("rt_word_reset", 1)
+	if c.callbackFns["_status"] != "" {
+		skipStatus := fb.NewLabel("rst_ns")
+		fb.JZ(Addr("g_status_win"), skipStatus)
+		fb.CallGlk(0x0024, []Operand{Addr("g_status_win"), Zero()}, Discard()) // glk_window_close
+		fb.Mark(skipStatus)
+		skipMain := fb.NewLabel("rst_nm")
+		fb.JZ(Addr("g_main_win"), skipMain)
+		fb.CallGlk(0x0024, []Operand{Addr("g_main_win"), Zero()}, Discard()) // glk_window_close
+		fb.Mark(skipMain)
+	}
 	fb.Restart()
 	fb.ReturnZero()
 	c.asm.AddFunc(fb)
@@ -4643,6 +4653,22 @@ func (c *compiler) emitGlkAndMain() {
 	fb.ReturnZero()
 	c.asm.AddFunc(fb)
 
+	if statusCb := c.callbackFns["_status"]; statusCb != "" {
+		// rt_draw_status(): switch to the status grid window, clear it, run
+		// the _status callback, then restore the main text window.
+		sfb := NewFuncBuilder("rt_draw_status", 1)
+		stDone := sfb.NewLabel("stdn")
+		sfb.Copy(Addr("g_status_win"), Local(0))
+		sfb.JZ(Local(0), stDone)
+		sfb.CallGlk(0x002F, []Operand{Local(0)}, Discard()) // glk_set_window(status)
+		sfb.CallGlk(0x002A, []Operand{Local(0)}, Discard()) // glk_window_clear(status)
+		sfb.CallF(statusCb, Discard())
+		sfb.CallGlk(0x002F, []Operand{Addr("g_main_win")}, Discard()) // glk_set_window(main)
+		sfb.Mark(stDone)
+		sfb.ReturnZero()
+		c.asm.AddFunc(sfb)
+	}
+
 	// rt_main()
 	fb = NewFuncBuilder("rt_main", 4)
 	// L0=len, L1=fn, L2=tmp, L3=ch
@@ -4658,6 +4684,12 @@ func (c *compiler) emitGlkAndMain() {
 	fb.JZ(Local(1), mainExit)
 	fb.Copy(Local(1), Addr("g_main_win"))
 	fb.CallGlk(0x002F, []Operand{Local(1)}, Discard())
+	if c.callbackFns["_status"] != "" {
+		// Open a 1-row TextGrid (wintype 4) status window above the main
+		// text buffer (winmethod_Above|Fixed = 0x12).
+		fb.CallGlk(0x0023, []Operand{Local(1), Imm(0x12), Imm(1), Imm(4), Zero()}, Local(2))
+		fb.Copy(Local(2), Addr("g_status_win"))
+	}
 
 	fb.CallF("rt_init_state", Discard())
 
@@ -4706,6 +4738,9 @@ func (c *compiler) emitGlkAndMain() {
 		fb.CallF(cbFn, Discard())
 		fb.Copy(Zero(), Addr("g_flow_sig"))
 		fb.JNZ(Addr("g_quit"), mainExit)
+	}
+	if c.callbackFns["_status"] != "" {
+		fb.CallF("rt_draw_status", Discard())
 	}
 
 	// Print prompt

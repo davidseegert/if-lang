@@ -960,7 +960,7 @@ static int g_ovf_count = 0;
 	out.WriteString(c.fnDefs.String())
 
 	// rt_main and main
-	out.WriteString(cMainBody(c.callbackFns))
+	out.WriteString(cMainBody(c.callbackFns, c.statusLineEnabled()))
 
 	return out.String()
 }
@@ -4984,7 +4984,19 @@ void rt_style_reset(void) {
 `
 }
 
-func cMainBody(cbs map[string]string) string {
+func (c *compiler) statusLineEnabled() bool {
+	val, ok := c.proj.Config["_status"]
+	if !ok {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(val), "true")
+}
+
+func cMainBody(cbs map[string]string, withStatus bool) string {
+	statusCall := ""
+	if withStatus {
+		statusCall = cCallCb(cbs, "_status")
+	}
 	return fmt.Sprintf(`static void rt_main(void) {
     char line[512];
     const char *seed_env = getenv("IF_SEED");
@@ -5016,7 +5028,7 @@ func cMainBody(cbs map[string]string) string {
     while (!g_quit) {
         int i;
         g_reset_req = 0;
-%s        rt_print_prompt();
+%s%s        rt_print_prompt();
         if (!rt_read_line_buf(line, sizeof(line))) {
             break;
         }
@@ -5045,6 +5057,7 @@ int main(void) {
 `,
 		cCallCb(cbs, "_load"),
 		cCallCb(cbs, "_before_input"),
+		statusCall,
 		cCallCb(cbs, "_after_input"),
 		cCallCb(cbs, "_before_output"),
 		cCallCb(cbs, "_after_output"),

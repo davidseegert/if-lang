@@ -239,6 +239,16 @@ func (e *Engine) GetPrompt() string {
 	return e.GetConfig("_prompt", "> ")
 }
 
+// StatusLineEnabled reports whether the optional status line output is
+// enabled for plain-text targets (Go/C). Only an explicit "true" enables it.
+func (e *Engine) StatusLineEnabled() bool {
+	val, ok := e.GetConfigOk("_status")
+	if !ok {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(val), "true")
+}
+
 // basePath moved to Engine struct
 
 func (e *Engine) getGameFolderPath() string {

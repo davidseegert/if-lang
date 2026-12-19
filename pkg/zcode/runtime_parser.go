@@ -2318,6 +2318,8 @@ func (c *compiler) emitRtMain() {
 		rb.RTrue()
 	})
 
+	statusSym, hasStatus := c.callbackSyms["_status"]
+
 	c.addRt("rt_main", 2, func(rb *RoutineBuilder) {
 		rb.Store(GlobalVar(gPromptStrID), Imm(int(promptStrID)))
 		if hasEmpty {
@@ -2332,6 +2334,9 @@ func (c *compiler) emitRtMain() {
 		rb.Store(GlobalVar(gFocusObj), Imm(-1))
 		if c.tags {
 			rb.Call1N(SymPacked("rt_style_reset"))
+		}
+		if hasStatus {
+			rb.SplitWindow(Imm(1))
 		}
 
 		// Run initial start room: _enter then room body
@@ -2373,6 +2378,14 @@ func (c *compiler) emitRtMain() {
 
 		emitCb(rb, "_before_input")
 		rb.Store(GlobalVar(gFlowSig), Imm(0))
+		if hasStatus {
+			rb.SetWindow(Imm(1))
+			rb.SetCursor(Imm(1), Imm(1))
+			rb.EraseLine(Imm(1))
+			rb.Call1N(SymPacked(statusSym))
+			rb.Store(GlobalVar(gFlowSig), Imm(0))
+			rb.SetWindow(Imm(0))
+		}
 		rb.NewLine()
 		skPr := rb.NewLabel("skpr")
 		rb.Jz(Var(GlobalVar(gPromptStrID)), true, skPr)

@@ -1,0 +1,30 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "HANG_CLOAK",
+    "HANG_CLOAK",
+    "HANG_CLOAK",
+    "HANG_ANY @hook",
+    "HANG_ANY @hook",
+    "HANG_CLOAK",
+    "UNKNOWN",
+    "GREET bob",
+    "GREET bob",
+    "GREET_HOOK",
+    "GREET_HOOK",
+    "GREET_HOOK",
+    "GREET_HOOK",
+    "WAVE",
+    "WAVE",
+    "INSPECT @cloak",
+    "UNKNOWN",
+    "BECKON @cloak",
+    "UNKNOWN",
+    "SUMMON @cloak",
+    "UNKNOWN",
+    "SUMMON @cloak",
+    "PROBE",
+    "PROBE",
+    "UNKNOWN"
+  ]
+}

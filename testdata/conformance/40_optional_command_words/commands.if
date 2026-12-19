@@ -1,0 +1,29 @@
+! hang <object$item>, up
+    HANG_ANY $item
+
+! hang @cloak, up
+    HANG_CLOAK
+
+! greet <word$who>, politely
+    GREET $who
+
+! greet @hook, politely now
+    GREET_HOOK
+
+! wave, cheerfully
+    WAVE
+
+! inspect <object$item>
+    INSPECT $item
+
+! quit
+    : quit
+
+! beckon <object$item> _
+    BECKON $item
+
+! summon <object$item> on <text>
+    SUMMON $item
+
+! probe <object> <word> <number> <float>
+    PROBE

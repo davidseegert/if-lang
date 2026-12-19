@@ -331,8 +331,18 @@ func (e *Engine) RunTurn(input string) {
 	e.clearStaticCaches()
 	if !e.hasPendingWait() {
 		e.executeCallback("_before_input")
+		e.printStatusLine()
 	}
 	e.processTurnInput(input)
+}
+
+// printStatusLine runs the _status callback when enabled by config (_status true).
+// On Go/C targets the callback output is printed as regular text.
+func (e *Engine) printStatusLine() {
+	if !e.StatusLineEnabled() {
+		return
+	}
+	e.executeCallback("_status")
 }
 
 func (e *Engine) initNewGame() {
@@ -433,6 +443,7 @@ func (e *Engine) gameLoop() {
 		if !e.hasPendingWait() {
 			e.executeCallback("_before_input")
 		}
+		e.printStatusLine()
 		var input string
 		var err error
 		if e.isPendingPassword() {

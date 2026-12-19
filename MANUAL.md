@@ -43,6 +43,10 @@ Stacked `@` lines directly above an object body are alternative names (nicknames
 
 Every object also implicitly falls back to a global `@ _object` template **after** its explicit `< parent` chain. Define `@ _object` in `data/objects/_object.if` or `data/objects.if` for shared default commands/guards/variables/temp variables/`^` words/`_name` values; if `_object` is undefined the fallback is silently ignored and behavior is unchanged. `_object` itself never self-inherits, and explicit parents still take precedence (`child < furniture` checks `child` → `furniture` → `_object`). `_object` is a normal global template (copy-on-write variables, `@@_object$var`, explicit `@ thing < _object` all work). Works identically in the Go engine and all compiled runtimes (conformance case `37_object_implicit_parent`).
 
+A `!` pattern may declare optional literal words after a comma, mirroring object optional adjectives: `! hang <object$item>, up` accepts `hang cloak`, `hang cloak up`, and `hang up cloak`. Each optional word is independently optional, expands to pattern variants sharing the same body, and works with stacked `!` headers, placeholders, and `@obj` references. A matched optional word counts toward specificity; under strict `ignore.if` matching it is consumed when present. Up to 8 optional words per header. Identical in the Go engine and all compiled runtimes (conformance case `40_optional_command_words`).
+
+In command headers, `<text>` and `_` are anonymous remainder placeholders: they consume all remaining unused input words (at least one) like `<text$var>` but bind no variable. `_` is shorthand for `<text>`; the other anonymous placeholders are `<object>`, `<word>`, `<number>`, and `<float>`. In alias files, `first _ last` declares a separable/split alias. Elsewhere `...` in a `^` word header marks variadic stack input.
+
 A `!` pattern may name an object directly with `@name` or `#room@name`. The token expands to every stacked `@` name of that object, so one command covers all its aliases:
 
 ```
@@ -201,6 +205,7 @@ Script lines (`:` and `;`) execute tokens from **right to left** using a stack-b
 * `$_glulx`: Target flag: `"true"` when compiled to Glulx.
 * `$_input`: Trimmed raw input line entered by the player for the current turn (empty string `""` before the first input or after reset; Z-Machine lowercases ASCII per VM spec).
 * `$_prompt`: Input prompt indicator (default `"> "`).
+* `$_status`: Config key (`$ _status true` in `config.if`): on C89/Go plain-text targets only, enables running `^ _status` and printing its output as a regular line before each prompt. Unset or any value other than `true` skips the callback entirely; Z-Machine, Glulx and JS use their native status destinations whenever `^ _status` is defined.
 * `$_message_unknown_command`: Message printed on unrecognized input. The engine is silent when unset/empty (no built-in default); starter games set e.g. `"No command recognized."`.
 * `$_message_empty_input`: Message printed on empty input. Silent when unset/empty.
 * `$_message_inventory_empty`: Message printed when inventory is empty. Silent when unset/empty.
@@ -266,6 +271,7 @@ Define reusable words in `data/words.if`, `data/words/*.if`, inside rooms, or in
 ### Callbacks
 Define optional engine-only lifecycle hooks in `data/words.if` or `data/words/*.if` using `^ _<hook_name>` (no input variables) to run logic at specific engine cycles:
 * `^ _load`: Executed on game start, reset, or load.
+* `^ _status`: Optional status-line text. Native on Z-Machine (upper window) and Glulx (Glk TextGrid), sent to host `onStatus` on JS, and printed as a regular line before the prompt on C/Go only when `config.if` sets `$ _status true` (otherwise skipped entirely). Keep it to one line; do not prompt for input inside it.
 * `^ _before_input`: Runs before waiting for player input.
 * `^ _after_input`: Runs immediately after receiving player input.
 * `^ _before_output` / `^ _after_output`: Hook before and after cycle text output.
@@ -292,7 +298,7 @@ The engine supports Go build tags (`-tags`) to configure release builds and secu
 
 | Build Tag | Description |
 | :--- | :--- |
-| `dev` | Enables dev builds with `--debug` runtime flag (live variable inspection `$var`, mutation `$var val`, room teleportation `#room`, scope dumps `$`, stack inspection `_stack`, developer commands `_save`, `_load`, `_reset`, `_inventory`, room JSON dumps, and unsuppressed logs). Omitted in production builds. |
+| `dev` | Enables dev builds with `--debug` runtime flag (live variable inspection `$var`, mutation `$var val`, room teleportation `#room`, scope dumps `$`, stack inspection `_stack`, developer commands `_save`, `_load`, `_reset`, `_inventory`, room JSON dumps, unsuppressed logs, and disk-backed `_current.if` active state). Omitted in production builds; normal CLI play keeps active state in RAM while explicit `save`/`load` slots, `--cmd`, `--session`, and `--reset` persist to disk. |
 | `embedded` | Loads game assets from an in-memory encrypted `assets.blob` archive generated by `if-encrypt`. Only engine-readable story files are packaged; `data/server/` host assets, save state, tests, build outputs, and hidden metadata are excluded. |
 
 ### Useful Build Commands
@@ -309,7 +315,7 @@ The engine supports Go build tags (`-tags`) to configure release builds and secu
 
 ## 9. Static Linter & Language Server (LSP)
 
-The engine includes a built-in static analyzer (`pkg/lint`) and Language Server Protocol implementation (`pkg/lsp`) for `.if` projects. To keep the standard single-player executable (`if-cli`) lean, the linter and LSP are **only** included in the unified dev binary (`if`) and the lightweight standalone `if-lsp` binary bundled with `if-vscode`.
+The engine includes a built-in static analyzer (`pkg/lint`) and Language Server Protocol implementation (`pkg/lsp`) for `.if` projects. To keep the standard single-player executable (`if-cli`) lean, the linter and LSP are **only** included in the unified dev binary (`if`) and the lightweight standalone `if-lsp` binary. The `if-vscode` extension does not bundle `if-lsp`; install `if` or `if-lsp` separately and put it on `PATH` (or configure `if.languageServer.path`).
 
 ### Static Linter (`if --check`)
 Run `./if --check [dir]` to validate all `.if` files in a project:

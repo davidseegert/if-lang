@@ -27,6 +27,7 @@ type wordEntry struct {
 // ValidCallbackNames lists all recognized global lifecycle callback names (leading underscore).
 var ValidCallbackNames = map[string]bool{
 	"_load":                   true,
+	"_status":                 true,
 	"_before_input":           true,
 	"_after_input":            true,
 	"_before_output":          true,

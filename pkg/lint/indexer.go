@@ -668,20 +668,22 @@ func (idx *Index) indexFileSymbols(filePath, content, scope string) {
 		case "!":
 			// Index command parameter placeholder variables like ! buy <number$amount:1..10> or <word&item>
 			for _, tok := range tokens[1:] {
-				if spec, ok := ir.ParsePlaceholderSpec(tok.Value); ok {
-					norm := NormalizeKey(spec.VarName)
-					prefix := "$"
-					if spec.IsTemp {
-						prefix = "&"
+				for _, part := range commandTokenParts(tok) {
+					if spec, ok := ir.ParsePlaceholderSpec(part.Value); ok {
+						norm := NormalizeKey(spec.VarName)
+						prefix := "$"
+						if spec.IsTemp {
+							prefix = "&"
+						}
+						idx.Variables[norm] = append(idx.Variables[norm], SymbolDef{
+							Name:          spec.VarName,
+							Kind:          SymbolVariable,
+							Detail:        "Command Parameter (" + prefix + spec.VarName + ")",
+							Documentation: "Bound by command parameter `" + part.Value + "` in `" + filepath.Base(filePath) + "`",
+							Location:      Location{File: filePath, Line: lineIdx, StartCol: part.StartCol, EndCol: part.EndCol},
+							Scope:         scope,
+						})
 					}
-					idx.Variables[norm] = append(idx.Variables[norm], SymbolDef{
-						Name:          spec.VarName,
-						Kind:          SymbolVariable,
-						Detail:        "Command Parameter (" + prefix + spec.VarName + ")",
-						Documentation: "Bound by command parameter `" + tok.Value + "` in `" + filepath.Base(filePath) + "`",
-						Location:      Location{File: filePath, Line: lineIdx, StartCol: tok.StartCol, EndCol: tok.EndCol},
-						Scope:         scope,
-					})
 				}
 			}
 

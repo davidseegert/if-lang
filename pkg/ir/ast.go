@@ -173,7 +173,7 @@ type PhraseAlias struct {
 	Canonical []string
 }
 
-// SplitAlias maps a non-adjacent "first ... last" pair (e.g. German separable verb)
+// SplitAlias maps a non-adjacent "first _ last" pair (e.g. German separable verb)
 // to canonical word(s).
 type SplitAlias struct {
 	First     string

@@ -401,6 +401,9 @@ func TestHTMLGenerationAndScriptTagEscaping(t *testing.T) {
 	if !strings.Contains(resLinked.HTMLSource, "window.IFShell") {
 		t.Fatalf("expected unified IFShell embedded in linked HTML")
 	}
+	if !strings.Contains(resLinked.HTMLSource, `id="status-bar"`) {
+		t.Fatalf("expected status bar element in linked HTML")
+	}
 
 	resBundled, err := Compile(CompileOptions{
 		GameDir:    dir,
@@ -491,6 +494,8 @@ function makeEl(tagName, id) {
 }
 
 const outputEl = makeEl('div', 'output');
+const statusEl = makeEl('div', 'status-bar');
+statusEl._classes.add('hidden');
 const inputEl = makeEl('input', 'input');
 const formEl = makeEl('form', 'form');
 const choicesEl = makeEl('div', 'choices');
@@ -503,6 +508,7 @@ const soundEl = makeEl('audio', 'sound-player');
 
 const byId = {
     output: outputEl,
+    'status-bar': statusEl,
     input: inputEl,
     form: formEl,
     choices: choicesEl,
@@ -625,6 +631,15 @@ assert.ok(!resetSpans.some(c => c.className.indexOf('if-fg-red') !== -1 && c.tex
 // Legacy/pre wrapper tags are not built in.
 uiRef.onOutput('<# pre #>plain<# /pre #>\n');
 assert.ok(!outputEl.children.some(c => c.tagName === 'PRE'));
+
+// Status bar updates via onStatus, renders style tags, stays out of transcript.
+uiRef.onStatus('<# red #><# bold #>Room<# /bold #><# /red #>: Hall');
+assert.strictEqual(statusEl.classList.contains('hidden'), false);
+assert.strictEqual(statusEl.textContent, 'Room: Hall');
+assert.ok(statusEl.children.some(c => c.tagName === 'SPAN' && c.className.indexOf('if-fg-red') !== -1 && c.className.indexOf('if-bold') !== -1 && c.textContent === 'Room'));
+assert.ok(outputEl.textContent.indexOf('Room: Hall') === -1);
+uiRef.onStatus('');
+assert.strictEqual(statusEl.classList.contains('hidden'), true);
 
 console.log('SHELL_TAGS_OK');
 `

@@ -182,10 +182,10 @@ look at closely
 
 examine
 look at
-schau ... an
+schau _ an
 
 oeffne
-mach ... auf
+mach _ auf
 `,
 		"commands.if": `! oeffne
 	OPEN_WHAT

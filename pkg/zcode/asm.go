@@ -401,6 +401,27 @@ func (rb *RoutineBuilder) ARead(textBuf, parseBuf Operand, store byte) {
 	rb.emitByte(store)
 }
 
+// Screen model opcodes (v4+ VAR opcodes).
+func (rb *RoutineBuilder) SplitWindow(lines Operand) {
+	rb.emitVAR(0xEA, lines) // VAR:0x0A split_window
+}
+
+func (rb *RoutineBuilder) SetWindow(win Operand) {
+	rb.emitVAR(0xEB, win) // VAR:0x0B set_window
+}
+
+func (rb *RoutineBuilder) EraseWindow(win Operand) {
+	rb.emitVAR(0xED, win) // VAR:0x0D erase_window
+}
+
+func (rb *RoutineBuilder) EraseLine(mode Operand) {
+	rb.emitVAR(0xEE, mode) // VAR:0x0E erase_line
+}
+
+func (rb *RoutineBuilder) SetCursor(row, col Operand) {
+	rb.emitVAR(0xEF, row, col) // VAR:0x0F set_cursor (row, col)
+}
+
 func (rb *RoutineBuilder) PrintChar(zscii Operand) {
 	rb.emitVAR(0xE5, zscii)
 }

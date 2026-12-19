@@ -6,13 +6,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Interactive Fiction</title>
     <style>
-        body { margin: 0 0 4.5em 0; padding: 1em; }
-        #canvas-container { margin-bottom: 1em; }
-        #canvas-container canvas { display: block; max-width: 100%; height: auto; }
-        #output {
+        :root {
             --if-black: #000000; --if-red: #cc3333; --if-green: #2e9a4a; --if-yellow: #c99700;
             --if-blue: #3366cc; --if-magenta: #b33fc4; --if-cyan: #0e8a9c; --if-white: #ffffff;
             --if-lightgray: #c0c0c0; --if-mediumgray: #808080; --if-darkgray: #404040;
+        }
+        body { margin: 0 0 4.5em 0; padding: 1em; }
+        #canvas-container { margin-bottom: 1em; }
+        #canvas-container canvas { display: block; max-width: 100%; height: auto; }
+        #status-bar {
+            position: sticky; top: 0; z-index: 2;
+            white-space: pre-wrap; overflow-wrap: anywhere;
+            padding: 0.35em 0.5em; margin-bottom: 0.5em;
+            border-bottom: 1px solid; background: Canvas;
+        }
+        #output {
             white-space: pre-wrap;
         }
         .if-fg-black { color: var(--if-black); } .if-bg-black { background-color: var(--if-black); }
@@ -43,6 +51,7 @@
     <div id="canvas-container" class="hidden">
         <canvas id="main-canvas" width="1024" height="1024"></canvas>
     </div>
+    <div id="status-bar" class="hidden"></div>
     <div id="output"></div>
     <div id="controls">
         <div id="choices" class="hidden"></div>

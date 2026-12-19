@@ -537,20 +537,21 @@ func (e *Engine) loadFileAbstractionInternal(fileContent string, roomName string
 		i++
 
 		if words[0].Value == "!" {
-			commandNames := []string{}
+			rawTokens := make([]string, 0, len(words)-1)
 			for _, word := range words[1:] {
-				commandNames = append(commandNames, strings.ToLower(word.Value))
+				rawTokens = append(rawTokens, word.Value)
 			}
-			command := command{
-				Names:       commandNames,
-				Line:        i,
-				Indentation: indentation,
-			}
-
-			if selectedObject != nil {
-				selectedObject.Commands = append(selectedObject.Commands, command)
-			} else {
-				room.Commands = append(room.Commands, command)
+			for _, pattern := range ir.ExpandCommandPatternTokens(rawTokens) {
+				command := command{
+					Names:       pattern,
+					Line:        i,
+					Indentation: indentation,
+				}
+				if selectedObject != nil {
+					selectedObject.Commands = append(selectedObject.Commands, command)
+				} else {
+					room.Commands = append(room.Commands, command)
+				}
 			}
 			inCommandIndent = indentation
 		}

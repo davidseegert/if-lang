@@ -58,7 +58,7 @@ func (e *Engine) loadAliases() {
 			}
 
 			for _, fields := range lines[1:] {
-				if len(fields) == 3 && fields[1] == "..." {
+				if len(fields) == 3 && fields[1] == "_" {
 					splits = append(splits, splitAlias{
 						First:     fields[0],
 						Last:      fields[2],
@@ -66,14 +66,14 @@ func (e *Engine) loadAliases() {
 					})
 					continue
 				}
-				hasEllipsis := false
+				hasSeparator := false
 				for _, f := range fields {
-					if f == "..." {
-						hasEllipsis = true
+					if f == "_" {
+						hasSeparator = true
 						break
 					}
 				}
-				if (len(fields) >= 2 && !hasEllipsis) || (len(canonicalFields) >= 2 && !hasEllipsis) {
+				if (len(fields) >= 2 && !hasSeparator) || (len(canonicalFields) >= 2 && !hasSeparator) {
 					phrases = append(phrases, phraseAlias{
 						Pattern:   append([]string(nil), fields...),
 						Canonical: append([]string(nil), canonicalFields...),
@@ -348,7 +348,7 @@ func (e *Engine) applyPhraseAliases(words []string) []string {
 		cur = out
 	}
 
-	// Pass 2: split / separable verb aliases ("first ... last")
+	// Pass 2: split / separable verb aliases ("first _ last")
 	for _, sa := range splits {
 		for i := 0; i+1 < len(cur); {
 			if isQuotedInputToken(cur[i]) || cur[i] != sa.First {

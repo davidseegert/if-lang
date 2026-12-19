@@ -333,6 +333,57 @@ func TestValidateObjectRefsInCommandsAndLocationVars(t *testing.T) {
 	}
 }
 
+func TestOptionalCommandWordsLint(t *testing.T) {
+	tmpDir := t.TempDir()
+	roomsDir := filepath.Join(tmpDir, "rooms")
+	if err := os.MkdirAll(roomsDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(roomsDir, "_main.if"), []byte(strings.Join([]string{
+		"Main room.",
+		"@ cloak",
+		"    A cloak.",
+		"@ hook",
+		"    A hook.",
+		"! hang <object$item>, up",
+		"    Hanging $item.",
+		"! put @cloak, up",
+		"    Put.",
+		"! beckon <object$item> ...",
+		"    Beckoned $item.",
+		"! summon <object$item> on <text>",
+		"    Summoned $item.",
+		"! probe <object> <word> <number> <float>",
+		"    Probed.",
+	}, "\n")), 0644)
+
+	idx := NewIndex(tmpDir)
+	diags, err := idx.ValidateWorkspace()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(diags) != 0 {
+		t.Fatalf("expected 0 diagnostics for optional command words, got %+v", diags)
+	}
+	if len(idx.Variables["item"]) == 0 {
+		t.Errorf("expected placeholder $item in optional command to be indexed")
+	}
+
+	warnDiags := idx.ValidateDocument(filepath.Join(roomsDir, "_main.if"), strings.Join([]string{
+		"! examine @missing_obj, up",
+		"    Missing.",
+	}, "\n"))
+	missingCount := 0
+	for _, d := range warnDiags {
+		if d.Code == "missing-object" {
+			missingCount++
+		}
+	}
+	if missingCount != 1 {
+		t.Fatalf("expected 1 missing-object diagnostic for optional object ref, got %+v", warnDiags)
+	}
+}
+
 func TestCallbacksInWordsValidation(t *testing.T) {
 	tmpDir := t.TempDir()
 	roomsDir := filepath.Join(tmpDir, "rooms")

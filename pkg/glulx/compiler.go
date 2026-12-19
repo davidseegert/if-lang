@@ -2564,7 +2564,7 @@ func (c *compiler) emitDataTables() {
 		"g_sp", "g_stack_base", "g_param_sp", "g_cur_room", "g_ctx_room", "g_ctx_obj", "g_focus_obj", "g_flow_sig",
 		"g_ovf_count", "g_loop_depth", "g_loop_pool_top",
 		"g_need_space", "g_has_choice", "g_choice_start", "g_choice_count",
-		"g_quit", "g_main_win", "g_inp_count", "g_inp_raw_str",
+		"g_quit", "g_main_win", "g_status_win", "g_inp_count", "g_inp_raw_str",
 		"g_ret_ty", "g_ret_val", "g_dyn_str_next",
 		"g_best_score", "g_best_cmd", "g_best_obj", "g_tmp_cmp",
 		"g_ambig_count", "g_last_exact", "g_last_inorder", "g_last_obj_exact",

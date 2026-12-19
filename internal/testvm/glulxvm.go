@@ -144,6 +144,17 @@ type testGlulxVM struct {
 	rootWin uint32
 	curWin  uint32
 
+	// Minimal Glk window model (main TextBuffer + optional TextGrid status).
+	windows map[uint32]uint32
+	nextWin uint32
+	mainWin uint32
+	gridWin uint32
+	gridW   int
+	gridH   int
+	gridRow int
+	gridCol int
+	grid    [][]rune
+
 	lineBufAddr uint32
 	lineBufMax  uint32
 	linePending bool
@@ -182,6 +193,19 @@ func RunGlulxWithStyleEvents(story []byte, inputs []string) (string, []string, e
 		return vm.out.String(), vm.styleEvents, fmt.Errorf("glulx VM runtime error at pc=0x%X: %w", vm.pc, err)
 	}
 	return vm.out.String(), vm.styleEvents, nil
+}
+
+// RunGlulxWithStatus runs the story and also returns the current TextGrid
+// status line (row 1, trailing spaces trimmed).
+func RunGlulxWithStatus(story []byte, inputs []string) (string, string, error) {
+	vm, err := newTestGlulxVM(story, inputs)
+	if err != nil {
+		return "", "", fmt.Errorf("glulx VM init: %w", err)
+	}
+	if err := vm.run(2_000_000); err != nil {
+		return vm.out.String(), vm.statusLine(), fmt.Errorf("glulx VM runtime error at pc=0x%X: %w", vm.pc, err)
+	}
+	return vm.out.String(), vm.statusLine(), nil
 }
 
 func newTestGlulxVM(story []byte, inputs []string) (*testGlulxVM, error) {
@@ -238,6 +262,9 @@ func newTestGlulxVM(story []byte, inputs []string) (*testGlulxVM, error) {
 		nextStream:  1,
 		savedStates: make(map[string]*glulxSnapshot),
 		styleHints:  make(map[uint32]uint32),
+		windows:     make(map[uint32]uint32),
+		nextWin:     1,
+		gridW:       80,
 	}
 	if err := vm.resetMemory(); err != nil {
 		return nil, err
@@ -498,6 +525,65 @@ func (vm *testGlulxVM) branch(off uint32) error {
 	return nil
 }
 
+func (vm *testGlulxVM) allocateGrid(rows int) {
+	if rows < 1 {
+		rows = 1
+	}
+	if vm.gridW < 1 {
+		vm.gridW = 80
+	}
+	vm.gridH = rows
+	vm.grid = make([][]rune, rows)
+	for r := range vm.grid {
+		vm.grid[r] = make([]rune, vm.gridW)
+		for c := range vm.grid[r] {
+			vm.grid[r][c] = ' '
+		}
+	}
+	vm.gridRow = 0
+	vm.gridCol = 0
+}
+
+func (vm *testGlulxVM) glkWriteRune(r rune) {
+	if vm.gridWin != 0 && vm.curWin == vm.gridWin {
+		if len(vm.grid) == 0 || vm.gridRow < 0 || vm.gridRow >= vm.gridH {
+			return
+		}
+		if r == '\n' {
+			vm.gridRow++
+			vm.gridCol = 0
+			return
+		}
+		if r == '\r' {
+			return
+		}
+		if vm.gridCol >= 0 && vm.gridCol < vm.gridW {
+			vm.grid[vm.gridRow][vm.gridCol] = r
+		}
+		vm.gridCol++
+		return
+	}
+	vm.out.WriteRune(r)
+}
+
+func (vm *testGlulxVM) glkWriteString(s string) {
+	for _, r := range s {
+		vm.glkWriteRune(r)
+	}
+}
+
+func (vm *testGlulxVM) statusLine() string {
+	if vm.gridWin == 0 || len(vm.grid) == 0 {
+		return ""
+	}
+	row := vm.grid[0]
+	end := len(row)
+	for end > 0 && (row[end-1] == ' ' || row[end-1] == 0) {
+		end--
+	}
+	return string(row[:end])
+}
+
 func (vm *testGlulxVM) streamGlulxStr(addr uint32) error {
 	t, err := vm.read8(addr)
 	if err != nil {
@@ -514,7 +600,7 @@ func (vm *testGlulxVM) streamGlulxStr(addr uint32) error {
 			if b == 0 {
 				break
 			}
-			vm.out.WriteByte(b)
+			vm.glkWriteRune(rune(b))
 			p++
 		}
 	case 0xE2:
@@ -527,7 +613,7 @@ func (vm *testGlulxVM) streamGlulxStr(addr uint32) error {
 			if r == 0 {
 				break
 			}
-			vm.out.WriteRune(rune(r))
+			vm.glkWriteRune(rune(r))
 			p += 4
 		}
 	default:
@@ -901,10 +987,10 @@ func (vm *testGlulxVM) run(maxSteps int) error {
 			}
 		case opStreamChar:
 			c, _ := loadOp(0)
-			vm.out.WriteByte(byte(c))
+			vm.glkWriteRune(rune(byte(c)))
 		case opStreamNum:
 			n, _ := loadOp(0)
-			fmt.Fprintf(&vm.out, "%d", int32(n))
+			vm.glkWriteString(fmt.Sprintf("%d", int32(n)))
 		case opStreamStr:
 			s, _ := loadOp(0)
 			if err := vm.streamGlulxStr(s); err != nil {
@@ -912,7 +998,7 @@ func (vm *testGlulxVM) run(maxSteps int) error {
 			}
 		case opStreamUnichar:
 			u, _ := loadOp(0)
-			vm.out.WriteRune(rune(u))
+			vm.glkWriteRune(rune(u))
 		case opRandom:
 			n, _ := loadOp(0)
 			sn := int32(n)
@@ -1126,11 +1212,77 @@ func (vm *testGlulxVM) handleGlk(sel uint32, args []uint32) (uint32, error) {
 	switch sel {
 	case 0x0022: // glk_window_get_root
 		return vm.rootWin, nil
-	case 0x0023: // glk_window_open
-		if vm.rootWin == 0 {
-			vm.rootWin = 1
+	case 0x0023: // glk_window_open(split, method, size, wintype, rock)
+		if len(args) < 5 {
+			return 0, fmt.Errorf("glk_window_open: expected 5 args, got %d", len(args))
 		}
-		return vm.rootWin, nil
+		split := args[0]
+		size := args[2]
+		wintype := args[3]
+		id := vm.nextWin
+		vm.nextWin++
+		vm.windows[id] = wintype
+		if split == 0 {
+			vm.rootWin = id
+			vm.mainWin = id
+		} else if wintype == 4 { // wintype_TextGrid
+			vm.gridWin = id
+			vm.allocateGrid(int(size))
+		}
+		return id, nil
+	case 0x0024: // glk_window_close(win, resultPtr)
+		if len(args) >= 1 {
+			win := args[0]
+			delete(vm.windows, win)
+			if win == vm.gridWin {
+				vm.gridWin = 0
+				vm.grid = nil
+				vm.gridH = 0
+				if vm.curWin == win {
+					vm.curWin = vm.mainWin
+				}
+			}
+			if win == vm.mainWin {
+				vm.mainWin = 0
+				if vm.rootWin == win {
+					vm.rootWin = 0
+				}
+				if vm.curWin == win {
+					vm.curWin = 0
+				}
+			}
+		}
+		return 0, nil
+	case 0x0025: // glk_window_get_size(win, widthPtr, heightPtr)
+		if len(args) >= 3 {
+			win := args[0]
+			w, h := uint32(80), uint32(25)
+			if win == vm.gridWin {
+				w, h = uint32(vm.gridW), uint32(vm.gridH)
+			}
+			if args[1] != 0 {
+				if err := vm.write32(args[1], w); err != nil {
+					return 0, err
+				}
+			}
+			if args[2] != 0 {
+				if err := vm.write32(args[2], h); err != nil {
+					return 0, err
+				}
+			}
+		}
+		return 0, nil
+	case 0x002A: // glk_window_clear(win)
+		if len(args) >= 1 && args[0] == vm.gridWin {
+			vm.allocateGrid(vm.gridH)
+		}
+		return 0, nil
+	case 0x002B: // glk_window_move_cursor(win, xpos, ypos)
+		if len(args) >= 3 {
+			vm.gridCol = int(args[1])
+			vm.gridRow = int(args[2])
+		}
+		return 0, nil
 	case 0x002F: // glk_set_window
 		if len(args) >= 1 {
 			vm.curWin = args[0]

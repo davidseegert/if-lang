@@ -441,6 +441,7 @@
                     onOutput: ui.onOutput,
                     onChoices: ui.onChoices,
                     onClearChoices: ui.onClearChoices,
+                    onStatus: ui.onStatus,
                     storage: options.storage || defaultStorage,
                     stripProtocol: false
                 });
@@ -527,6 +528,7 @@
         var loading = document.getElementById('loading');
         var gameContainer = document.getElementById('game-container');
         var canvasContainer = document.getElementById('canvas-container');
+        var statusBar = document.getElementById('status-bar');
         var canvas = document.getElementById('main-canvas');
         var ctx2d = (canvas && typeof canvas.getContext === 'function') ? canvas.getContext('2d') : null;
         var musicPlayer = document.getElementById('music-player');
@@ -674,6 +676,7 @@
 
         var elementsMap = {
             output: output,
+            statusBar: statusBar,
             input: input,
             form: formElement,
             choices: choiceContainer,
@@ -863,6 +866,45 @@
             scrollToBottom();
         }
 
+        function handleStatus(text) {
+            if (!statusBar) {
+                return;
+            }
+            statusBar.innerHTML = '';
+            if (!text) {
+                addClass(statusBar, 'hidden');
+                return;
+            }
+            removeClass(statusBar, 'hidden');
+            var raw = String(text);
+            var tagRe = /<#([^>]*?)#>/g;
+            var lastIdx = 0;
+            var match;
+            function appendStatusText(chunk) {
+                if (!chunk) {
+                    return;
+                }
+                var cls = currentStyleClass();
+                if (cls) {
+                    var span = document.createElement('span');
+                    span.className = cls;
+                    span.appendChild(document.createTextNode(chunk));
+                    statusBar.appendChild(span);
+                } else {
+                    statusBar.appendChild(document.createTextNode(chunk));
+                }
+            }
+            while ((match = tagRe.exec(raw)) !== null) {
+                appendStatusText(raw.slice(lastIdx, match.index));
+                var cmd = parseStyleCommand(trimStr(match[1]));
+                if (cmd) {
+                    applyStyleCommand(cmd);
+                }
+                lastIdx = tagRe.lastIndex;
+            }
+            appendStatusText(raw.slice(lastIdx));
+        }
+
         function onReady() {
             if (loading) {
                 addClass(loading, 'hidden');
@@ -982,6 +1024,7 @@
             onOutput: handleOutput,
             onChoices: renderChoices,
             onClearChoices: clearChoices,
+            onStatus: handleStatus,
             onReady: onReady
         });
     }

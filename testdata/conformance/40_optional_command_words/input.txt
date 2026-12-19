@@ -1,0 +1,26 @@
+hang cloak
+hang cloak up
+hang up cloak
+hang hook
+hang hook up
+hang the cloak up
+hang the cloak quickly
+greet bob
+greet bob politely
+greet hook
+greet hook politely
+greet hook politely now
+greet hook now politely
+wave
+wave cheerfully
+inspect the cloak
+check cloak
+beckon cloak please now
+beckon cloak
+summon cloak on floor
+summon cloak on
+summon the cloak on the floor
+probe cloak thing 42 3
+probe the cloak thing 42 3
+probe cloak thing 42
+quit

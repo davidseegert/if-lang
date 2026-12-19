@@ -61,6 +61,7 @@ type SystemVarSpec struct {
 // Callbacks lists all recognized global lifecycle callback names (leading underscore).
 var Callbacks = []string{
 	"_load",
+	"_status",
 	"_before_input",
 	"_after_input",
 	"_before_output",

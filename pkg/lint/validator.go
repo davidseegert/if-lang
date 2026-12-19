@@ -160,10 +160,12 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 			}
 		case "!":
 			for _, tok := range tokens[1:] {
-				if strings.HasPrefix(tok.Value, "<") && strings.HasSuffix(tok.Value, ">") && strings.Contains(tok.Value, "$") {
-					inner := tok.Value[1 : len(tok.Value)-1]
-					if parts := strings.SplitN(inner, "$", 2); len(parts) == 2 && parts[1] != "" {
-						localVars[NormalizeKey(parts[1])] = true
+				for _, part := range commandTokenParts(tok) {
+					if strings.HasPrefix(part.Value, "<") && strings.HasSuffix(part.Value, ">") && strings.Contains(part.Value, "$") {
+						inner := part.Value[1 : len(part.Value)-1]
+						if pieces := strings.SplitN(inner, "$", 2); len(pieces) == 2 && pieces[1] != "" {
+							localVars[NormalizeKey(pieces[1])] = true
+						}
 					}
 				}
 			}
@@ -478,47 +480,53 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 			}
 			// Validate placeholders like <number$amount:1..100> or <word&item>, and object refs (@obj / @@obj / #room@obj)
 			for _, tok := range tokens[1:] {
-				if strings.HasPrefix(tok.Value, "<") && strings.HasSuffix(tok.Value, ">") {
-					if _, ok := ir.ParsePlaceholderSpec(tok.Value); !ok {
-						inner := tok.Value[1 : len(tok.Value)-1]
-						varIdx := strings.IndexAny(inner, "$&")
-						if varIdx <= 0 || varIdx >= len(inner)-1 {
-							diags = append(diags, Diagnostic{
-								File:     filePath,
-								Line:     lineIdx,
-								StartCol: tok.StartCol,
-								EndCol:   tok.EndCol,
-								Severity: SeverityError,
-								Code:     "invalid-placeholder",
-								Message:  fmt.Sprintf("Invalid command parameter placeholder '%s' (expected <type$var[:min..max]> or <type&var[:min..max]>).", tok.Value),
-							})
-						} else {
-							rawType := strings.ToLower(inner[:varIdx])
-							if rawType != "number" && rawType != "float" && rawType != "word" && rawType != "object" && rawType != "text" && rawType != "password" {
+				for _, part := range commandTokenParts(tok) {
+					if _, anonymous := ir.AnonymousPlaceholderType(part.Value); anonymous {
+						// Anonymous placeholder; no variable binding to validate.
+						continue
+					}
+					if strings.HasPrefix(part.Value, "<") && strings.HasSuffix(part.Value, ">") {
+						if _, ok := ir.ParsePlaceholderSpec(part.Value); !ok {
+							inner := part.Value[1 : len(part.Value)-1]
+							varIdx := strings.IndexAny(inner, "$&")
+							if varIdx <= 0 || varIdx >= len(inner)-1 {
 								diags = append(diags, Diagnostic{
 									File:     filePath,
 									Line:     lineIdx,
-									StartCol: tok.StartCol,
-									EndCol:   tok.EndCol,
-									Severity: SeverityWarning,
-									Code:     "unknown-placeholder-type",
-									Message:  fmt.Sprintf("Unsupported placeholder type '%s' in '%s' (supported types: 'number', 'float', 'word', 'object', 'text', 'password').", rawType, tok.Value),
-								})
-							} else {
-								diags = append(diags, Diagnostic{
-									File:     filePath,
-									Line:     lineIdx,
-									StartCol: tok.StartCol,
-									EndCol:   tok.EndCol,
+									StartCol: part.StartCol,
+									EndCol:   part.EndCol,
 									Severity: SeverityError,
 									Code:     "invalid-placeholder",
-									Message:  fmt.Sprintf("Invalid command parameter placeholder '%s' (expected <type$var[:min..max]> or <type&var[:min..max]>).", tok.Value),
+									Message:  fmt.Sprintf("Invalid command parameter placeholder '%s' (expected <type$var[:min..max]> or <type&var[:min..max]>).", part.Value),
 								})
+							} else {
+								rawType := strings.ToLower(inner[:varIdx])
+								if rawType != "number" && rawType != "float" && rawType != "word" && rawType != "object" && rawType != "text" && rawType != "password" {
+									diags = append(diags, Diagnostic{
+										File:     filePath,
+										Line:     lineIdx,
+										StartCol: part.StartCol,
+										EndCol:   part.EndCol,
+										Severity: SeverityWarning,
+										Code:     "unknown-placeholder-type",
+										Message:  fmt.Sprintf("Unsupported placeholder type '%s' in '%s' (supported types: 'number', 'float', 'word', 'object', 'text', 'password').", rawType, part.Value),
+									})
+								} else {
+									diags = append(diags, Diagnostic{
+										File:     filePath,
+										Line:     lineIdx,
+										StartCol: part.StartCol,
+										EndCol:   part.EndCol,
+										Severity: SeverityError,
+										Code:     "invalid-placeholder",
+										Message:  fmt.Sprintf("Invalid command parameter placeholder '%s' (expected <type$var[:min..max]> or <type&var[:min..max]>).", part.Value),
+									})
+								}
 							}
 						}
+					} else if isValidObjectRefSyntax(part.Value) {
+						diags = append(diags, idx.validateObjectToken(filePath, lineIdx, part, localObjects)...)
 					}
-				} else if isValidObjectRefSyntax(tok.Value) {
-					diags = append(diags, idx.validateObjectToken(filePath, lineIdx, tok, localObjects)...)
 				}
 			}
 

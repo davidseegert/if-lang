@@ -350,7 +350,7 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 				singleList = append(singleList, canonicalFields[0])
 			}
 			for _, fields := range lines[1:] {
-				if len(fields) == 3 && fields[1] == "..." {
+				if len(fields) == 3 && fields[1] == "_" {
 					proj.SplitAliases = append(proj.SplitAliases, SplitAlias{
 						First:     fields[0],
 						Last:      fields[2],
@@ -358,14 +358,14 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 					})
 					continue
 				}
-				hasEllipsis := false
+				hasSeparator := false
 				for _, f := range fields {
-					if f == "..." {
-						hasEllipsis = true
+					if f == "_" {
+						hasSeparator = true
 						break
 					}
 				}
-				if len(fields) >= 2 && !hasEllipsis || len(canonicalFields) >= 2 && !hasEllipsis {
+				if len(fields) >= 2 && !hasSeparator || len(canonicalFields) >= 2 && !hasSeparator {
 					proj.PhraseAliases = append(proj.PhraseAliases, PhraseAlias{
 						Pattern:   append([]string(nil), fields...),
 						Canonical: append([]string(nil), canonicalFields...),
@@ -1423,20 +1423,20 @@ func (p *fileParser) parseCommandBlock(start int, end int, cmdIndent int, guards
 		if len(toks) == 0 || !strings.HasPrefix(toks[0], "!") {
 			break
 		}
-		var names []string
+		var rawTokens []string
 		if toks[0] == "!" {
-			for _, w := range toks[1:] {
-				names = append(names, strings.ToLower(w))
-			}
+			rawTokens = append(rawTokens, toks[1:]...)
 		} else {
 			if len(toks[0]) > 1 {
-				names = append(names, strings.ToLower(toks[0][1:]))
+				rawTokens = append(rawTokens, toks[0][1:])
 			}
-			for _, w := range toks[1:] {
-				names = append(names, strings.ToLower(w))
-			}
+			rawTokens = append(rawTokens, toks[1:]...)
 		}
-		aliases = append(aliases, names)
+		// "! hang <object$item>, up" declares "up" as optional, mirroring
+		// object optional adjectives. Expand optional subsets into pattern
+		// variants sharing this body so every backend matches ordinary
+		// literal patterns unchanged.
+		aliases = append(aliases, ExpandCommandPatternTokens(rawTokens)...)
 		i++
 	}
 

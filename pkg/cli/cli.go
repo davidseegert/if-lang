@@ -130,6 +130,14 @@ func (o *OneShotIO) SetPrompt(prompt string)       {}
 func (o *OneShotIO) SetChoices(options []engine.ChoiceOption) {
 }
 
+// usePersistentActiveState reports whether the active session state file
+// (_current.if or a named session file) should be stored on disk rather than
+// kept in RAM. Debug mode and persistent session commands opt into disk mode;
+// ordinary production play keeps active state in memory.
+func usePersistentActiveState(debug, cmdSet bool, session string, reset bool) bool {
+	return debug || cmdSet || session != "" || reset
+}
+
 func Run(args []string) {
 	flags := flag.NewFlagSet("cli", flag.ExitOnError)
 	lang := flags.String("lang", "EN", "Language setting for the game.")
@@ -171,6 +179,12 @@ func Run(args []string) {
 			log.Fatalf("Invalid --tags value %q (use true or false)", tagsOverride)
 		}
 	}
+
+	// Active session state (_current.if / session file) stays on disk in debug
+	// mode and for persistent session commands. Normal play keeps only the
+	// active state in RAM; explicit save/load slots still persist via the
+	// backing storage.
+	persistentActiveState := usePersistentActiveState(debug, cmdSet, *sessionFlag, *resetFlag)
 
 	if cmdSet || *sessionFlag != "" {
 		e, err := engine.NewEngine(&OneShotIO{}, *gameDir, false, false, nil)
@@ -214,6 +228,9 @@ func Run(args []string) {
 	e, err := engine.NewEngine(stdIO, *gameDir, false, false, nil)
 	if err != nil {
 		log.Fatalf("Initialization failed: %v", err)
+	}
+	if !persistentActiveState {
+		e.UseEphemeralCurrentState()
 	}
 	if tagsOverride != "" {
 		e.OverrideConfig("_tags", tagsOverride)
