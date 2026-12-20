@@ -468,8 +468,10 @@ func (e *Engine) parseChoiceBlockLines(lines []string, startIndex int, choiceInd
 			savedSignal := e.flowSignal
 			e.Stack = []string{}
 			e.flowSignal = flowNone
-			e.interpretScriptLine(opt.condTokens)
-			vis := e.stackPopBoolean()
+			vis := false
+			if e.interpretScriptLine(opt.condTokens) {
+				vis = e.stackPopBoolean()
+			}
 			e.Stack = savedStack
 			e.flowSignal = savedSignal
 			if !vis {

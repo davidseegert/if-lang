@@ -83,6 +83,7 @@ const (
 	loopMaxDepth = 16
 	loopPoolCap  = 128
 	ovfCap       = 16
+	frameCap     = 64
 )
 
 // Global variable indices (G0..G239)
@@ -137,6 +138,7 @@ const (
 	gBestRmCmd      = 47
 	gStackBase      = 48
 	gParamSP        = 49
+	gFrameDepth     = 50
 )
 
 type varScopeSpec struct {
@@ -1723,11 +1725,13 @@ func (c *compiler) compileGuards(roomID, objNameID uint16, guards []ir.GuardBran
 	failLbl := rb.NewLabel("gfail")
 	for _, g := range guards {
 		for _, pf := range g.PriorFalse {
+			rb.Store(GlobalVar(gSP), Var(GlobalVar(gStackBase)))
 			c.emitScriptTokens(rb, roomID, objNameID, pf)
 			rb.Call1S(SymPacked("rt_pop_bool"), LocalVar(0))
 			rb.Jz(Var(LocalVar(0)), false, failLbl) // if true -> fail
 		}
 		if g.Cond != nil {
+			rb.Store(GlobalVar(gSP), Var(GlobalVar(gStackBase)))
 			c.emitScriptTokens(rb, roomID, objNameID, g.Cond)
 			rb.Call1S(SymPacked("rt_pop_bool"), LocalVar(0))
 			rb.Jz(Var(LocalVar(0)), true, failLbl) // if false -> fail
@@ -1884,6 +1888,7 @@ func (c *compiler) emitIfChain(rb *RoutineBuilder, roomID, objNameID uint16, ic 
 			break
 		}
 		nextLbl := rb.NewLabel("ifnext")
+		rb.Store(GlobalVar(gSP), Var(GlobalVar(gStackBase)))
 		c.emitScriptTokens(rb, roomID, objNameID, br.CondTokens)
 		rb.Call1S(SymPacked("rt_pop_bool"), LocalVar(0))
 		rb.Jz(Var(LocalVar(0)), true, nextLbl)
@@ -1925,6 +1930,7 @@ func (c *compiler) emitWhile(rb *RoutineBuilder, roomID, objNameID uint16, wn ir
 	endLbl := rb.NewLabel("wend")
 	c.loopStack = append(c.loopStack, &zLoopCtx{isIter: false, contLbl: topLbl, breakLbl: endLbl})
 	rb.Label(topLbl)
+	rb.Store(GlobalVar(gSP), Var(GlobalVar(gStackBase)))
 	c.emitScriptTokens(rb, roomID, objNameID, wn.CondTokens)
 	rb.Call1S(SymPacked("rt_pop_bool"), LocalVar(0))
 	rb.Jz(Var(LocalVar(0)), true, endLbl)
@@ -1936,6 +1942,7 @@ func (c *compiler) emitWhile(rb *RoutineBuilder, roomID, objNameID uint16, wn ir
 
 func (c *compiler) emitIterLoop(rb *RoutineBuilder, roomID, objNameID uint16, ln ir.IterLoopNode) {
 	vID := c.internVarName(ln.VarName)
+	rb.Store(GlobalVar(gSP), Var(GlobalVar(gStackBase)))
 	c.emitScriptTokens(rb, roomID, objNameID, ln.ExprTokens)
 	rb.CallS(SymPacked("rt_loop_enter"), LocalVar(0), Imm(int(vID)))
 	endLbl := rb.NewLabel("lend")
@@ -1994,12 +2001,24 @@ func (c *compiler) emitChoiceNode(rb *RoutineBuilder, roomID, objNameID uint16, 
 }
 
 func (c *compiler) emitScriptTokens(rb *RoutineBuilder, roomID, objNameID uint16, tokens []string) {
+	blockDepth := 0
 	for i := len(tokens) - 1; i >= 0; i-- {
-		c.emitScriptWord(rb, roomID, objNameID, tokens[i])
+		word := tokens[i]
+		if word == ")" {
+			rb.CallN(SymPacked("rt_block_open"))
+			blockDepth++
+			continue
+		}
+		if word == "(" {
+			rb.CallN(SymPacked("rt_block_close"))
+			blockDepth--
+			continue
+		}
+		c.emitScriptWord(rb, roomID, objNameID, word, blockDepth)
 	}
 }
 
-func (c *compiler) emitScriptWord(rb *RoutineBuilder, roomID, objNameID uint16, word string) {
+func (c *compiler) emitScriptWord(rb *RoutineBuilder, roomID, objNameID uint16, word string, blockDepth int) {
 	// 1. Range operator: a..b
 	if strings.Contains(word, "..") {
 		parts := strings.Split(word, "..")
@@ -2043,6 +2062,9 @@ func (c *compiler) emitScriptWord(rb *RoutineBuilder, roomID, objNameID uint16, 
 	case "stack_clear":
 		rb.Store(GlobalVar(gSP), Var(GlobalVar(gStackBase)))
 	case "break":
+		if blockDepth > 0 {
+			rb.CallN(SymPacked("rt_block_unwind"), Imm(blockDepth))
+		}
 		if len(c.loopStack) > 0 {
 			top := c.loopStack[len(c.loopStack)-1]
 			if top.isIter {
@@ -2054,6 +2076,9 @@ func (c *compiler) emitScriptWord(rb *RoutineBuilder, roomID, objNameID uint16, 
 			rb.RTrue()
 		}
 	case "continue":
+		if blockDepth > 0 {
+			rb.CallN(SymPacked("rt_block_unwind"), Imm(blockDepth))
+		}
 		if len(c.loopStack) > 0 {
 			top := c.loopStack[len(c.loopStack)-1]
 			rb.Jump(top.contLbl)
@@ -2062,6 +2087,9 @@ func (c *compiler) emitScriptWord(rb *RoutineBuilder, roomID, objNameID uint16, 
 			rb.RTrue()
 		}
 	case "return":
+		if blockDepth > 0 {
+			rb.CallN(SymPacked("rt_block_unwind"), Imm(blockDepth))
+		}
 		rb.Store(GlobalVar(gFlowSig), Imm(3))
 		rb.CallN(SymPacked("rt_unwind_loops"), Var(LocalVar(4)))
 		rb.RTrue()

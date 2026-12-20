@@ -77,7 +77,7 @@ func (e *Engine) RegisterWords() {
 
 		// Verify target room exists before running _exit
 		roomPath := e.roomNameToRoomPath(roomRef)
-		_, err := e.ReadGameFile(roomPath)
+		_, err := e.readRoomFile(roomPath, isMainRoomRef(roomRef))
 		if err != nil {
 			e.i18nError(ErrorRoomDoesNotExist, roomPath)
 			return
@@ -750,7 +750,7 @@ func (e *Engine) RegisterWords() {
 		if strings.HasPrefix(target, "#") && !strings.Contains(target, "@") {
 			if !strings.EqualFold(target, "#_hidden") {
 				roomPath := e.roomNameToRoomPath(target)
-				if _, err := e.ReadGameFile(roomPath); err != nil {
+				if _, err := e.readRoomFile(roomPath, isMainRoomRef(target)); err != nil {
 					e.i18nError(ErrorRoomDoesNotExist, target)
 					return
 				}

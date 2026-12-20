@@ -22,10 +22,10 @@ All game assets are stored within the `data/` folder (or a custom game directory
 | `!`  | Command definition (e.g. `! north` or `! buy <number$amount> <word$item>`) |
 | `:`  | Script command line (clears the Forth stack prior to execution) |
 | `;`  | Script command line (preserves caller stack; used in custom words) |
-| `?`  | Conditional "if" block (executes indented lines if stack result is true) |
-| `~`  | Conditional "else" (bare `~`) or "elseif" (`~ <condition>`) |
-| `%`  | While loop (repeats indented block while condition is true) |
-| `%var` | Iterator loop (e.g. `%i 1..3` or `%fruit apple banana`) |
+| `?`  | Conditional "if" block (condition evaluated on a fresh stack; executes indented lines if true) |
+| `~`  | Conditional "else" (bare `~`) or "elseif" (`~ <condition>`, evaluated on a fresh stack) |
+| `%`  | While loop (condition evaluated on a fresh stack each check; repeats indented block while true) |
+| `%var` | Iterator loop (values evaluated on a fresh stack, e.g. `%i 1..3` or `%fruit apple banana`) |
 | `>`  | Multiple-choice input prompt |
 | `$`  | Persistent variable (`$var` — bubbles up local object (+ `< parent` chain, ending at implicit `_object` when defined) → room → global object (+ parents) → global; copy-on-write on inherited `set` writes) |
 | `$$` | Explicit global variable reference (bypasses local room/object shadowing) |
@@ -82,6 +82,24 @@ Tags are engine output events embedded in story text or placed standalone; each 
 
 ## 4. Scripting & Forth Stack Words
 Script lines (`:` and `;`) execute tokens from **right to left** using a stack-based model.
+
+All condition and loop directives (`?`, `~ <condition>`, `%`, `%var`) clear the stack **before** evaluating their condition/value expression, then pop the resulting boolean (or iterator values). Use `&`/`$` variables—not leftover stack values—to carry state between lines. `;` is the only line type that preserves values across lines (used for multi-line stack scripting inside `^` words).
+
+### Own-Stack Expression Blocks `( ... )`
+Wrap part of a script expression in `( ... )` to evaluate it on its own fresh stack and then splice its leftover results onto the parent stack. This groups sub-expressions without exposing intermediate values to surrounding words:
+
+```if
+: print + (+ 1 1) (+ 7 4)          ' prints 13
+: print + (dup 5)                 ' prints 10 (block leaves two 5s)
+: print str_concat ("a(b)") "!"   ' prints a(b)! (quoted parens stay literal)
+```
+
+* Blocks may be nested arbitrarily (`(+ (+ 1 2) (+ 3 4))`); empty `()` is a no-op.
+* Multiple leftover values are all appended to the parent stack; `stack_clear`, `stack_size`, `and_all`, etc. inside a block act only on that block's own frame.
+* Tokens still evaluate right-to-left. Internally the source `)` starts the frame and the source `(` ends it.
+* Blocks are single-line and script-expression-only: valid in `:`/`;` lines, `?`/`~` conditions, `%`/`%var` expressions, choice-option conditions, and `EXPECT` test conditions—not in prose, raw `|` lines, or command/object headers. Parentheses inside quoted strings are literal.
+* Unmatched `(` / `)` is an error (reported with the offending token's source position) and the line does not execute.
+* If `return`, `break`, `continue`, or `yield` exits while block frames are open, those unfinished frames are unwound and their values discarded, restoring the enclosing frame. To return an expression result, close the block before `return`, e.g. `: return (+ 1 1)`.
 
 ### Game Control
 | Word | Description | Stack Effect |
@@ -252,7 +270,7 @@ When `$ _name` is unset or empty, the engine falls back to the humanized canonic
 Define reusable words in `data/words.if`, `data/words/*.if`, inside rooms, or inside `@ objects` (inherited via `< parent` and the implicit `_object` fallback).
 
 * **Input Variables & Variadic `...`:** Declare fixed stack inputs right on the `^` header using `&var` (any type) or `<type&var>` (`number`, `integer`/`int`, `float`, `string`/`text`, `boolean`/`bool`, `room`, `object`, `word`). Inputs are popped from the caller's stack left-to-right (matching right-to-left call syntax), validated at runtime, and automatically saved/restored around the call.
-  Append `...` as the last token on the `^` header (`^ sum ...` or `^ weighted_sum <number&factor> ...`) to move all remaining items (0 or more) from the caller's current stack frame into the word's stack (variable refs in that slice are resolved in the caller's context before binding any leading `&` variables). Inside a variadic word, start lines that consume those items with `;` (`:` clears the frame), and compare `stack_size` with `% < 0 stack_size` because right-to-left RPN pushes literals to the right of `stack_size` first.
+  Append `...` as the last token on the `^` header (`^ count_args ...` or `^ boost &x ...`) to move all remaining items (0 or more) from the caller's current stack frame into the word's stack (variable refs in that slice are resolved in the caller's context before binding any leading `&` variables). Start lines that operate on those items with `;` (`:` clears the frame). Because `?`, `~`, `%`, and `%var` clear the stack before evaluating their expressions, they cannot inspect the received `...` items—use `;` lines for direct stack operations and store any state you need in `&` variables.
   ```if
   ^ heal &amount
       : set $hp + $hp &amount
@@ -260,13 +278,12 @@ Define reusable words in `data/words.if`, `data/words/*.if`, inside rooms, or in
   ^ sub_pair <number&a> <number&b>
       : - &a &b
 
-  ^ sum ...
-      & total 0
-      % < 0 stack_size
-          ; set &total + &total
-      : &total
+  ^ count_args ...
+      & cnt 0
+      ; set &cnt stack_size
+      : &cnt
   ```
-* **Isolated Per-Word Stack:** Each fixed-arity custom word runs with its own isolated stack. Inside the word, `:` clears only that word's stack (down to the caller's base for variadic words) and `;` preserves it across lines (e.g. for multi-value returns). When the word finishes (or hits `return`), any items left on its stack remain for/are appended onto the caller's stack.
+* **Isolated Per-Word Stack:** Each fixed-arity custom word runs with its own isolated stack. Inside the word, `:` clears only that word's stack (down to the caller's base for variadic words) and `;` preserves it across lines (e.g. for multi-value returns). `?`, `~`, `%`, and `%var` also clear the current word stack before evaluating their expression. When the word finishes (or hits `return`), any items left on its stack remain for/are appended onto the caller's stack.
 
 ### Callbacks
 Define optional engine-only lifecycle hooks in `data/words.if` or `data/words/*.if` using `^ _<hook_name>` (no input variables) to run logic at specific engine cycles:

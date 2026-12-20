@@ -363,8 +363,10 @@ func (e *Engine) loadFileAbstractionInternal(fileContent string, roomName string
 
 				// Clear stack and evaluate the condition
 				e.clearStack()
-				e.interpretScriptLine(words[1:])
-				result := e.stackPopBoolean()
+				result := false
+				if e.interpretScriptLine(words[1:]) {
+					result = e.stackPopBoolean()
+				}
 
 				// Pop parse context
 				if filePath != "" {

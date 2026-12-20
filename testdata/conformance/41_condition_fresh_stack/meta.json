@@ -1,0 +1,10 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "IF_FRESH:yes",
+    "ELSEIF_FRESH:yes",
+    "LOOP_FRESH: 1",
+    "ITER_FRESH: 2",
+    "123"
+  ]
+}

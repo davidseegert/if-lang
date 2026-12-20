@@ -1,0 +1,5 @@
+^ ret_in_block
+    : (return 99) 7
+
+^ triple &x
+    : * 3 &x

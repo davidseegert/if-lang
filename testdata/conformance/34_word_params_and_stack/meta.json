@@ -17,14 +17,11 @@
     "MULTI: 0",
     "141",
     "FRAME_SZ: 0",
-    "VSUM: 10",
-    "WSUM: 90",
-    "WSUM0: 0",
     "MHEAD: cnt:15",
     "CNT0: 0",
     "CNT3: 3",
     "SHAD: 1009",
     "OUTER_A2: 999",
-    "VNEST: 21"
+    "VNEST: 6"
   ]
 }

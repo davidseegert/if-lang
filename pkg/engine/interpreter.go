@@ -394,11 +394,13 @@ func (e *Engine) interpretLine(line string, lineIndent int, lastIfIndent int, la
 		e.interpretScriptLine(tokens[1:])
 	case '?':
 		isIf = true
-		e.interpretScriptLine(tokens[1:])
-		returnValue := e.stackPopBoolean()
-		if returnValue {
-			extendIndentation = true
-			ifExecuted = true
+		e.clearStack()
+		if e.interpretScriptLine(tokens[1:]) {
+			returnValue := e.stackPopBoolean()
+			if returnValue {
+				extendIndentation = true
+				ifExecuted = true
+			}
 		}
 	case '%':
 		isLoop = true
@@ -406,10 +408,12 @@ func (e *Engine) interpretLine(line string, lineIndent int, lastIfIndent int, la
 		if tokenVal == "%" {
 			// Conditional Loop
 			loopType = LoopTypeConditional
-			e.interpretScriptLine(tokens[1:])
-			returnValue := e.stackPopBoolean()
-			if returnValue {
-				extendIndentation = true
+			e.clearStack()
+			if e.interpretScriptLine(tokens[1:]) {
+				returnValue := e.stackPopBoolean()
+				if returnValue {
+					extendIndentation = true
+				}
 			}
 		} else if len(tokenVal) > 1 {
 			// Iterator Loop: %varName
@@ -417,7 +421,8 @@ func (e *Engine) interpretLine(line string, lineIndent int, lastIfIndent int, la
 			varName := tokenVal[1:] // Remove %
 
 			// Execute rest of line to get values
-			e.interpretScriptLine(tokens[1:])
+			e.clearStack()
+			_ = e.interpretScriptLine(tokens[1:])
 
 			// Pop ALL values from stack into slice
 			values := []string{}
@@ -453,11 +458,13 @@ func (e *Engine) interpretLine(line string, lineIndent int, lastIfIndent int, la
 			// Check if this is a conditional elseif (has words after ~) or final else (bare ~)
 			if len(tokens) > 1 {
 				// Elseif with condition - evaluate the condition
-				e.interpretScriptLine(tokens[1:])
-				returnValue := e.stackPopBoolean()
-				if returnValue {
-					extendIndentation = true
-					ifExecuted = true
+				e.clearStack()
+				if e.interpretScriptLine(tokens[1:]) {
+					returnValue := e.stackPopBoolean()
+					if returnValue {
+						extendIndentation = true
+						ifExecuted = true
+					}
 				}
 			} else {
 				// Bare ~ - always execute (final else)

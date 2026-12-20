@@ -1,0 +1,22 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "R1: 13",
+    "R2: 10",
+    "R3: 10",
+    "R4: a(b)!",
+    "R5: 20",
+    "R6: 7",
+    "R7: 12",
+    "R8: 7",
+    "COND_BLOCK_OK",
+    "LOOP_BLOCK: 2",
+    "IT: 1",
+    "IT: 2",
+    "IT: 3",
+    "BEFORE_BREAK: 1",
+    "BEFORE_BREAK: 2",
+    "BREAK_STK: 0",
+    "AFTER_BREAK"
+  ]
+}

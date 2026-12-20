@@ -96,6 +96,7 @@ func (c *compiler) renderC() string {
 #define STACK_CAP 256
 #define LOOP_MAX_DEPTH 16
 #define LOOP_POOL_CAP 256
+#define FRAME_CAP 64
 #define DYNSTR_SLOTS 128
 #define DYNSTR_STRIDE 512
 #define OVF_CAP 64
@@ -224,6 +225,9 @@ int rt_loop_enter(int var_name_id);
 int rt_loop_next(void);
 void rt_loop_pop_one(void);
 void rt_unwind_loops(int target_depth);
+void rt_block_open(void);
+void rt_block_close(void);
+void rt_block_unwind(int n);
 void rt_run_choice(const char *prompt, int nopts, const IfChoiceOpt *opts);
 void rt_word_goto(void);
 void rt_word_look(void);
@@ -416,6 +420,8 @@ static int loop_val_idx[LOOP_MAX_DEPTH];
 static IfVal loop_pool[LOOP_POOL_CAP];
 static int g_loop_depth = 0;
 static int g_loop_pool_top = 0;
+static int g_frame_bases[FRAME_CAP];
+static int g_frame_depth = 0;
 
 static int obj_amount[%d];
 static int obj_loc[%d];
@@ -939,7 +945,7 @@ static int g_ovf_count = 0;
 	out.WriteString("void rt_init_state(void) {\n")
 	out.WriteString("    int i;\n")
 	out.WriteString("    g_sp = 0;\n    g_stack_base = 0;\n    g_param_sp = 0;\n    g_cur_room = START_ROOM_ID;\n    g_ctx_room = 0;\n    g_ctx_obj = 0;\n    g_focus_obj = -1;\n    g_ambig_count = 0;\n    g_quit = 0;\n    g_reset_req = 0;\n    g_flow_sig = 0;\n    g_last_input[0] = '\\0';\n    (void)MSG_FN_MUD_DISABLED;\n")
-	out.WriteString("    g_loop_depth = 0;\n    g_loop_pool_top = 0;\n    g_ovf_count = 0;\n")
+	out.WriteString("    g_loop_depth = 0;\n    g_loop_pool_top = 0;\n    g_frame_depth = 0;\n    g_ovf_count = 0;\n")
 	out.WriteString(fmt.Sprintf("    for (i = 0; i < %d; i++) { persist_vars[i] = make_val(TY_UNSET, 0, 0, NULL); persist_init_vars[i] = make_val(TY_UNSET, 0, 0, NULL); }\n", numPersist))
 	for i, init := range c.persistInit {
 		if init.ty != tyUnset {
@@ -3341,6 +3347,31 @@ void rt_unwind_loops(int target_depth) {
     }
 }
 
+void rt_block_open(void) {
+    if (g_frame_depth >= FRAME_CAP) {
+        printf("ERROR: Block nesting too deep.\n");
+        return;
+    }
+    g_frame_bases[g_frame_depth++] = g_stack_base;
+    g_stack_base = g_sp;
+}
+
+void rt_block_close(void) {
+    if (g_frame_depth <= 0) {
+        printf("ERROR: Unmatched block delimiter.\n");
+        return;
+    }
+    g_stack_base = g_frame_bases[--g_frame_depth];
+}
+
+void rt_block_unwind(int n) {
+    while (n > 0 && g_frame_depth > 0) {
+        g_sp = g_stack_base;
+        g_stack_base = g_frame_bases[--g_frame_depth];
+        n--;
+    }
+}
+
 int rt_loop_next(void) {
     int d = g_loop_depth - 1;
     loop_val_idx[d]++;
@@ -5045,6 +5076,7 @@ func cMainBody(cbs map[string]string, withStatus bool) string {
         g_sp = 0;
         g_stack_base = 0;
         g_param_sp = 0;
+        g_frame_depth = 0;
     }
 }
 

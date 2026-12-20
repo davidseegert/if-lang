@@ -455,6 +455,48 @@ OtherVals: $g_flag / $$g_flag / $g_shadow / $$g_shadow
 	}
 }
 
+func TestConditionsEvaluateOnFreshStack(t *testing.T) {
+	e, mockIO := setupTempGame(t, map[string]string{
+		"rooms/_main.if": `Main
+! run
+    : 99
+    ? = 0 stack_size
+        IF_FRESH
+    : 77
+    ? = 1 2 5
+        BAD_BRANCH
+    ~ = 0 stack_size
+        ELSEIF_FRESH
+    & n 0
+    : 55
+    % and < &n 1 = 0 stack_size
+        : set &n + &n 1
+    LOOP: &n
+    & cnt 0
+    : 44
+    %item 1..2
+        : set &cnt + &cnt 1
+    ITER: &cnt
+    : 123
+    ; print
+`,
+	})
+	e.initNewGame()
+	room, _ := e.loadRoomAbstraction("#_main", true)
+
+	mockIO.Output = nil
+	e.parseInputAbstraction("run", room)
+	out := strings.Join(mockIO.Output, "")
+	for _, want := range []string{"IF_FRESH", "ELSEIF_FRESH", "LOOP: 1", "ITER: 2", "123"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected %q in output, got: %q", want, out)
+		}
+	}
+	if strings.Contains(out, "BAD_BRANCH") {
+		t.Errorf("false branch should not run, got: %q", out)
+	}
+}
+
 func TestInlineProtocolSpacing(t *testing.T) {
 	e, mockIO := setupTempGame(t, map[string]string{
 		"rooms/_main.if": "<# b #>Hello World<# /b #>\n",

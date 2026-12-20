@@ -2420,6 +2420,7 @@ func (c *compiler) emitRtMain() {
 		rb.Store(GlobalVar(gSP), Imm(0))
 		rb.Store(GlobalVar(gStackBase), Imm(0))
 		rb.Store(GlobalVar(gParamSP), Imm(0))
+		rb.Store(GlobalVar(gFrameDepth), Imm(0))
 		rb.Jump(loopTop)
 
 		rb.Label(loopEnd)

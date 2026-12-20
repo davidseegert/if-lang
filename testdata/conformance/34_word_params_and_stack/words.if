@@ -34,14 +34,6 @@
     ; 99
 ^ check_stack
     : stack_size
-^ sum ...
-    & total 0
-    % < 0 stack_size
-        ; set &total + &total
-    : &total
-^ weighted_sum <number&factor> ...
-    ; sum
-    ; * &factor
 ^ multi_head &tag <integer&mult> ...
     & cnt 0
     ; set &cnt stack_size
@@ -54,4 +46,4 @@
 ^ shadow_rest &a ...
     ; + &a
 ^ inner_v_caller &n
-    : sum &n 1 2
+    : + &n count_all 1 2

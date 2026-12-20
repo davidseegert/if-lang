@@ -258,14 +258,6 @@ $ score 0
 	: call &v 4
 ^ double &n
 	: * 2 &n
-^ sum ...
-	& total 0
-	% < 0 stack_size
-		; set &total + &total
-	: &total
-^ weighted_sum <number&factor> ...
-	; sum
-	; * &factor
 ^ multi_head &tag <integer&mult> ...
 	& cnt 0
 	; set &cnt stack_size
@@ -278,7 +270,7 @@ $ score 0
 ^ shadow_rest &a ...
 	; + &a
 ^ inner_v_caller &n
-	: sum &n 1 2
+	: + &n count_all 1 2
 `,
 		"rooms/_main.if": `MainHall
 @ brass_key
@@ -316,12 +308,6 @@ $ score 0
 	: print typed_word ~double
 ! run_variadic
 	& a 100
-	: print sum 1 2 3 4
-	| 
-	: print weighted_sum 10 2 3 4
-	| 
-	: print weighted_sum 10
-	| 
 	: print multi_head "cnt:" 5 1 2 3
 	| 
 	: print count_all
@@ -332,12 +318,10 @@ $ score 0
 	| 
 	: print &a
 	| 
-	: print * inner_v_caller 4 3
+	: print inner_v_caller 4
 ! run_errors
 	: sub_pair 1
-	: weighted_sum
 	: multi_head "tag"
-	: weighted_sum "bad" 1 2
 	: typed_int 1.5
 	: typed_int "abc"
 	: typed_bool 1
@@ -367,15 +351,15 @@ $ score 0
 	if !strings.Contains(errOut, "ErrorStackEmpty") {
 		t.Errorf("expected ErrorStackEmpty for underflow, got:\n%s", errOut)
 	}
-	if strings.Count(errOut, "ErrorTypeMismatch") < 7 {
-		t.Errorf("expected 7 ErrorTypeMismatch errors, got:\n%s", errOut)
+	if strings.Count(errOut, "ErrorTypeMismatch") < 6 {
+		t.Errorf("expected 6 ErrorTypeMismatch errors, got:\n%s", errOut)
 	}
 
 	mockIO.Output = nil
 	e.RunTurn("run_variadic")
 	vLines := strings.Fields(strings.Join(mockIO.Output, ""))
 	vJoined := strings.Join(vLines, "|")
-	vWant := "10|90|0|cnt:15|0|3|110|100|21"
+	vWant := "cnt:15|0|3|110|100|6"
 	if vJoined != vWant {
 		t.Errorf("run_variadic got %q, want %q\nraw:\n%s", vJoined, vWant, strings.Join(mockIO.Output, ""))
 	}

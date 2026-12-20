@@ -391,7 +391,7 @@ func (e *Engine) initNewGame() {
 	e.deleteKeyValue(e.getCurrentFilePath(), "$_focus")
 
 	startPath := filepath.Join(e.getRoomsPath(), startFile)
-	data, err := e.ReadGameFile(startPath)
+	data, err := e.readRoomFile(startPath, isMainRoomRef(startRoom))
 	if err != nil {
 		e.i18nError(ErrorReadingFile, err)
 		e.Running = false

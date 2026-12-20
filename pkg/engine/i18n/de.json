@@ -24,5 +24,6 @@
     "ErrorInvalidWordRef": "FEHLER: Ungültige Wort-Referenz '%v'.",
     "ErrorDivisionByZero": "FEHLER: Division durch Null.",
     "ErrorStackEmpty": "FEHLER: Stack ist leer.",
+    "ErrorUnmatchedParen": "FEHLER: Nicht zugeordnete Klammer '%v'.",
     "ErrorInfiniteRecursion": "FEHLER: Unendliche Rekursion beim Laden von Raum [%v] entdeckt."
 }

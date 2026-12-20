@@ -100,6 +100,9 @@ const (
 	opCallDispatch  = 22
 	opCallBubble    = 23
 	opPushBubbleRef = 24
+	opBlockOpen     = 25
+	opBlockClose    = 26
+	opBlockUnwind   = 27
 )
 
 type varScopeSpec struct {
@@ -1352,10 +1355,12 @@ func (c *compiler) compileGuards(roomID, objNameID int, guards []ir.GuardBranch)
 	b := &fnBuilder{c: c, ins: [][]any{}}
 	for _, g := range guards {
 		for _, pf := range g.PriorFalse {
+			b.emit(opClearStack)
 			b.emitTokens(roomID, objNameID, pf)
 			b.emit(opGuardNot)
 		}
 		if g.Cond != nil {
+			b.emit(opClearStack)
 			b.emitTokens(roomID, objNameID, g.Cond)
 			b.emit(opGuardReq)
 		}
@@ -1439,6 +1444,7 @@ func (b *fnBuilder) emitNodes(roomID, objNameID int, nodes []ir.Node) {
 					b.emitNodes(roomID, objNameID, br.Body)
 					break
 				}
+				b.emit(opClearStack)
 				b.emitTokens(roomID, objNameID, br.CondTokens)
 				jzIdx := b.emit(opJz, -1)
 				b.emitNodes(roomID, objNameID, br.Body)
@@ -1456,6 +1462,7 @@ func (b *fnBuilder) emitNodes(roomID, objNameID int, nodes []ir.Node) {
 			topPC := len(b.ins)
 			ctx := &loopCtx{isIter: false, contPC: topPC}
 			b.loopStack = append(b.loopStack, ctx)
+			b.emit(opClearStack)
 			b.emitTokens(roomID, objNameID, x.CondTokens)
 			jzIdx := b.emit(opJz, -1)
 			b.emitNodes(roomID, objNameID, x.Body)
@@ -1469,6 +1476,7 @@ func (b *fnBuilder) emitNodes(roomID, objNameID int, nodes []ir.Node) {
 
 		case ir.IterLoopNode:
 			vID := b.c.internVarName(x.VarName)
+			b.emit(opClearStack)
 			b.emitTokens(roomID, objNameID, x.ExprTokens)
 			enterIdx := b.emit(opIterEnter, vID, -1)
 			topPC := len(b.ins)
@@ -1558,12 +1566,24 @@ func (b *fnBuilder) emitNodes(roomID, objNameID int, nodes []ir.Node) {
 }
 
 func (b *fnBuilder) emitTokens(roomID, objNameID int, tokens []string) {
+	blockDepth := 0
 	for i := len(tokens) - 1; i >= 0; i-- {
-		b.emitWord(roomID, objNameID, tokens[i])
+		word := tokens[i]
+		if word == ")" {
+			b.emit(opBlockOpen)
+			blockDepth++
+			continue
+		}
+		if word == "(" {
+			b.emit(opBlockClose)
+			blockDepth--
+			continue
+		}
+		b.emitWord(roomID, objNameID, word, blockDepth)
 	}
 }
 
-func (b *fnBuilder) emitWord(roomID, objNameID int, word string) {
+func (b *fnBuilder) emitWord(roomID, objNameID int, word string, blockDepth int) {
 	if strings.Contains(word, "..") {
 		parts := strings.Split(word, "..")
 		if len(parts) == 2 {
@@ -1600,6 +1620,9 @@ func (b *fnBuilder) emitWord(roomID, objNameID int, word string) {
 	case "stack_clear":
 		b.emit(opClearStack)
 	case "break":
+		if blockDepth > 0 {
+			b.emit(opBlockUnwind, blockDepth)
+		}
 		if len(b.loopStack) > 0 {
 			top := b.loopStack[len(b.loopStack)-1]
 			if top.isIter {
@@ -1611,6 +1634,9 @@ func (b *fnBuilder) emitWord(roomID, objNameID int, word string) {
 			b.emit(opFlow, 1)
 		}
 	case "continue":
+		if blockDepth > 0 {
+			b.emit(opBlockUnwind, blockDepth)
+		}
 		if len(b.loopStack) > 0 {
 			top := b.loopStack[len(b.loopStack)-1]
 			if top.isIter {
@@ -1623,6 +1649,9 @@ func (b *fnBuilder) emitWord(roomID, objNameID int, word string) {
 			b.emit(opFlow, 2)
 		}
 	case "return":
+		if blockDepth > 0 {
+			b.emit(opBlockUnwind, blockDepth)
+		}
 		b.emit(opFlow, 3)
 	case "goto", "look", "reset", "quit", "save", "load",
 		"stack", "stack_size", "dup", "drop", "swap", "over", "print",

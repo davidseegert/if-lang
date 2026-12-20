@@ -1225,10 +1225,12 @@ func (c *compiler) compileGuards(roomID, objNameID int, guards []ir.GuardBranch)
 	b.WriteString("int " + sym + "(void) {\n")
 	for _, g := range guards {
 		for _, pf := range g.PriorFalse {
+			b.WriteString("    g_sp = g_stack_base;\n")
 			c.emitTokens(&b, "    ", roomID, objNameID, pf)
 			b.WriteString("    if (rt_pop_bool()) { return 0; }\n")
 		}
 		if g.Cond != nil {
+			b.WriteString("    g_sp = g_stack_base;\n")
 			c.emitTokens(&b, "    ", roomID, objNameID, g.Cond)
 			b.WriteString("    if (!rt_pop_bool()) { return 0; }\n")
 		}
@@ -1326,11 +1328,13 @@ func (c *compiler) emitNodes(b *strings.Builder, indent string, roomID, objNameI
 					break
 				}
 				if idx == 0 {
+					b.WriteString(indent + "g_sp = g_stack_base;\n")
 					c.emitTokens(b, indent, roomID, objNameID, br.CondTokens)
 					b.WriteString(indent + "if (rt_pop_bool()) {\n")
 					c.emitNodes(b, indent+"    ", roomID, objNameID, br.Body)
 				} else {
 					b.WriteString(indent + "} else {\n")
+					b.WriteString(indent + "    g_sp = g_stack_base;\n")
 					c.emitTokens(b, indent+"    ", roomID, objNameID, br.CondTokens)
 					b.WriteString(indent + "    if (rt_pop_bool()) {\n")
 					c.emitNodes(b, indent+"        ", roomID, objNameID, br.Body)
@@ -1355,6 +1359,7 @@ func (c *compiler) emitNodes(b *strings.Builder, indent string, roomID, objNameI
 			ctx := &cLoopCtx{isIter: false, contLbl: topLbl, breakLbl: endLbl}
 			c.loopStack = append(c.loopStack, ctx)
 			b.WriteString(indent + topLbl + ": ;\n")
+			b.WriteString(indent + "g_sp = g_stack_base;\n")
 			c.emitTokens(b, indent, roomID, objNameID, x.CondTokens)
 			b.WriteString(indent + "if (rt_pop_bool()) {\n")
 			c.emitNodes(b, indent+"    ", roomID, objNameID, x.Body)
@@ -1370,6 +1375,7 @@ func (c *compiler) emitNodes(b *strings.Builder, indent string, roomID, objNameI
 			contLbl := fmt.Sprintf("icont_%d", c.lblCounter)
 			endLbl := fmt.Sprintf("iend_%d", c.lblCounter)
 			vID := c.internVarName(x.VarName)
+			b.WriteString(indent + "g_sp = g_stack_base;\n")
 			c.emitTokens(b, indent, roomID, objNameID, x.ExprTokens)
 			b.WriteString(fmt.Sprintf("%sif (rt_loop_enter(%d)) {\n", indent, vID))
 			ctx := &cLoopCtx{isIter: true, contLbl: contLbl, breakLbl: endLbl}
@@ -1467,12 +1473,24 @@ func (c *compiler) emitNodes(b *strings.Builder, indent string, roomID, objNameI
 }
 
 func (c *compiler) emitTokens(b *strings.Builder, indent string, roomID, objNameID int, tokens []string) {
+	blockDepth := 0
 	for i := len(tokens) - 1; i >= 0; i-- {
-		c.emitWord(b, indent, roomID, objNameID, tokens[i])
+		word := tokens[i]
+		if word == ")" {
+			b.WriteString(indent + "rt_block_open();\n")
+			blockDepth++
+			continue
+		}
+		if word == "(" {
+			b.WriteString(indent + "rt_block_close();\n")
+			blockDepth--
+			continue
+		}
+		c.emitWord(b, indent, roomID, objNameID, word, blockDepth)
 	}
 }
 
-func (c *compiler) emitWord(b *strings.Builder, indent string, roomID, objNameID int, word string) {
+func (c *compiler) emitWord(b *strings.Builder, indent string, roomID, objNameID int, word string, blockDepth int) {
 	if strings.Contains(word, "..") {
 		parts := strings.Split(word, "..")
 		if len(parts) == 2 {
@@ -1513,6 +1531,9 @@ func (c *compiler) emitWord(b *strings.Builder, indent string, roomID, objNameID
 	case "stack_clear":
 		b.WriteString(indent + "g_sp = g_stack_base;\n")
 	case "break":
+		if blockDepth > 0 {
+			b.WriteString(fmt.Sprintf("%srt_block_unwind(%d);\n", indent, blockDepth))
+		}
 		if len(c.loopStack) > 0 {
 			top := c.loopStack[len(c.loopStack)-1]
 			top.breakUsed = true
@@ -1524,6 +1545,9 @@ func (c *compiler) emitWord(b *strings.Builder, indent string, roomID, objNameID
 			b.WriteString(indent + "g_flow_sig = 1; return;\n")
 		}
 	case "continue":
+		if blockDepth > 0 {
+			b.WriteString(fmt.Sprintf("%srt_block_unwind(%d);\n", indent, blockDepth))
+		}
 		if len(c.loopStack) > 0 {
 			top := c.loopStack[len(c.loopStack)-1]
 			top.contUsed = true
@@ -1532,6 +1556,9 @@ func (c *compiler) emitWord(b *strings.Builder, indent string, roomID, objNameID
 			b.WriteString(indent + "g_flow_sig = 2; return;\n")
 		}
 	case "return":
+		if blockDepth > 0 {
+			b.WriteString(fmt.Sprintf("%srt_block_unwind(%d);\n", indent, blockDepth))
+		}
 		b.WriteString(indent + "g_flow_sig = 3; rt_unwind_loops(entry_ld); return;\n")
 	case "call":
 		b.WriteString(indent + "rt_word_call();\n")

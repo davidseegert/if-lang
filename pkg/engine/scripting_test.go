@@ -49,6 +49,22 @@ func TestSplitQuotedString(t *testing.T) {
 		{"\"hello \\\" world\"", []Token{
 			NewToken("\"hello \\\" world\"", 1, 17),
 		}},
+		{"(\"a(b)\")", []Token{
+			NewToken("(\"a(b)\")", 1, 9),
+		}},
+		{"\"a(b)\" x", []Token{
+			NewToken("\"a(b)\"", 1, 7),
+			NewToken("x", 8, 9),
+		}},
+		{"a 'comment b", []Token{
+			NewToken("a", 1, 2),
+			NewToken("'comment", 3, 11),
+			NewToken("b", 12, 13),
+		}},
+		{"a \"unclosed quote", []Token{
+			NewToken("a", 1, 2),
+			NewToken("\"unclosed quote", 3, 18),
+		}},
 	}
 
 	for _, tt := range tests {

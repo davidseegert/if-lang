@@ -1,0 +1,44 @@
+Own Stack Room
+! run
+    R1: ..
+    : print + (+ 1 1) (+ 7 4)
+    |
+    R2: ..
+    : print + (+ 1 2) (+ 3 4)
+    |
+    R3: ..
+    : print + (dup 5)
+    |
+    R4: ..
+    : print (str_concat "a(b)" "!")
+    |
+    R5: ..
+    : print * (+ 2 3) 4
+    |
+    R6: ..
+    : print ret_in_block
+    |
+    R7: ..
+    : print (+ (5 stack_clear) 7)
+    |
+    R8: ..
+    : print (+ 1 (triple 2))
+    |
+    ? = (+ 1 1) 2
+        COND_BLOCK_OK
+    & n 0
+    % < (+ &n 0) 2
+        : set &n + &n 1
+    LOOP_BLOCK: &n
+    %i (1..3)
+        IT: $i
+    %i 1..3
+        ? = $i 3
+            : (break 99)
+        BEFORE_BREAK: $i
+    BREAK_STK: ..
+    ; print stack_size
+    |
+    AFTER_BREAK
+! quit
+    : quit

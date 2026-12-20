@@ -204,7 +204,7 @@ func (s *Server) onHover(params TextDocumentPositionParams) *Hover {
 		return nil
 	}
 	line := lines[params.Position.Line]
-	tokens := lint.TokenizeLine(line)
+	tokens := lineTokensForEditor(line)
 	if len(tokens) == 0 {
 		return nil
 	}
@@ -356,7 +356,7 @@ func (s *Server) onDefinition(params TextDocumentPositionParams) []Location {
 		return nil
 	}
 	line := lines[params.Position.Line]
-	tokens := lint.TokenizeLine(line)
+	tokens := lineTokensForEditor(line)
 	if len(tokens) == 0 {
 		return nil
 	}
@@ -574,6 +574,20 @@ func isScriptOrConditionLine(trimmed string) bool {
 	}
 	c := trimmed[0]
 	return c == ':' || c == ';' || c == '?' || c == '~' || c == '%'
+}
+
+// lineTokensForEditor tokenizes a line and splits parentheses inside script
+// expression tokens so hover/completion gap-checking sees individual words.
+func lineTokensForEditor(line string) []lint.Token {
+	tokens := lint.TokenizeLine(line)
+	if len(tokens) > 1 && isScriptOrConditionLine(strings.TrimSpace(line)) {
+		norm := lint.NormalizeScriptTokens(tokens[1:])
+		out := make([]lint.Token, 0, len(norm)+1)
+		out = append(out, tokens[0])
+		out = append(out, norm...)
+		return out
+	}
+	return tokens
 }
 
 func sortCompletionItems(items []CompletionItem) {

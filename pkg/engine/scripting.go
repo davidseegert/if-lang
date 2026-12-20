@@ -2,12 +2,11 @@ package engine
 
 import (
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
-)
 
-var tokenRegex = regexp.MustCompile(`<#.*?#>|"(?:[^"\\]|\\.)*"|[^\s]+`)
+	"github.com/davidseegert/if-lang/pkg/lex"
+)
 
 func (e *Engine) SetCommandVariables(vars map[string]string) {
 	cmdVars := make(map[string]string, len(vars))
@@ -226,20 +225,11 @@ func (e *Engine) clearStack() {
 // splitQuotedString splits a string into tokens, treating quoted strings as single tokens
 // Returns tokens with position information (1-indexed columns)
 func splitQuotedString(s string) []Token {
-	matches := tokenRegex.FindAllStringIndex(s, -1)
+	spans := lex.Scan(s, lex.Options{StopAtComment: true})
 
-	tokens := make([]Token, 0, len(matches))
-	for _, match := range matches {
-		start := match[0]
-		end := match[1]
-		value := s[start:end]
-
-		// Check for comment
-		if value == commentCharacter {
-			break
-		}
-
-		tokens = append(tokens, NewToken(value, start+1, end+1)) // +1 for 1-indexed columns
+	tokens := make([]Token, 0, len(spans))
+	for _, sp := range spans {
+		tokens = append(tokens, NewToken(s[sp.Start:sp.End], sp.Start+1, sp.End+1)) // +1 for 1-indexed columns
 	}
 
 	return tokens
@@ -256,32 +246,87 @@ func splitStringNoComment(line string) []Token {
 }
 
 func splitStringCore(line string, stopOnComment bool) []Token {
-	matches := tokenRegex.FindAllStringIndex(line, -1)
+	spans := lex.Scan(line, lex.Options{StopAtComment: stopOnComment})
 
-	tokens := make([]Token, 0, len(matches))
-	for _, match := range matches {
-		start := match[0]
-		end := match[1]
-		word := line[start:end]
-
-		// Check for comment
-		if stopOnComment && word == commentCharacter {
-			break
-		}
-
-		tokens = append(tokens, NewToken(word, start+1, end+1)) // +1 for 1-indexed
+	tokens := make([]Token, 0, len(spans))
+	for _, sp := range spans {
+		tokens = append(tokens, NewToken(line[sp.Start:sp.End], sp.Start+1, sp.End+1)) // +1 for 1-indexed
 	}
 
 	return tokens
 }
 
-func (e *Engine) interpretScriptLine(tokens []Token) {
+// normalizeScriptTokens expands '(' and ')' into standalone delimiter tokens
+// while preserving quoted strings and source positions. Tokens without parens
+// are returned unchanged.
+func normalizeScriptTokens(tokens []Token) []Token {
+	out := make([]Token, 0, len(tokens))
+	for _, tok := range tokens {
+		if !strings.ContainsAny(tok.Value, "()") {
+			out = append(out, tok)
+			continue
+		}
+		spans := lex.Scan(tok.Value, lex.Options{SplitParens: true})
+		for _, sp := range spans {
+			start := tok.StartPosition + sp.Start
+			end := tok.StartPosition + sp.End
+			out = append(out, NewToken(tok.Value[sp.Start:sp.End], start, end))
+		}
+	}
+	return out
+}
+
+// validateScriptParens verifies balanced parentheses before executing a script
+// line. On failure it reports an error at the offending token and returns false.
+func (e *Engine) validateScriptParens(tokens []Token) bool {
+	values := make([]string, len(tokens))
+	for i, tok := range tokens {
+		values[i] = tok.Value
+	}
+	if bad := lex.ValidateParens(values); bad != nil {
+		tok := tokens[bad.Index]
+		e.setParseFileToken(tok)
+		e.i18nError(ErrorUnmatchedParen, tok.Value)
+		return false
+	}
+	return true
+}
+
+func (e *Engine) interpretScriptLine(tokens []Token) bool {
+	tokens = normalizeScriptTokens(tokens)
+	if !e.validateScriptParens(tokens) {
+		return false
+	}
+
+	// Own-stack '(' ... ')' blocks are delimited in source order, so during
+	// right-to-left evaluation ')' opens a frame (push the current stack and
+	// start empty) and '(' closes it (splice the frame's results back).
+	frames := make([][]string, 0, 4)
 	for i := len(tokens) - 1; i >= 0; i-- {
 		if e.flowSignal != flowNone {
 			break
 		}
-		e.executeScriptWord(tokens[i])
+		tok := tokens[i]
+		switch tok.Value {
+		case ")":
+			frames = append(frames, e.Stack)
+			e.Stack = []string{}
+			continue
+		case "(":
+			parent := frames[len(frames)-1]
+			frames = frames[:len(frames)-1]
+			e.Stack = append(parent, e.Stack...)
+			continue
+		}
+		e.executeScriptWord(tok)
 	}
+	// Abrupt control flow (return/break/continue/yield) may leave block
+	// frames open. Discard unfinished inner frames and restore the enclosing
+	// frame's stack.
+	if e.flowSignal != flowNone && len(frames) > 0 {
+		e.Stack = frames[0]
+	}
+	return true
 }
 
 func (e *Engine) playerHas(itemName string) bool {
@@ -831,17 +876,17 @@ func (e *Engine) expandProtocolSpan(span string) string {
 	var b strings.Builder
 	b.WriteString(ProtocolStart)
 	last := 0
-	for _, m := range tokenRegex.FindAllStringIndex(inner, -1) {
-		b.WriteString(inner[last:m[0]])
+	for _, m := range lex.Scan(inner, lex.Options{}) {
+		b.WriteString(inner[last:m.Start])
 		// Mirror printFormattedLine: string values are unquoted when printed.
-		val := e.resolveValue(inner[m[0]:m[1]])
+		val := e.resolveValue(inner[m.Start:m.End])
 		if isString(val) {
 			if unquoted, err := strconv.Unquote(val); err == nil {
 				val = unquoted
 			}
 		}
 		b.WriteString(val)
-		last = m[1]
+		last = m.End
 	}
 	b.WriteString(inner[last:])
 	b.WriteString(ProtocolEnd)

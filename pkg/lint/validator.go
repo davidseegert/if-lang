@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/davidseegert/if-lang/pkg/ir"
+	"github.com/davidseegert/if-lang/pkg/lex"
 )
 
 // Severity represents diagnostic severity matching LSP DiagnosticSeverity.
@@ -702,13 +703,62 @@ func (idx *Index) customWordArity(word string, pt *ir.ParsedWordTarget, localWor
 func (idx *Index) validateScriptTokens(filePath string, lineIdx int, prefix string, exprTokens []Token, localObjects, localVars, localWords map[string]bool, localWordParamCounts map[string]int) []Diagnostic {
 	var diags []Diagnostic
 
+	exprTokens = NormalizeScriptTokens(exprTokens)
+	values := make([]string, len(exprTokens))
+	for i, tok := range exprTokens {
+		values[i] = tok.Value
+	}
+	if bad := lex.ValidateParens(values); bad != nil {
+		tok := exprTokens[bad.Index]
+		diags = append(diags, Diagnostic{
+			File:     filePath,
+			Line:     lineIdx,
+			StartCol: tok.StartCol,
+			EndCol:   tok.EndCol,
+			Severity: SeverityError,
+			Code:     "unmatched-paren",
+			Message:  fmt.Sprintf("Unmatched '%s' in script expression.", bad.Token),
+		})
+		return diags
+	}
+
 	stackDepth := 0
 	dynamicStack := prefix == ";" // `;` preserves caller stack, so initial depth is dynamic
+	type lintFrame struct {
+		depth   int
+		dynamic bool
+	}
+	var frames []lintFrame
 
 	// Validate tokens right-to-left, matching interpreter execution order
 	for i := len(exprTokens) - 1; i >= 0; i-- {
 		tok := exprTokens[i]
 		word := tok.Value
+
+		// Script own-stack blocks: source ')' opens a frame in execution order;
+		// source '(' closes it and splices its results back to the parent.
+		if word == ")" {
+			frames = append(frames, lintFrame{depth: stackDepth, dynamic: dynamicStack})
+			stackDepth = 0
+			dynamicStack = false
+			continue
+		}
+		if word == "(" {
+			if len(frames) > 0 {
+				frame := frames[len(frames)-1]
+				frames = frames[:len(frames)-1]
+				resDepth := stackDepth
+				resDynamic := dynamicStack
+				stackDepth = frame.depth
+				dynamicStack = frame.dynamic
+				if resDynamic || dynamicStack {
+					dynamicStack = true
+				} else {
+					stackDepth += resDepth
+				}
+			}
+			continue
+		}
 
 		// 1. Range literal (e.g. 1..5)
 		if count, ok := parseRangeCount(word); ok {

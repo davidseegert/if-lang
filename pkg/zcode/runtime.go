@@ -69,6 +69,7 @@ func (c *compiler) emitDynamicAndStaticTables() {
 	c.addrLoopValIdx = sa.AllocDynamic("LOOP_VAL_IDX", loopMaxDepth, 1)
 	c.addrLoopPoolType = sa.AllocDynamic("LOOP_POOL_TYPE", loopPoolCap, 1)
 	c.addrLoopPoolData = sa.AllocDynamic("LOOP_POOL_DATA", loopPoolCap*2, 2)
+	sa.AllocDynamic("FRAME_BASES", frameCap*2, 2)
 
 	numObjStates := len(c.objStates)
 	if numObjStates == 0 {
@@ -561,6 +562,51 @@ func (c *compiler) addRt(name string, numLocals int, build func(rb *RoutineBuild
 }
 
 func (c *compiler) emitRtStackAndResolve() {
+	// rt_block_open(): enter own-stack script block
+	c.addRt("rt_block_open", 1, func(rb *RoutineBuilder) {
+		okLbl := rb.NewLabel("bok")
+		rb.Jl(Var(GlobalVar(gFrameDepth)), Imm(frameCap), true, okLbl)
+		rb.PrintLiteral("ERROR: Block nesting too deep.")
+		rb.NewLine()
+		rb.RTrue()
+		rb.Label(okLbl)
+		rb.StoreW(SymAddr("FRAME_BASES"), Var(GlobalVar(gFrameDepth)), Var(GlobalVar(gStackBase)))
+		rb.Add(Var(GlobalVar(gFrameDepth)), Imm(1), GlobalVar(gFrameDepth))
+		rb.Store(GlobalVar(gStackBase), Var(GlobalVar(gSP)))
+		rb.RTrue()
+	})
+
+	// rt_block_close(): leave own-stack script block, splicing leftover results
+	c.addRt("rt_block_close", 1, func(rb *RoutineBuilder) {
+		okLbl := rb.NewLabel("bcok")
+		rb.Jg(Var(GlobalVar(gFrameDepth)), Imm(0), true, okLbl)
+		rb.PrintLiteral("ERROR: Unmatched block delimiter.")
+		rb.NewLine()
+		rb.RTrue()
+		rb.Label(okLbl)
+		rb.Sub(Var(GlobalVar(gFrameDepth)), Imm(1), GlobalVar(gFrameDepth))
+		rb.LoadW(SymAddr("FRAME_BASES"), Var(GlobalVar(gFrameDepth)), LocalVar(0))
+		rb.Store(GlobalVar(gStackBase), Var(LocalVar(0)))
+		rb.RTrue()
+	})
+
+	// rt_block_unwind(n): pop n open script block frames for early control flow
+	c.addRt("rt_block_unwind", 2, func(rb *RoutineBuilder) {
+		loopLbl := rb.NewLabel("buloop")
+		doneLbl := rb.NewLabel("budone")
+		rb.Label(loopLbl)
+		rb.Jg(Var(LocalVar(0)), Imm(0), false, doneLbl)
+		rb.Jg(Var(GlobalVar(gFrameDepth)), Imm(0), false, doneLbl)
+		rb.Store(GlobalVar(gSP), Var(GlobalVar(gStackBase)))
+		rb.Sub(Var(GlobalVar(gFrameDepth)), Imm(1), GlobalVar(gFrameDepth))
+		rb.LoadW(SymAddr("FRAME_BASES"), Var(GlobalVar(gFrameDepth)), LocalVar(1))
+		rb.Store(GlobalVar(gStackBase), Var(LocalVar(1)))
+		rb.Sub(Var(LocalVar(0)), Imm(1), LocalVar(0))
+		rb.Jump(loopLbl)
+		rb.Label(doneLbl)
+		rb.RTrue()
+	})
+
 	// rt_push(ty, val)
 	c.addRt("rt_push", 2, func(rb *RoutineBuilder) {
 		okLbl := rb.NewLabel("ok")

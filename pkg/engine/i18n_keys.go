@@ -28,6 +28,7 @@ const (
 	ErrorInvalidWordRef           i18nKey = "ErrorInvalidWordRef"
 	ErrorDivisionByZero           i18nKey = "ErrorDivisionByZero"
 	ErrorStackEmpty               i18nKey = "ErrorStackEmpty"
+	ErrorUnmatchedParen           i18nKey = "ErrorUnmatchedParen"
 	ErrorNotARoom                 i18nKey = "ErrorNotARoom"
 	ErrorInfiniteRecursion        i18nKey = "ErrorInfiniteRecursion"
 	ErrorTypeMismatch             i18nKey = "ErrorTypeMismatch"

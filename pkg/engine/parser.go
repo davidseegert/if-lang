@@ -16,13 +16,28 @@ func (e *Engine) roomNameToRoomPath(ref string) string {
 	return filepath.Join(e.getRoomsPath(), ref+".if")
 }
 
+func isMainRoomRef(name string) bool {
+	return name == "" || name == "_main" || name == "#_main"
+}
+
+// readRoomFile reads a room source file. A missing _main.if is treated as an
+// empty file so the game can boot into a blank room and still process global
+// commands and callbacks.
+func (e *Engine) readRoomFile(path string, isMain bool) ([]byte, error) {
+	if isMain && !e.GameFileExists(path) {
+		return []byte{}, nil
+	}
+	return e.ReadGameFile(path)
+}
+
 func (e *Engine) getRoom(name string) (string, bool) {
 	var data []byte
 	var err error
+	isMain := isMainRoomRef(name)
 
 	// Fallback to _main.if if name is empty or "#_main"
-	if name == "" || name == "#_main" {
-		data, err = e.ReadGameFile(filepath.Join(e.getRoomsPath(), "_main.if"))
+	if isMain {
+		data, err = e.readRoomFile(filepath.Join(e.getRoomsPath(), "_main.if"), true)
 	} else {
 		path := e.roomNameToRoomPath(name)
 		data, err = e.ReadGameFile(path)

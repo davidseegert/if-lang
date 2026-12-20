@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/davidseegert/if-lang/pkg/diag"
+	"github.com/davidseegert/if-lang/pkg/lex"
 	"github.com/davidseegert/if-lang/pkg/tagreg"
 )
 
@@ -23,51 +24,32 @@ var (
 // <#...#> protocol spans intact even when embedded directly in prose (e.g.
 // "Hello<#red#>world<#/red#>"). Offsets are byte positions in s.
 func scanTokenSpans(s string) [][2]int {
-	var spans [][2]int
-	i := 0
-	for i < len(s) {
-		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
-			i++
-		}
-		if i >= len(s) {
-			break
-		}
-		start := i
-		if i+1 < len(s) && s[i] == '<' && s[i+1] == '#' {
-			j := strings.Index(s[i+2:], "#>")
-			if j < 0 {
-				spans = append(spans, [2]int{start, len(s)})
-				break
-			}
-			i = i + 2 + j + 2
-			spans = append(spans, [2]int{start, i})
-			continue
-		}
-		if s[i] == '"' {
-			i++
-			for i < len(s) {
-				if s[i] == '\\' && i+1 < len(s) {
-					i += 2
-					continue
-				}
-				if s[i] == '"' {
-					i++
-					break
-				}
-				i++
-			}
-			spans = append(spans, [2]int{start, i})
-			continue
-		}
-		for i < len(s) && s[i] != ' ' && s[i] != '\t' {
-			if i+1 < len(s) && s[i] == '<' && s[i+1] == '#' {
-				break
-			}
-			i++
-		}
-		spans = append(spans, [2]int{start, i})
+	spans := lex.Scan(s, lex.Options{})
+	out := make([][2]int, len(spans))
+	for i, sp := range spans {
+		out[i] = [2]int{sp.Start, sp.End}
 	}
-	return spans
+	return out
+}
+
+// normalizeScriptTokens splits '(' and ')' out of script-expression tokens
+// into standalone delimiter tokens, leaving quotes/tags/words untouched.
+func normalizeScriptTokens(tokens []string) []string {
+	if tokens == nil {
+		return nil
+	}
+	out := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
+		if !strings.ContainsAny(tok, "()") {
+			out = append(out, tok)
+			continue
+		}
+		spans := lex.Scan(tok, lex.Options{SplitParens: true})
+		for _, sp := range spans {
+			out = append(out, tok[sp.Start:sp.End])
+		}
+	}
+	return out
 }
 
 // NormalizeNFC folds common macOS NFD combining sequences (e.g. a + U+0308)
@@ -490,6 +472,9 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 		}
 		p := newFileParser(content, relSource, opts.KeepProtocol)
 		body, vars, tempVars, cmds, objs, words := p.parseSection(0, true, true, true, nil)
+		if p.err != nil {
+			return p.err
+		}
 		for i := range objs {
 			obj := objs[i]
 			obj.IsGlobal = true
@@ -556,6 +541,9 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 	if content, err := readNormalizedFile(filepath.Join(gameDir, "commands.if")); err == nil {
 		p := newFileParser(content, "commands.if", opts.KeepProtocol)
 		_, _, _, cmds, _, _ := p.parseSection(0, false, true, false, nil)
+		if p.err != nil {
+			return nil, p.err
+		}
 		collectGlobalCmds(cmds)
 	}
 	if entries, err := os.ReadDir(filepath.Join(gameDir, "commands")); err == nil {
@@ -582,6 +570,9 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 			if content, err := readNormalizedFile(filepath.Join(gameDir, "commands", name)); err == nil {
 				p := newFileParser(content, "commands/"+name, opts.KeepProtocol)
 				_, _, _, cmds, _, _ := p.parseSection(0, false, true, false, nil)
+				if p.err != nil {
+					return nil, p.err
+				}
 				collectGlobalCmds(cmds)
 			}
 		}
@@ -598,6 +589,9 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 		}
 		p := newFileParser(content, relSource, opts.KeepProtocol)
 		_, _, _, _, _, words := p.parseSection(0, false, false, true, nil)
+		if p.err != nil {
+			return p.err
+		}
 		for _, wd := range words {
 			low := strings.ToLower(wd.Name)
 			if ValidCallbackNames[low] {
@@ -781,6 +775,9 @@ func validateObjectWords(obj *ObjectDef, scopeDesc string) error {
 func parseRoomContent(roomName, content string, keepProtocol bool) (*RoomDef, error) {
 	p := newFileParser(content, "rooms/"+roomName+".if", keepProtocol)
 	body, vars, tempVars, cmds, objs, words := p.parseSection(0, true, true, true, nil)
+	if p.err != nil {
+		return nil, p.err
+	}
 	var onEnter, onExit []Node
 	wMap := make(map[string][]Node)
 	wParams := make(map[string][]WordParam)
@@ -844,6 +841,19 @@ type fileParser struct {
 	lines        []string
 	source       string
 	keepProtocol bool
+	err          error
+}
+
+// prepareScriptTokens normalizes parenthesis delimiters for a script
+// expression token list and validates that they are balanced. The first
+// validation error on a parser is retained and returned when parsing finishes.
+func (p *fileParser) prepareScriptTokens(lineIdx int, tokens []string) []string {
+	norm := normalizeScriptTokens(tokens)
+	if bad := lex.ValidateParens(norm); bad != nil && p.err == nil {
+		span := p.lineSpan(lineIdx)
+		p.err = fmt.Errorf("%s:%d: unmatched '%s' in script expression", span.File, span.Line, bad.Token)
+	}
+	return norm
 }
 
 func newFileParser(content, source string, keepProtocol bool) *fileParser {
@@ -1045,11 +1055,13 @@ func (p *fileParser) parseBlock(
 			continue
 
 		case ':':
-			nodes = append(nodes, ScriptNode{ClearStack: true, Tokens: append([]string(nil), tokens[1:]...), Span: p.lineSpan(i)})
+			scriptTokens := p.prepareScriptTokens(i, append([]string(nil), tokens[1:]...))
+			nodes = append(nodes, ScriptNode{ClearStack: true, Tokens: scriptTokens, Span: p.lineSpan(i)})
 			i += 1 + linesToSkip
 
 		case ';':
-			nodes = append(nodes, ScriptNode{ClearStack: false, Tokens: append([]string(nil), tokens[1:]...), Span: p.lineSpan(i)})
+			scriptTokens := p.prepareScriptTokens(i, append([]string(nil), tokens[1:]...))
+			nodes = append(nodes, ScriptNode{ClearStack: false, Tokens: scriptTokens, Span: p.lineSpan(i)})
 			i += 1 + linesToSkip
 
 		case '?':
@@ -1074,16 +1086,17 @@ func (p *fileParser) parseBlock(
 			cmds = append(cmds, subCmds...)
 			objs = append(objs, subObjs...)
 			words = append(words, subWords...)
+			exprTokens := p.prepareScriptTokens(i, append([]string(nil), tokens[1:]...))
 			if tok0 == "%" {
 				nodes = append(nodes, WhileNode{
-					CondTokens: append([]string(nil), tokens[1:]...),
+					CondTokens: exprTokens,
 					Body:       bodyNodes,
 					Span:       p.lineSpan(i),
 				})
 			} else {
 				nodes = append(nodes, IterLoopNode{
 					VarName:    tok0[1:],
-					ExprTokens: append([]string(nil), tokens[1:]...),
+					ExprTokens: exprTokens,
 					Body:       bodyNodes,
 					Span:       p.lineSpan(i),
 				})
@@ -1149,7 +1162,7 @@ func (p *fileParser) parseIfChain(
 	var allWords []WordDef
 	var priorFalse [][]string
 
-	curCond := append([]string(nil), firstTokens[1:]...)
+	curCond := p.prepareScriptTokens(start, append([]string(nil), firstTokens[1:]...))
 	bodyStart := start + 1 + firstSkip
 	_, bodyEnd := p.collectIndentedRange(bodyStart, ifIndent)
 	if bodyEnd > end {
@@ -1198,7 +1211,7 @@ func (p *fileParser) parseIfChain(
 
 		var elseCond []string
 		if len(ntoks) > 1 {
-			elseCond = append([]string(nil), ntoks[1:]...)
+			elseCond = p.prepareScriptTokens(peek, append([]string(nil), ntoks[1:]...))
 		}
 
 		bStart := peek + 1 + nextSkip
@@ -1520,16 +1533,12 @@ func (p *fileParser) parseChoiceBlock(
 		}
 		ind := leadingWhitespaceCount(p.lines[j])
 		if ind == optionIndent {
-			matches := scanTokenSpans(trimmed)
+			spans := lex.Scan(trimmed, lex.Options{StopAtComment: true})
 			var toks []string
 			var starts []int
-			for _, m := range matches {
-				val := trimmed[m[0]:m[1]]
-				if val == "'" {
-					break
-				}
-				toks = append(toks, val)
-				starts = append(starts, m[0])
+			for _, sp := range spans {
+				toks = append(toks, trimmed[sp.Start:sp.End])
+				starts = append(starts, sp.Start)
 			}
 			condIdx := -1
 			for idx, val := range toks {
@@ -1544,7 +1553,7 @@ func (p *fileParser) parseChoiceBlock(
 			if condIdx != -1 {
 				labelHeader = strings.TrimSpace(trimmed[:starts[condIdx]])
 				labelToks = toks[:condIdx]
-				condToks = append([]string(nil), toks[condIdx+1:]...)
+				condToks = p.prepareScriptTokens(j, append([]string(nil), toks[condIdx+1:]...))
 			}
 			key := ""
 			desc := ""

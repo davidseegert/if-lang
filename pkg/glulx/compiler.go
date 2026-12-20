@@ -86,6 +86,7 @@ const (
 	dynStrSlots  = 128
 	dynStrMaxLen = 256
 	dynStrStride = dynStrMaxLen + 2 // [len, runes..., 0]
+	frameCap     = 64
 )
 
 type litVal struct {
@@ -1356,6 +1357,7 @@ func (c *compiler) emitBoolGuard(roomID, objNameID int, guards []ir.GuardBranch)
 	fb := NewFuncBuilder(sym, 1)
 	for _, g := range guards {
 		for _, pf := range g.PriorFalse {
+			fb.Copy(Addr("g_stack_base"), Addr("g_sp"))
 			c.emitTokens(fb, roomID, objNameID, pf)
 			fb.CallF("rt_pop_bool", Local(0))
 			ret0Lbl := fb.NewLabel("g_false")
@@ -1367,6 +1369,7 @@ func (c *compiler) emitBoolGuard(roomID, objNameID int, guards []ir.GuardBranch)
 			fb.Mark(nextLbl)
 		}
 		if len(g.Cond) > 0 {
+			fb.Copy(Addr("g_stack_base"), Addr("g_sp"))
 			c.emitTokens(fb, roomID, objNameID, g.Cond)
 			fb.CallF("rt_pop_bool", Local(0))
 			ret0Lbl := fb.NewLabel("g_false2")
@@ -1506,6 +1509,7 @@ func (c *compiler) emitNodes(fb *FuncBuilder, roomID, objNameID int, nodes []ir.
 			for _, br := range x.Branches {
 				if len(br.CondTokens) > 0 {
 					nextLbl := fb.NewLabel("if_else")
+					fb.Copy(Addr("g_stack_base"), Addr("g_sp"))
 					c.emitTokens(fb, roomID, objNameID, br.CondTokens)
 					fb.CallF("rt_pop_bool", Local(0))
 					fb.JZ(Local(0), nextLbl)
@@ -1528,6 +1532,7 @@ func (c *compiler) emitNodes(fb *FuncBuilder, roomID, objNameID int, nodes []ir.
 			}
 			c.glCurLoop = &glLoopCtx{breakLbl: endLbl, contLbl: headLbl, exitPopLbl: parentExitPop, isIter: false}
 			fb.Mark(headLbl)
+			fb.Copy(Addr("g_stack_base"), Addr("g_sp"))
 			c.emitTokens(fb, roomID, objNameID, x.CondTokens)
 			fb.CallF("rt_pop_bool", Local(0))
 			fb.JZ(Local(0), endLbl)
@@ -1650,6 +1655,7 @@ func (c *compiler) emitCheckNeedSpace(fb *FuncBuilder) {
 
 func (c *compiler) emitIterLoop(fb *FuncBuilder, roomID, objNameID int, loop ir.IterLoopNode) {
 	vid := c.internVarName(loop.VarName)
+	fb.Copy(Addr("g_stack_base"), Addr("g_sp"))
 	c.emitTokens(fb, roomID, objNameID, loop.ExprTokens)
 
 	fb.CallFI("rt_loop_push", Imm(int32(vid)), Local(1)) // L1 = count
@@ -1676,12 +1682,24 @@ func (c *compiler) emitIterLoop(fb *FuncBuilder, roomID, objNameID int, loop ir.
 }
 
 func (c *compiler) emitTokens(fb *FuncBuilder, roomID, objNameID int, tokens []string) {
+	blockDepth := 0
 	for i := len(tokens) - 1; i >= 0; i-- {
-		c.emitWord(fb, roomID, objNameID, tokens[i])
+		word := tokens[i]
+		if word == ")" {
+			fb.CallF("rt_block_open", Discard())
+			blockDepth++
+			continue
+		}
+		if word == "(" {
+			fb.CallF("rt_block_close", Discard())
+			blockDepth--
+			continue
+		}
+		c.emitWord(fb, roomID, objNameID, word, blockDepth)
 	}
 }
 
-func (c *compiler) emitWord(fb *FuncBuilder, roomID, objNameID int, word string) {
+func (c *compiler) emitWord(fb *FuncBuilder, roomID, objNameID int, word string, blockDepth int) {
 	if strings.Contains(word, "..") {
 		parts := strings.Split(word, "..")
 		if len(parts) == 2 {
@@ -1730,6 +1748,9 @@ func (c *compiler) emitWord(fb *FuncBuilder, roomID, objNameID int, word string)
 	case "over":
 		fb.CallF("rt_word_over", Discard())
 	case "break":
+		if blockDepth > 0 {
+			fb.CallFI("rt_block_unwind", Imm(int32(blockDepth)), Discard())
+		}
 		if c.glCurLoop != nil {
 			fb.Copy(Zero(), Addr("g_flow_sig"))
 			fb.Jump(c.glCurLoop.breakLbl)
@@ -1738,6 +1759,9 @@ func (c *compiler) emitWord(fb *FuncBuilder, roomID, objNameID int, word string)
 			fb.Jump(c.glRetLbl)
 		}
 	case "continue":
+		if blockDepth > 0 {
+			fb.CallFI("rt_block_unwind", Imm(int32(blockDepth)), Discard())
+		}
 		if c.glCurLoop != nil {
 			fb.Copy(Zero(), Addr("g_flow_sig"))
 			fb.Jump(c.glCurLoop.contLbl)
@@ -1746,6 +1770,9 @@ func (c *compiler) emitWord(fb *FuncBuilder, roomID, objNameID int, word string)
 			fb.Jump(c.glRetLbl)
 		}
 	case "return":
+		if blockDepth > 0 {
+			fb.CallFI("rt_block_unwind", Imm(int32(blockDepth)), Discard())
+		}
 		fb.Copy(Imm(3), Addr("g_flow_sig"))
 		if c.glCurLoop != nil && c.glCurLoop.exitPopLbl != "" {
 			fb.Jump(c.glCurLoop.exitPopLbl)
@@ -2562,7 +2589,7 @@ func (c *compiler) emitDataTables() {
 	// 9. Mutable BSS state (zeroed on load and @restart, snapshot by @save)
 	scalars := []string{
 		"g_sp", "g_stack_base", "g_param_sp", "g_cur_room", "g_ctx_room", "g_ctx_obj", "g_focus_obj", "g_flow_sig",
-		"g_ovf_count", "g_loop_depth", "g_loop_pool_top",
+		"g_ovf_count", "g_loop_depth", "g_loop_pool_top", "g_frame_depth",
 		"g_need_space", "g_has_choice", "g_choice_start", "g_choice_count",
 		"g_quit", "g_main_win", "g_status_win", "g_inp_count", "g_inp_raw_str",
 		"g_ret_ty", "g_ret_val", "g_dyn_str_next",
@@ -2575,6 +2602,7 @@ func (c *compiler) emitDataTables() {
 	for _, s := range scalars {
 		c.asm.AddBSSWords(s, 1)
 	}
+	c.asm.AddBSSWords("g_frame_bases", frameCap)
 	c.asm.AddBSSWords("g_ambig_sids", 32)
 	c.asm.AddBSSWords("g_bare_oids", 32)
 	c.asm.AddBSSWords("g_bare_sids", 32)

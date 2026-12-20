@@ -429,6 +429,65 @@ func TestCallbacksInWordsValidation(t *testing.T) {
 	}
 }
 
+func TestScriptBlockParenLinting(t *testing.T) {
+	tmpDir := t.TempDir()
+	roomsDir := filepath.Join(tmpDir, "rooms")
+	_ = os.MkdirAll(roomsDir, 0755)
+	_ = os.WriteFile(filepath.Join(roomsDir, "_main.if"), []byte("Main.\n"), 0644)
+	idx := NewIndex(tmpDir)
+	_ = idx.Rebuild()
+	mainFile := filepath.Join(roomsDir, "_main.if")
+
+	// Valid own-stack expressions with attached parens and quoted strings
+	// containing parentheses must not produce unknown-word/stack diagnostics.
+	valid := strings.Join([]string{
+		"Main.",
+		"! ok",
+		`    : print + (+ 1 1) (+ 7 4)`,
+		`    : print + (dup 5)`,
+		`    : print str_concat ("a(b)") "!"`,
+		`    : print (str_concat "a(b)" "!")`,
+		`    ? = (+ 1 1) 2`,
+		"        Good",
+		`    %i (1..3)`,
+		"        IT: $i",
+		`    : print (+ (5 stack_clear) 7)`,
+		"! quit",
+		"    : quit",
+	}, "\n")
+	if diags := idx.ValidateDocument(mainFile, valid); len(diags) != 0 {
+		t.Fatalf("expected no diagnostics for valid script blocks, got %+v", diags)
+	}
+
+	// Stack underflow inside a block is detected relative to the block's own frame.
+	underflow := idx.ValidateDocument(mainFile, "Main.\n! bad\n    : print (+ + 1 2)\n")
+	foundUnderflow := false
+	for _, d := range underflow {
+		if d.Code == "stack-underflow" {
+			foundUnderflow = true
+		}
+	}
+	if !foundUnderflow {
+		t.Fatalf("expected stack-underflow inside block, got %+v", underflow)
+	}
+
+	// Unmatched parentheses produce a dedicated diagnostic and stop stack checks.
+	for _, content := range []string{
+		"Main.\n! bad\n    : print (+ 1 2\n",
+		"Main.\n! bad\n    : print 1 + 2)\n",
+	} {
+		diags := idx.ValidateDocument(mainFile, content)
+		if len(diags) == 0 || diags[0].Code != "unmatched-paren" {
+			t.Fatalf("expected unmatched-paren diagnostic for %q, got %+v", content, diags)
+		}
+		for _, d := range diags {
+			if d.Code == "unknown-word" || d.Code == "stack-underflow" {
+				t.Fatalf("unexpected cascading diagnostic for %q: %+v", content, diags)
+			}
+		}
+	}
+}
+
 func TestWordParamsLintAndArity(t *testing.T) {
 	tmpDir := t.TempDir()
 	roomsDir := filepath.Join(tmpDir, "rooms")

@@ -24,6 +24,7 @@
     "ErrorInvalidWordRef": "ERROR: Invalid word reference '%v'.",
     "ErrorDivisionByZero": "ERROR: Division by zero.",
     "ErrorStackEmpty": "ERROR: Stack is empty.",
+    "ErrorUnmatchedParen": "ERROR: Unmatched '%v'.",
     "ErrorNotARoom": "ERROR: [%v] is not a room reference.",
     "ErrorInfiniteRecursion": "ERROR: Infinite recursion detected loading room [%v].",
     "ErrorTypeMismatch": "ERROR: Expected type [%s] but got type [%s]. Value: [%v].",

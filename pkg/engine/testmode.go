@@ -192,8 +192,8 @@ func (r *testRunner) currentActive(frames []condFrame) bool {
 
 func (r *testRunner) evalCondition(tokens []Token) bool {
 	r.e.clearStack()
-	if len(tokens) > 0 {
-		r.e.interpretScriptLine(tokens)
+	if len(tokens) > 0 && !r.e.interpretScriptLine(tokens) {
+		return false
 	}
 	return r.e.stackPopBoolean()
 }

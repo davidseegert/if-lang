@@ -463,8 +463,63 @@ func (c *compiler) emitStringHelpers() {
 }
 
 func (c *compiler) emitStackAndScopeHelpers() {
+	// rt_block_open(): enter own-stack script block
+	fb := NewFuncBuilder("rt_block_open", 2)
+	{
+		fullLbl := fb.NewLabel("bo_full")
+		fb.Copy(Addr("g_frame_depth"), Local(0))
+		fb.JGE(Local(0), Imm(frameCap), fullLbl)
+		fb.AStore(Sym("g_frame_bases"), Local(0), Addr("g_stack_base"))
+		fb.Add(Local(0), Imm(1), Local(0))
+		fb.Copy(Local(0), Addr("g_frame_depth"))
+		fb.Copy(Addr("g_sp"), Addr("g_stack_base"))
+		fb.ReturnZero()
+		fb.Mark(fullLbl)
+		c.asm.EmitPrintLit(fb, "ERROR: Block nesting too deep.\n")
+		fb.ReturnZero()
+	}
+	c.asm.AddFunc(fb)
+
+	// rt_block_close(): leave own-stack script block, splicing leftover results
+	fb = NewFuncBuilder("rt_block_close", 2)
+	{
+		okLbl := fb.NewLabel("bc_ok")
+		fb.Copy(Addr("g_frame_depth"), Local(0))
+		fb.JGT(Local(0), Zero(), okLbl)
+		c.asm.EmitPrintLit(fb, "ERROR: Unmatched block delimiter.\n")
+		fb.ReturnZero()
+		fb.Mark(okLbl)
+		fb.Sub(Local(0), Imm(1), Local(0))
+		fb.Copy(Local(0), Addr("g_frame_depth"))
+		fb.ALoad(Sym("g_frame_bases"), Local(0), Local(1))
+		fb.Copy(Local(1), Addr("g_stack_base"))
+		fb.ReturnZero()
+	}
+	c.asm.AddFunc(fb)
+
+	// rt_block_unwind(n): pop n open script block frames for early control flow
+	fb = NewFuncBuilder("rt_block_unwind", 3)
+	{
+		loopLbl := fb.NewLabel("bu_lp")
+		doneLbl := fb.NewLabel("bu_done")
+		fb.Mark(loopLbl)
+		fb.JLE(Local(0), Zero(), doneLbl)
+		fb.Copy(Addr("g_frame_depth"), Local(1))
+		fb.JLE(Local(1), Zero(), doneLbl)
+		fb.Copy(Addr("g_stack_base"), Addr("g_sp"))
+		fb.Sub(Local(1), Imm(1), Local(1))
+		fb.Copy(Local(1), Addr("g_frame_depth"))
+		fb.ALoad(Sym("g_frame_bases"), Local(1), Local(2))
+		fb.Copy(Local(2), Addr("g_stack_base"))
+		fb.Sub(Local(0), Imm(1), Local(0))
+		fb.Jump(loopLbl)
+		fb.Mark(doneLbl)
+		fb.ReturnZero()
+	}
+	c.asm.AddFunc(fb)
+
 	// rt_push(L0=ty, L1=val)
-	fb := NewFuncBuilder("rt_push", 1)
+	fb = NewFuncBuilder("rt_push", 1)
 	// note: L0=ty, L1=val -> need 3 locals!
 	fb = NewFuncBuilder("rt_push", 3)
 	fullLbl := fb.NewLabel("stk_full")
@@ -4618,6 +4673,7 @@ func (c *compiler) emitGlkAndMain() {
 	fb.Copy(Zero(), Addr("g_ovf_count"))
 	fb.Copy(Zero(), Addr("g_loop_depth"))
 	fb.Copy(Zero(), Addr("g_loop_pool_top"))
+	fb.Copy(Zero(), Addr("g_frame_depth"))
 	fb.Copy(Zero(), Addr("g_has_choice"))
 	fb.Copy(Zero(), Addr("g_need_space"))
 	fb.Copy(Zero(), Addr("g_quit"))
@@ -4800,6 +4856,7 @@ func (c *compiler) emitGlkAndMain() {
 	fb.Copy(Zero(), Addr("g_sp"))
 	fb.Copy(Zero(), Addr("g_stack_base"))
 	fb.Copy(Zero(), Addr("g_param_sp"))
+	fb.Copy(Zero(), Addr("g_frame_depth"))
 
 	fb.Jump(mainLoop)
 	fb.Mark(mainExit)

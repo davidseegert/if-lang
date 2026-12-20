@@ -4,10 +4,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/davidseegert/if-lang/pkg/ir"
+	"github.com/davidseegert/if-lang/pkg/lex"
 )
 
 // Token represents a parsed token on a line with 0-indexed column bounds.
@@ -17,24 +17,39 @@ type Token struct {
 	EndCol   int // 0-indexed byte/column offset (exclusive)
 }
 
-var tokenRegex = regexp.MustCompile(`<#.*?#>|"(?:[^"\\]|\\.)*"|[^\s]+`)
-
 // TokenizeLine splits a line into tokens, stopping at a standalone comment token "'".
 func TokenizeLine(line string) []Token {
-	matches := tokenRegex.FindAllStringIndex(line, -1)
-	tokens := make([]Token, 0, len(matches))
-	for _, m := range matches {
-		val := line[m[0]:m[1]]
-		if val == "'" {
-			break
-		}
+	spans := lex.Scan(line, lex.Options{StopAtComment: true})
+	tokens := make([]Token, 0, len(spans))
+	for _, sp := range spans {
 		tokens = append(tokens, Token{
-			Value:    val,
-			StartCol: m[0],
-			EndCol:   m[1],
+			Value:    line[sp.Start:sp.End],
+			StartCol: sp.Start,
+			EndCol:   sp.End,
 		})
 	}
 	return tokens
+}
+
+// NormalizeScriptTokens splits '(' and ')' into standalone delimiter tokens for
+// script-expression contexts while preserving quoted strings and column spans.
+func NormalizeScriptTokens(tokens []Token) []Token {
+	out := make([]Token, 0, len(tokens))
+	for _, tok := range tokens {
+		if !strings.ContainsAny(tok.Value, "()") {
+			out = append(out, tok)
+			continue
+		}
+		spans := lex.Scan(tok.Value, lex.Options{SplitParens: true})
+		for _, sp := range spans {
+			out = append(out, Token{
+				Value:    tok.Value[sp.Start:sp.End],
+				StartCol: tok.StartCol + sp.Start,
+				EndCol:   tok.StartCol + sp.End,
+			})
+		}
+	}
+	return out
 }
 
 // NormalizeKey normalizes an identifier for case-insensitive and macOS NFD/NFC-safe lookup.
