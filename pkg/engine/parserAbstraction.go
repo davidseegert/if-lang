@@ -1096,19 +1096,23 @@ func (e *Engine) parseInputAbstraction(input string, room room) {
 				if err != nil {
 					continue
 				}
-				if abs, ok := e.loadFileAbstraction(string(data), "", true); ok {
+				// Parse in the defining room's context (from the state
+				// key, e.g. #_main@key -> #_main), not the player's
+				// current room: top-level conditionals in the file
+				// (e.g. ? = @drawer$status "open") must resolve there.
+				objRoomCtx := ""
+				if strings.HasPrefix(baseKey, "#") {
+					if lastAt := strings.LastIndex(baseKey, "@"); lastAt != -1 {
+						objRoomCtx = baseKey[:lastAt]
+					}
+				}
+				if abs, ok := e.loadFileAbstraction(string(data), objRoomCtx, true); ok {
 					searchName := strings.TrimPrefix(objName, "@")
 					for _, lo := range abs.Objects {
 						if strings.EqualFold(strings.TrimPrefix(lo.Name, "@"), searchName) {
 							score, exact := e.calculateObjectScoreDetailed(lo, inputWords)
 							if score > 0 {
-								candRoom := ""
-								if strings.HasPrefix(baseKey, "#") {
-									if lastAt := strings.LastIndex(baseKey, "@"); lastAt != -1 {
-										candRoom = baseKey[:lastAt]
-									}
-								}
-								addBareCandidate(lo, candRoom, score*64+exact*2)
+								addBareCandidate(lo, objRoomCtx, score*64+exact*2)
 							}
 							break
 						}
@@ -1509,7 +1513,16 @@ func (e *Engine) getAccessibleObjects() []object {
 				if err != nil {
 					continue
 				}
-				if abs, ok := e.loadFileAbstraction(string(data), "", true); ok {
+				// Defining-room context, as above: conditionals in the
+				// object's home file resolve in that room, not the
+				// player's current room.
+				objRoomCtx := ""
+				if strings.HasPrefix(baseKey, "#") {
+					if lastAt := strings.LastIndex(baseKey, "@"); lastAt != -1 {
+						objRoomCtx = baseKey[:lastAt]
+					}
+				}
+				if abs, ok := e.loadFileAbstraction(string(data), objRoomCtx, true); ok {
 					searchName := strings.TrimPrefix(objName, "@")
 					for _, lo := range abs.Objects {
 						if strings.EqualFold(strings.TrimPrefix(lo.Name, "@"), searchName) {
