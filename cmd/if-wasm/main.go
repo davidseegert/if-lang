@@ -5,6 +5,8 @@ package main
 import (
 	"errors"
 	"fmt"
+	"path"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -157,13 +159,17 @@ var (
 	sessionMu      sync.Mutex
 	activeIO       *WasmIO
 	activeMemoryFS *engine.MemoryFS
+	activeEngine   *engine.Engine
+	activeStorage  *memoryStorage
 )
 
-func startSession(io *WasmIO, memFS *engine.MemoryFS, run func(*WasmIO)) {
+func startSession(io *WasmIO, memFS *engine.MemoryFS, eng *engine.Engine, storage *memoryStorage, run func(*WasmIO)) {
 	sessionMu.Lock()
 	old := activeIO
 	activeIO = io
 	activeMemoryFS = memFS
+	activeEngine = eng
+	activeStorage = storage
 	sessionMu.Unlock()
 	if old != nil {
 		old.stop()
@@ -241,6 +247,16 @@ func (s *memoryStorage) Rename(oldPath, newPath string) error {
 	return nil
 }
 
+func (s *memoryStorage) Snapshot() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]string, len(s.files))
+	for filePath, data := range s.files {
+		out[filePath] = string(data)
+	}
+	return out
+}
+
 func jsFilesFromObject(obj js.Value) map[string]string {
 	files := make(map[string]string)
 	if obj.IsUndefined() || obj.IsNull() || obj.Type() != js.TypeObject {
@@ -279,7 +295,7 @@ func main() {
 	// embedded game (used by the standalone WASM player build).
 	js.Global().Set("wasmInit", js.FuncOf(func(this js.Value, args []js.Value) interface{} {
 		io := newWasmIO(args, 0)
-		startSession(io, nil, func(io *WasmIO) {
+		startSession(io, nil, nil, nil, func(io *WasmIO) {
 			storage := engine.NewWasmStorage()
 			e, err := engine.NewEngineWithStorage(io, "data", false, false, nil, storage)
 			runEngine(io, e, err)
@@ -296,9 +312,10 @@ func main() {
 		}
 		files := jsFilesFromObject(args[0])
 		gameFS := engine.NewMemoryFS(files)
+		storage := newMemoryStorage()
 		io := newWasmIO(args, 1)
-		startSession(io, gameFS, func(io *WasmIO) {
-			e, err := engine.NewEngineWithFS(io, "data", gameFS, false, false, nil, newMemoryStorage())
+		e, err := engine.NewEngineWithFS(io, "data", gameFS, false, false, nil, storage)
+		startSession(io, gameFS, e, storage, func(io *WasmIO) {
 			runEngine(io, e, err)
 		})
 		return nil
@@ -322,6 +339,117 @@ func main() {
 		return js.ValueOf(true)
 	}))
 
+	// wasmPlaygroundGetState() — returns the playground's in-memory saved
+	// state files (the active state file plus any save slots) for inspection.
+	js.Global().Set("wasmPlaygroundGetState", js.FuncOf(func(this js.Value, args []js.Value) interface{} {
+		sessionMu.Lock()
+		e := activeEngine
+		storage := activeStorage
+		sessionMu.Unlock()
+
+		result := map[string]interface{}{
+			"currentPath": "",
+			"files":       []interface{}{},
+		}
+		if e == nil || storage == nil {
+			return js.ValueOf(result)
+		}
+		// Flush any pending in-memory state so the snapshot reflects the latest turn.
+		_ = e.FlushState()
+		currentPath := e.CurrentStatePath()
+		snapshot := storage.Snapshot()
+		paths := make([]string, 0, len(snapshot))
+		for filePath := range snapshot {
+			paths = append(paths, filePath)
+		}
+		sort.Strings(paths)
+		files := make([]interface{}, 0, len(paths))
+		for _, filePath := range paths {
+			files = append(files, map[string]interface{}{
+				"path":      filePath,
+				"name":      path.Base(filePath),
+				"isCurrent": filePath == currentPath,
+				"content":   snapshot[filePath],
+			})
+		}
+		result["currentPath"] = currentPath
+		result["files"] = files
+		return js.ValueOf(result)
+	}))
+
+	// wasmPlaygroundSetStateValue(filePath, key, value) — edits one stored
+	// value in the active state file or a save slot. Returns true on success.
+	js.Global().Set("wasmPlaygroundSetStateValue", js.FuncOf(func(this js.Value, args []js.Value) interface{} {
+		if len(args) < 3 {
+			return js.ValueOf(false)
+		}
+		filePath := args[0].String()
+		key := strings.TrimSpace(args[1].String())
+		value := args[2].String()
+		if key == "" || filePath == "" {
+			return js.ValueOf(false)
+		}
+		sessionMu.Lock()
+		e := activeEngine
+		storage := activeStorage
+		sessionMu.Unlock()
+		if storage == nil {
+			return js.ValueOf(false)
+		}
+
+		if e != nil && filePath == e.CurrentStatePath() {
+			e.WriteKeyValueDirect(key, value)
+			if err := e.FlushState(); err != nil {
+				return js.ValueOf(false)
+			}
+			return js.ValueOf(true)
+		}
+
+		snapshot := storage.Snapshot()
+		content, ok := snapshot[filePath]
+		if !ok {
+			return js.ValueOf(false)
+		}
+		values := parseStateContent(content)
+		values[key] = value
+		keys := make([]string, 0, len(values))
+		for k := range values {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		var builder strings.Builder
+		for _, k := range keys {
+			builder.WriteString(k)
+			builder.WriteString(" ")
+			builder.WriteString(values[k])
+			builder.WriteString("\n")
+		}
+		if err := storage.Write(filePath, []byte(builder.String())); err != nil {
+			return js.ValueOf(false)
+		}
+		return js.ValueOf(true)
+	}))
+
 	// Block forever — WASM must not return from main
 	<-done
+}
+
+func parseStateContent(content string) map[string]string {
+	values := make(map[string]string)
+	content = strings.ReplaceAll(content, "\r\n", "\n")
+	for _, line := range strings.Split(content, "\n") {
+		if line == "" || strings.HasPrefix(line, "'") {
+			continue
+		}
+		parts := strings.SplitN(line, " ", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		key := strings.TrimSpace(parts[0])
+		if key == "" {
+			continue
+		}
+		values[key] = strings.TrimSpace(parts[1])
+	}
+	return values
 }

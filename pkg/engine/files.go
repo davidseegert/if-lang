@@ -293,6 +293,11 @@ func (e *Engine) FlushState() error {
 	return nil
 }
 
+// CurrentStatePath returns the storage path of the active session's state file.
+func (e *Engine) CurrentStatePath() string {
+	return e.getCurrentFilePath()
+}
+
 // ReadKeyValueDirect reads a key directly from the engine's active stateCache or TempState.
 func (e *Engine) ReadKeyValueDirect(key string) (string, bool) {
 	if err := e.loadStateCache(); err != nil {
