@@ -337,6 +337,37 @@ func (e *Engine) allDefinedObjectBases() []string {
 	return bases
 }
 
+// globalObjectBases enumerates the state base keys of objects defined in the
+// global objects/ directory or data/objects.if.
+func (e *Engine) globalObjectBases() []string {
+	seen := map[string]bool{}
+	var bases []string
+	add := func(name string) {
+		clean := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(name), "@"))
+		if clean == "" {
+			return
+		}
+		base := "@" + clean
+		key := strings.ToLower(base)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		bases = append(bases, base)
+	}
+	e.FindDefinition("objects", "", func(content string, path string) bool {
+		abs, ok := e.loadFileAbstraction(content, "", false)
+		if !ok {
+			return false
+		}
+		for _, o := range abs.Objects {
+			add(o.Name)
+		}
+		return false
+	})
+	return bases
+}
+
 // authoredParent returns the object's authored initial parent: an explicit
 // $ _location default, otherwise its defining room for room-local objects,
 // otherwise #_hidden for global objects.

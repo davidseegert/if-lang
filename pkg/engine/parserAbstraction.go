@@ -767,6 +767,42 @@ func (e *Engine) parseInputAbstraction(input string, room room) {
 		}
 	}
 
+	// 1.4 Global objects placed by an authored $ _location default (no state
+	// entry yet) are still visible in the room or inventory, so include them
+	// in direct object matching and object commands.
+	if len(matches) == 0 {
+		for _, baseKey := range e.globalObjectBases() {
+			if _, hasStateLoc := baseSuffixLookup(locState, baseKey, "$_location"); hasStateLoc {
+				continue
+			}
+			if !e.objectInScope(baseKey, locState, "#_hidden") {
+				continue
+			}
+			filePath, objName, ok := e.resolveObjectPath(baseKey)
+			if !ok {
+				continue
+			}
+			data, err := e.ReadGameFile(filePath)
+			if err != nil {
+				continue
+			}
+			loadedFile, ok := e.loadFileAbstraction(string(data), "", true)
+			if !ok {
+				continue
+			}
+			searchName := strings.TrimPrefix(objName, "@")
+			for _, lo := range loadedFile.Objects {
+				if strings.EqualFold(strings.TrimPrefix(lo.Name, "@"), searchName) {
+					objScore, objExact, pooled := e.calculateObjectScoreWithPoolDetailed(lo, inputWords)
+					if objScore > 0 {
+						matches = append(matches, e.parseInputAbstractionObjectWithContextExact(inputWords, string(data), lo, "", objScore, objExact, lo.Name, filePath, pooled, make(map[string]bool))...)
+					}
+					break
+				}
+			}
+		}
+	}
+
 	// 1.5 Check for objects in inventory if no matches found
 	// Now using state.if check for items with $_location == _inventory
 	if len(matches) == 0 {
@@ -1118,6 +1154,38 @@ func (e *Engine) parseInputAbstraction(input string, room room) {
 						}
 					}
 				}
+			}
+		}
+	}
+
+	// Check global objects placed by an authored $ _location default (no state entry yet).
+	for _, baseKey := range e.globalObjectBases() {
+		if _, hasStateLoc := baseSuffixLookup(locState, baseKey, "$_location"); hasStateLoc {
+			continue
+		}
+		if !e.objectInScope(baseKey, locState, "#_hidden") {
+			continue
+		}
+		filePath, objName, ok := e.resolveObjectPath(baseKey)
+		if !ok {
+			continue
+		}
+		data, err := e.ReadGameFile(filePath)
+		if err != nil {
+			continue
+		}
+		loadedFile, ok := e.loadFileAbstraction(string(data), "", true)
+		if !ok {
+			continue
+		}
+		searchName := strings.TrimPrefix(objName, "@")
+		for _, lo := range loadedFile.Objects {
+			if strings.EqualFold(strings.TrimPrefix(lo.Name, "@"), searchName) {
+				score, exact := e.calculateObjectScoreDetailed(lo, inputWords)
+				if score > 0 {
+					addBareCandidate(lo, "", score*64+exact*2)
+				}
+				break
 			}
 		}
 	}
@@ -1529,6 +1597,41 @@ func (e *Engine) getAccessibleObjects() []object {
 						}
 					}
 				}
+			}
+		}
+	}
+
+	for _, baseKey := range e.globalObjectBases() {
+		if _, hasStateLoc := baseSuffixLookup(state, baseKey, "$_location"); hasStateLoc {
+			continue
+		}
+		if !e.objectInScope(baseKey, state, "#_hidden") {
+			continue
+		}
+		if e.effectiveParent(baseKey, state) == "_inventory" {
+			if amtStr, ok := state[baseKey+"$_amount"]; ok {
+				if amt, err := strconv.Atoi(amtStr); err == nil && amt <= 0 {
+					continue
+				}
+			}
+		}
+		filePath, objName, ok := e.resolveObjectPath(baseKey)
+		if !ok {
+			continue
+		}
+		data, err := e.ReadGameFile(filePath)
+		if err != nil {
+			continue
+		}
+		abs, ok := e.loadFileAbstraction(string(data), "", true)
+		if !ok {
+			continue
+		}
+		searchName := strings.TrimPrefix(objName, "@")
+		for _, lo := range abs.Objects {
+			if strings.EqualFold(strings.TrimPrefix(lo.Name, "@"), searchName) {
+				addObj(lo)
+				break
 			}
 		}
 	}
