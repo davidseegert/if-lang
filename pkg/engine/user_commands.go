@@ -15,27 +15,29 @@ func (e *Engine) RegisterUserCommands() {
 		}
 
 		if e.CurrentUser() != "" {
-			e.i18nError(ErrorAlreadyLoggedIn, e.CurrentUser())
+			e.i18nError(ErrorAlreadyLoggedIn, e.CurrentDisplayName())
 			return
 		}
 
 		if e.AuthenticateUser(username, password) {
+			if term, ok := e.Mud.(SessionTerminator); ok {
+				term.TerminateUserSessions(username, e.SessionID)
+			}
 			e.SetCurrentUser(username)
 			e.clearStack() // Start fresh for the new user
-			e.i18n(UserLoggedIn, username)
+			e.i18n(UserLoggedIn, e.CurrentDisplayName())
 
 			// Initialize state if valid room not present
 			// Or just let gameLoop handle it.
 			// Ideally we ensure they are in a valid room.
 			roomRef, ok := e.readKeyValue(e.getCurrentFilePath(), "$_room")
-			var data string
-			var roomOk bool
+			roomOk := false
 
 			if ok && roomRef != "" {
 				// Try to load saved room
 				// roomRef is usually #roomName
 				// e.getRoom expects roomName. If we pass #name, it works as roomNameToRoomPath handles it.
-				data, roomOk = e.getRoom(roomRef)
+				_, roomOk = e.getRoom(roomRef)
 			}
 
 			if !roomOk {
@@ -45,20 +47,11 @@ func (e *Engine) RegisterUserCommands() {
 				}
 				roomRef = "#_main"
 				e.writeKeyValue(e.getCurrentFilePath(), "$_room", roomRef)
-				data, _ = e.getRoom(roomRef)
 			}
 
-			roomPath := e.roomNameToRoomPath(roomRef)
-			if roomPath == "" {
-				// Should not happen if logic above is correct
-				roomPath = filepath.Join(e.getRoomsPath(), "_main.if")
-			}
-
-			e.pushParseFile(roomPath, 1)
 			e.SetScriptContext(roomRef, "") // Set context so room is active
-			e.interpret(data)
-			e.flowSignal = flowNone
-			e.popParseFile()
+			e.flushActiveLookFrames()
+			e.renderCurrentRoomWithLook()
 		} else {
 			e.i18nError(ErrorLoginFailed)
 		}
@@ -107,10 +100,10 @@ func (e *Engine) RegisterUserCommands() {
 
 		// State is auto-saved to <username>.if, so no explicit save needed.
 
-		username := e.CurrentUser()
+		displayName := e.CurrentDisplayName()
 		e.SetCurrentUser("")
 		e.clearStack() // Clear stack when logging out
-		e.i18n(UserLoggedOut, username)
+		e.i18n(UserLoggedOut, displayName)
 
 		// Reset state?
 		// e.initNewGame() ?
@@ -136,6 +129,9 @@ func (e *Engine) RegisterUserCommands() {
 		if err != nil {
 			e.i18nError(ErrorPasswordChangeFailed, err.Error())
 		} else {
+			// Refresh the account fingerprint so our own password change
+			// does not revoke this active session.
+			e.SetCurrentUser(e.CurrentUser())
 			e.i18n(PasswordChanged)
 		}
 	})
@@ -155,27 +151,23 @@ func (e *Engine) RegisterUserCommands() {
 		// Let's assume we can only delete SELF for safety unless we have admin roles (not implemented).
 		// OR: just implement as functional command and rely on script to control access (e.g. asking password first).
 
-		if !e.AuthenticateUser(e.CurrentUser(), "") { // Hacky check? No.
-			// Let's assume script handles auth/confirmation.
-			// Just delete logic here.
-		}
-
 		// Actually, standard is: verify password or be logged in.
 		// If I am logged in as "david", can I delete "peter"? Probably not.
-		if e.CurrentUser() != targetUser {
+		targetCanonical, _, ok := normalizeUsername(targetUser)
+		if !ok || e.CurrentUser() != targetCanonical {
 			e.printfOut("Error: You can only delete your own user.\n")
 			return
 		}
 
 		// Delete user file
-		userPath := e.getUserFilePath(targetUser)
+		userPath := e.getUserFilePath(targetCanonical)
 		if err := e.Storage.Delete(userPath); err != nil {
 			e.printfOut("Error deleting user: %v\n", err)
 			return
 		}
 
 		// Delete save file
-		savePath := filepath.Join(e.getGameSaveFolderPath(), targetUser+".if")
+		savePath := filepath.Join(e.getGameSaveFolderPath(), targetCanonical+".if")
 		e.Storage.Delete(savePath) // Ignore error if not exists
 
 		e.printfOut("User %s deleted.\n", targetUser)
@@ -200,42 +192,14 @@ func (e *Engine) RegisterUserCommands() {
 			return
 		}
 
-		// Check if new exists
-		if _, err := e.loadUserHash(newUsername); err == nil {
-			e.printfOut("Username already taken.\n")
-			return
-		}
-
-		// Load current user hash
-		currentHash, err := e.loadUserHash(e.CurrentUser())
-		if err != nil {
-			e.printfOut("Error loading user: %v\n", err)
-			return
-		}
-
-		// Create new user with same hash
-		// We use os.WriteFile directly or modify CreateUser?
-		// CreateUser checks existence, which we did.
-		// CreateUser is available.
-		err = e.CreateUser(newUsername, currentHash)
-		if err != nil {
-			e.printfOut("Error saving new user: %v\n", err)
-			return
-		}
-
-		// Rename save file
 		oldUsername := e.CurrentUser()
-		oldSavePath := filepath.Join(e.getGameSaveFolderPath(), oldUsername+".if")
-		newSavePath := filepath.Join(e.getGameSaveFolderPath(), newUsername+".if")
-		e.Storage.Rename(oldSavePath, newSavePath)
-
-		// Delete old user file
-		e.Storage.Delete(e.getUserFilePath(oldUsername))
+		if err := e.RenameUser(oldUsername, newUsername); err != nil {
+			e.printfOut("Error changing username: %v\n", err)
+			return
+		}
 
 		e.SetCurrentUser(newUsername)
-		e.printfOut("Username changed to %s.\n", newUsername)
-		e.i18n(UserLoggedIn, newUsername)
-
-		// Update session if needed? The engine instance holds CurrentUser, which is updated.
+		e.printfOut("Username changed to %s.\n", e.CurrentDisplayName())
+		e.i18n(UserLoggedIn, e.CurrentDisplayName())
 	})
 }

@@ -84,6 +84,7 @@ const (
 	loopPoolCap  = 128
 	ovfCap       = 16
 	frameCap     = 64
+	lookMaxDepth = 16
 )
 
 // Global variable indices (G0..G239)
@@ -139,6 +140,8 @@ const (
 	gStackBase      = 48
 	gParamSP        = 49
 	gFrameDepth     = 50
+	gLookDepth      = 51
+	gOutputSeq      = 52
 )
 
 type varScopeSpec struct {
@@ -1844,10 +1847,12 @@ func (c *compiler) emitTextNode(rb *RoutineBuilder, roomID, objNameID uint16, tn
 		switch p.Kind {
 		case ir.TextLit:
 			if p.Value != "" {
+				rb.Add(Var(GlobalVar(gOutputSeq)), Imm(1), GlobalVar(gOutputSeq))
 				rb.PrintLiteral(p.Value)
 			}
 		case ir.TextNewline:
 			for i := 0; i < p.Count; i++ {
+				rb.Add(Var(GlobalVar(gOutputSeq)), Imm(1), GlobalVar(gOutputSeq))
 				rb.NewLine()
 			}
 		case ir.TextVar:
@@ -1860,6 +1865,7 @@ func (c *compiler) emitTextNode(rb *RoutineBuilder, roomID, objNameID uint16, tn
 		}
 	}
 	if !tn.SuppressNewline {
+		rb.Add(Var(GlobalVar(gOutputSeq)), Imm(1), GlobalVar(gOutputSeq))
 		rb.NewLine()
 	}
 }
@@ -2223,6 +2229,10 @@ func (c *compiler) emitScriptWord(rb *RoutineBuilder, roomID, objNameID uint16, 
 		rb.Call1N(SymPacked("rt_word_object_children_print"))
 	case "objects_here":
 		rb.Call1N(SymPacked("rt_word_objects_here"))
+	case "object_moved":
+		rb.Call1N(SymPacked("rt_word_object_moved"))
+	case "object_describe":
+		rb.Call1N(SymPacked("rt_word_object_describe"))
 	case "room_name":
 		rb.Call1N(SymPacked("rt_word_room_name"))
 	case "object_name":

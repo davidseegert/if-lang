@@ -337,6 +337,28 @@ func (e *Engine) allDefinedObjectBases() []string {
 	return bases
 }
 
+// authoredParent returns the object's authored initial parent: an explicit
+// $ _location default, otherwise its defining room for room-local objects,
+// otherwise #_hidden for global objects.
+func (e *Engine) authoredParent(baseKey string) string {
+	baseKey = normalizeObjectBaseKey(baseKey)
+	if v, ok := e.definitionLocation(baseKey); ok {
+		return e.canonicalParentValue(v, baseKey)
+	}
+	if strings.HasPrefix(baseKey, "#") && strings.Contains(baseKey, "@") {
+		return baseKey[:strings.LastIndex(baseKey, "@")]
+	}
+	return e.canonicalParentValue("#_hidden", baseKey)
+}
+
+// objectMovedBase reports whether the object's current direct parent differs
+// from its authored initial location. Nested contents keep their own parent
+// pointer, so moving a container does not mark its contents as moved.
+func (e *Engine) objectMovedBase(baseKey string, state map[string]string) bool {
+	baseKey = normalizeObjectBaseKey(baseKey)
+	return !strings.EqualFold(e.effectiveParent(baseKey, state), e.authoredParent(baseKey))
+}
+
 // objectChildBases returns the sorted state base keys of every object
 // whose direct parent is parentCanonical: state-placed children plus
 // children that only exist as authored $ _location defaults.

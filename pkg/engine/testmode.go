@@ -199,7 +199,7 @@ func (r *testRunner) evalCondition(tokens []Token) bool {
 }
 
 func conditionTokens(trimmed string) []Token {
-	toks := splitQuotedString(trimmed)
+	toks := splitScriptString(trimmed)
 	if len(toks) == 0 {
 		return nil
 	}
@@ -211,7 +211,7 @@ func conditionTokens(trimmed string) []Token {
 	if rest == "" {
 		return nil
 	}
-	return splitQuotedString(rest)
+	return splitScriptString(rest)
 }
 
 func stripLeadingRunes(s string, n int) string {
@@ -290,6 +290,14 @@ func (r *testRunner) run(tc *testCase) *testFailure {
 			frames = frames[:len(frames)-1]
 		}
 	}
+	// Conditional frames only cover lines indented deeper than the ?/~ line.
+	// A line at the same indentation closes the conditional chain and runs
+	// unconditionally (unless a new ? starts another chain).
+	popAtOrDeeperThan := func(indent int) {
+		for len(frames) > 0 && frames[len(frames)-1].indent >= indent {
+			frames = frames[:len(frames)-1]
+		}
+	}
 
 	i := 0
 	for i < len(lines) {
@@ -336,7 +344,7 @@ func (r *testRunner) run(tc *testCase) *testFailure {
 			continue
 		}
 
-		popDeeperThan(ln.indent)
+		popAtOrDeeperThan(ln.indent)
 		active := r.currentActive(frames)
 		kw := firstWordUpper(trimmed)
 		isInput := kw == "INPUT"
@@ -405,7 +413,7 @@ func (r *testRunner) run(tc *testCase) *testFailure {
 			if payload == "" {
 				return r.fail("TEST %s (line %d): EXPECT without a condition", tc.name, ln.num)
 			}
-			if !r.evalCondition(splitQuotedString(payload)) {
+			if !r.evalCondition(splitScriptString(payload)) {
 				return r.fail("TEST %s (line %d): EXPECT failed: %s%s", tc.name, ln.num, payload, r.varDiagnostics(payload))
 			}
 			continue

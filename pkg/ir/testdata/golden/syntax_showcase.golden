@@ -1,5 +1,6 @@
 LANG EN
 GLOBAL_VAR $gold = 10
+ROOM #_main
 ROOM #hall
   VAR $torches = 2
   ON_ENTER

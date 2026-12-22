@@ -104,8 +104,8 @@ Wrap part of a script expression in `( ... )` to evaluate it on its own fresh st
 ### Game Control
 | Word | Description | Stack Effect |
 | :--- | :--- | :--- |
-| `goto` | Moves the player to the target room, running `_exit` / `_enter` hooks and room body. | `<room>` → (void) |
-| `look` | Re-runs the body of the current room without running `_enter`/`_exit`. | (void) → (void) |
+| `goto` | Moves the player to the target room, running `_exit` / `_enter` hooks and the look pipeline (`_before_look` → room body → auto-descriptions → `_after_look`). | `<room>` → (void) |
+| `look` | Re-runs the current room's look pipeline without running `_enter`/`_exit`. | (void) → (void) |
 | `save` | Saves game state to an optional named slot. | `[<slot>]` → (void) |
 | `load` | Loads game state from a named slot. | `<slot>` → (void) |
 | `reset` | Restores the game to initial state. | (void) → (void) |
@@ -192,15 +192,19 @@ Wrap part of a script expression in `( ... )` to evaluate it on its own fresh st
 | `object_children_print` | Prints an object's direct children, one per line (like `player_inventory_print`), using display names (`$ _name` or humanized fallback). | `<@obj>` → (void) |
 | `object_children` | Pushes refs to all direct children (first on top) for `%var` loops: `%item object_children @chest`; bare name = stack (default). | `<@obj>` → `<child>...` |
 | `objects_here` | Pushes refs to all direct occupants of the current room (state-placed, authored default, and room-local objects; first on top) for `%var` loops. | (void) → `<obj>...` |
+| `object_moved` | Pushes `true` when the object's current direct parent differs from its authored initial location (`$ _location` default, else defining room, else `#_hidden`). Direct-parent only: moving a container does not mark its contents moved. Errors on undefined refs. | `<@obj>` → `<bool>` |
+| `object_describe` | Prints the object's description using the same full section execution as typing the object's name alone, with no visibility/filtering logic of its own. Errors on undefined refs. | `<@obj>` → (void) |
 
 ### Interactive Inputs
-| Word | Description | Stack Effect |
-| :--- | :--- | :--- |
-| `input` | Pauses and reads a full line of text. | (void) → `<string>` |
-| `input_word` | Prompts until a single word is entered. | (void) → `<word>` |
-| `input_number` | Prompts until integer between min and max is entered. | `<min> <max>` → `<int>` |
-| `input_float` | Prompts until float between min and max is entered. | `<min> <max>` → `<float>` |
-| `input_password` | Reads input with characters masked; pushes hash. | (void) → `<hash>` |
+Prompts use `> <type$var>` (persistent) or `> <type&var>` (temporary). Numeric types accept an optional `:min..max` range.
+
+| Prompt Syntax | Description |
+| :--- | :--- |
+| `> <text$var> Prompt` | Pauses and reads a full line of text into `$var` / `&var`. |
+| `> <word$var> Prompt` | Prompts until a single word is entered. |
+| `> <number$var[:min..max]> Prompt` | Prompts until an integer (optionally within `[min, max]`) is entered. |
+| `> <float$var[:min..max]> Prompt` | Prompts until a float (optionally within `[min, max]`) is entered. |
+| `> <password$var> Prompt` | Reads input with characters masked and stores a SHA-512 prehash; MUD account storage adds a per-user random salt + PBKDF2-HMAC-SHA256. |
 
 ---
 
@@ -255,6 +259,8 @@ $ _name "Der Dorfplatz von Rabental"
 
 When `$ _name` is unset or empty, the engine falls back to the humanized canonical identifier (`@silver_key` → `silver key`, `#dorfplatz` → `dorfplatz`). Object `_name` values inherit through `< parent` templates and the implicit `_object` fallback; room and object names never bubble into each other. Display names are presentation-only metadata: they are never persisted in save files and never affect parsing, aliases, object matching, or state keys. Inventory listings, container contents, ambiguity/near-miss messages, and `room_name` / `object_name` / `current_room_name` / `current_object_name` use display names. All compiled targets (C89, ES5 JS, Z-Machine, Glulx) implement the same rules (conformance case `27_display_names`).
 * `$_tags`: Enables `<# ... #>` output commands (presentation styles/colours, engine tags, web/media annotations) when `"true"` (default `true`). Set `"false"` or pass `--tags=false` for clean plain output. CLI/compiler flags `--tags=true|false` override the config value.
+* `$_describe_room_objects`: Default `false`. When `true`, each room render prints one blank line followed by the descriptions of all visible direct occupants of the current room (same order as `objects_here`). Objects whose description renders nothing fall back to their display name.
+* `$_describe_dropped_objects`: Default `false`. When `true`, each room render prints one blank line followed by the descriptions of direct room occupants whose current parent differs from their authored initial location (`object_moved`). The scaffold project sets this to `true`. If both describe flags are true, each object prints once. No blank line is printed when no objects are described.
 * `$_id`: Stable game identifier from `$ _id "my-game"` in `config.if` (sanitized), or an 8-character hash fallback when unset. Used for browser storage namespaces (`if:<id>:...`) and available to scripts.
 * `$_start_room`: Starting room reference (default `"#_main"`).
 * `$_language`: Default language code (default `"EN"`).
@@ -292,6 +298,7 @@ Define optional engine-only lifecycle hooks in `data/words.if` or `data/words/*.
 * `^ _before_input`: Runs before waiting for player input.
 * `^ _after_input`: Runs immediately after receiving player input.
 * `^ _before_output` / `^ _after_output`: Hook before and after cycle text output.
+* `^ _before_look` / `^ _after_look`: Wrap every room-render ("look") pipeline: initial start/reset, `goto`, and explicit `look`. Order is `_before_look` → room body → auto-descriptions (if configured) → `_after_look`. If a room body triggers `goto`, the old room's auto-descriptions and `_after_look` run before leaving (callback pairing preserved).
 * `^ _before_known_command` / `^ _after_known_command`: Hook around valid recognized commands.
 * `^ _before_unknown_command` / `^ _after_unknown_command`: Hook around unrecognized commands.
 * `beforeUnknownCommand.if` / `afterUnknownCommand.if`: Hook around invalid/unrecognized commands.
@@ -305,7 +312,7 @@ In MUD mode, players interact using chat/account commands, while scripts invoke 
 * `whisper <user> <message>` (or `@<user> <message>`, `mud_whisper`): Private message to player.
 * `give <user> <item> [amount]` (`mud_give`): Transfer items or currency to another player.
 * `online` (`mud_online`): List active players online.
-* Account management: `mud_create_user`, `mud_login`, `mud_logout`, `mud_change_password`, `mud_change_username`, `mud_delete_user`.
+* Account management: `mud_create_user`, `mud_login`, `mud_logout`, `mud_change_password`, `mud_change_username`, `mud_delete_user`. Usernames match `^[a-zA-Z0-9._-]{3,20}$`; account/save files use the lowercase canonical username (`users/<game>/<username>`, `save/<game>/<username>.if`) while `_name` stores the original mixed-case display spelling. Administrators can manage an existing account offline with `if-mud-server -game <dir> --set-password <username> <new-password>` (rotates salt, invalidates live sessions) or `--set-name <username> <new-name>` (renames account + save file, updates `_name`, invalidates live sessions). Account files store only `_name`, `_salt`, `_hash` (PBKDF2-HMAC-SHA256), `_created`, and `_last_login` (Unix epoch seconds). Failed-login throttling is in RAM only (3 failures / 5-minute lockout; resets on restart or salt change), and a new login closes older sessions for the same canonical username. Server HTTP/HTTPS (`-port`, optional `-tls-port` with `-tls-cert`/`-tls-key`), proxy awareness (`-trust-proxy`), API rate limiting (in-memory per-IP + global), and idle session cleanup (`-session-timeout`) use the Go standard library only.
 
 ---
 
@@ -315,7 +322,7 @@ The engine supports Go build tags (`-tags`) to configure release builds and secu
 
 | Build Tag | Description |
 | :--- | :--- |
-| `dev` | Enables dev builds with `--debug` runtime flag (live variable inspection `$var`, mutation `$var val`, room teleportation `#room`, scope dumps `$`, stack inspection `_stack`, developer commands `_save`, `_load`, `_reset`, `_inventory`, room JSON dumps, unsuppressed logs, and disk-backed `_current.if` active state). Omitted in production builds; normal CLI play keeps active state in RAM while explicit `save`/`load` slots, `--cmd`, `--session`, and `--reset` persist to disk. |
+| `dev` | Enables dev builds with `--debug` runtime flag (live variable inspection `$var`, mutation `$var val`, room teleportation `#room`, scope dumps `$`, stack inspection `_stack`, developer commands `_save`, `_load`, `_reset`, `_inventory`, room JSON dumps, unsuppressed logs, and disk-backed `_current.if` active state). `--debug` is refused at startup for encrypted (embedded) games — debug the plain `data/` source instead. Omitted in production builds; normal CLI play keeps active state in RAM while explicit `save`/`load` slots, `--cmd`, `--session`, and `--reset` persist to disk. |
 | `embedded` | Loads game assets from an in-memory encrypted `assets.blob` archive generated by `if-encrypt`. Only engine-readable story files are packaged; `data/server/` host assets, save state, tests, build outputs, and hidden metadata are excluded. |
 
 ### Useful Build Commands

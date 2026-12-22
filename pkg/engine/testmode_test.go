@@ -65,8 +65,8 @@ TEST conditional_arrange
     ~
         : set $$score 9
     EXPECT = 5 $$score
-    > buy rum
-    < Buy rum branch.
+    INPUT buy rum
+    OUTPUT Buy rum branch.
 `)
 	var out bytes.Buffer
 	code := RunTestCLI([]string{"-game", dataDir}, &out)
@@ -105,6 +105,91 @@ func TestRunTestCLI_ShorthandRejected(t *testing.T) {
 	if !strings.Contains(out.String(), "use INPUT/OUTPUT instead") {
 		t.Fatalf("unexpected report:\n%s", out.String())
 	}
+}
+
+// Lines at the same indentation as a ?/~ line are outside the
+// conditional chain, just like in .if files. Previously they stayed
+// gated by the last branch, so assertions and directives after an
+// else block were silently skipped.
+func TestRunTestCLI_ConditionalScoping(t *testing.T) {
+	t.Run("unconditional_after_else_branch", func(t *testing.T) {
+		dataDir := writeTestProject(t, `TEST same_indent_after_else
+    ? = 1 1
+        : set $$score 5
+    ~
+        : set $$score 9
+    : set $$score 3
+    ? = 1 1
+        EXPECT = 3 $$score
+`)
+		var out bytes.Buffer
+		code := RunTestCLI([]string{"-game", dataDir}, &out)
+		if code != 0 {
+			t.Fatalf("expected exit 0, got %d\noutput:\n%s", code, out.String())
+		}
+		if !strings.Contains(out.String(), "1 passed, 0 failed") {
+			t.Fatalf("unexpected report:\n%s", out.String())
+		}
+	})
+
+	t.Run("unconditional_after_false_if", func(t *testing.T) {
+		dataDir := writeTestProject(t, `TEST same_indent_after_false_if
+    ? = 1 0
+        : set $$score 9
+    : set $$score 4
+    ? = 1 1
+        EXPECT = 4 $$score
+`)
+		var out bytes.Buffer
+		code := RunTestCLI([]string{"-game", dataDir}, &out)
+		if code != 0 {
+			t.Fatalf("expected exit 0, got %d\noutput:\n%s", code, out.String())
+		}
+		if !strings.Contains(out.String(), "1 passed, 0 failed") {
+			t.Fatalf("unexpected report:\n%s", out.String())
+		}
+	})
+
+	t.Run("nested_chains_restore_outer_branch", func(t *testing.T) {
+		dataDir := writeTestProject(t, `TEST nested_chains
+    ? = 1 1
+        : set $$score 10
+        ? = 1 0
+            : set $$score 99
+        : set $$score + 5 $$score
+        ? = 1 1
+            : set $$score + 1 $$score
+    ~
+        : set $$score 50
+    EXPECT = 16 $$score
+`)
+		var out bytes.Buffer
+		code := RunTestCLI([]string{"-game", dataDir}, &out)
+		if code != 0 {
+			t.Fatalf("expected exit 0, got %d\noutput:\n%s", code, out.String())
+		}
+		if !strings.Contains(out.String(), "1 passed, 0 failed") {
+			t.Fatalf("unexpected report:\n%s", out.String())
+		}
+	})
+
+	t.Run("shorthand_after_else_is_not_skipped", func(t *testing.T) {
+		dataDir := writeTestProject(t, `TEST shorthand_after_else
+    ? = 1 1
+        : set $$score 5
+    ~
+        : set $$score 9
+    > buy rum
+`)
+		var out bytes.Buffer
+		code := RunTestCLI([]string{"-game", dataDir}, &out)
+		if code != 1 {
+			t.Fatalf("expected exit 1 for shorthand after conditional, got %d\noutput:\n%s", code, out.String())
+		}
+		if !strings.Contains(out.String(), "use INPUT/OUTPUT instead") {
+			t.Fatalf("unexpected report:\n%s", out.String())
+		}
+	})
 }
 
 func TestRunTestCLI_NoTestFolder(t *testing.T) {

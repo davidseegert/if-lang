@@ -19,4 +19,6 @@ $ _message_cant_do_that "You can't do that with the &_object .. ."
 $ _message_missing_object "What do you want to &_command .. ?"
 $ _message_ambiguous "Which do you mean: &_objects .. ?"
 $ _tags true
+$ _describe_room_objects false
+$ _describe_dropped_objects true
 $ _start_room "#_main"

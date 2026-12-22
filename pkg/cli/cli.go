@@ -150,7 +150,7 @@ func Run(args []string) {
 	var logModeStr, logName, logDir string
 	if engine.DevMode {
 		args = engine.NormalizeLogArgs(args)
-		flags.BoolVar(&debug, "debug", false, "Enable debug features (dev build only)")
+		flags.BoolVar(&debug, "debug", false, "Enable debug features (dev build only; unavailable for encrypted games)")
 		flags.StringVar(&logModeStr, "log", "", "Enable session logging: full, misses, inputs (dev build only)")
 		flags.StringVar(&logName, "log-name", "", "Optional name prefix for session log filename (dev build only)")
 		flags.StringVar(&logDir, "log-dir", "", "Optional directory for session logs (dev build only)")
@@ -175,9 +175,11 @@ func Run(args []string) {
 
 	tagsOverride := strings.TrimSpace(*tagsFlag)
 	if tagsOverride != "" {
-		if _, err := strconv.ParseBool(tagsOverride); err != nil {
+		b, err := strconv.ParseBool(tagsOverride)
+		if err != nil {
 			log.Fatalf("Invalid --tags value %q (use true or false)", tagsOverride)
 		}
+		tagsOverride = strconv.FormatBool(b)
 	}
 
 	// Active session state (_current.if / session file) stays on disk in debug
@@ -190,6 +192,9 @@ func Run(args []string) {
 		e, err := engine.NewEngine(&OneShotIO{}, *gameDir, false, false, nil)
 		if err != nil {
 			log.Fatalf("Initialization failed: %v", err)
+		}
+		if debug && !e.DebugAllowed() {
+			log.Fatalf("--debug is unavailable for encrypted games (debug the plain data/ source instead)")
 		}
 		if tagsOverride != "" {
 			e.OverrideConfig("_tags", tagsOverride)
@@ -228,6 +233,9 @@ func Run(args []string) {
 	e, err := engine.NewEngine(stdIO, *gameDir, false, false, nil)
 	if err != nil {
 		log.Fatalf("Initialization failed: %v", err)
+	}
+	if debug && !e.DebugAllowed() {
+		log.Fatalf("--debug is unavailable for encrypted games (debug the plain data/ source instead)")
 	}
 	if !persistentActiveState {
 		e.UseEphemeralCurrentState()

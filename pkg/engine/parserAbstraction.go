@@ -1275,9 +1275,7 @@ func (e *Engine) parseInputAbstraction(input string, room room) {
 		if objectData != "" {
 			e.rememberFocus(match{objectName: refObject})
 			e.executeCallback("_before_known_command")
-			e.SetScriptContext(ctxRoom, refObject)
-			e.interpret(objectData)
-			e.flowSignal = flowNone
+			e.interpretObjectSectionRaw(objectData, ctxRoom, refObject)
 			e.executeCallback("_after_known_command")
 		}
 		return

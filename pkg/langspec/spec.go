@@ -70,6 +70,8 @@ var Callbacks = []string{
 	"_after_known_command",
 	"_before_unknown_command",
 	"_after_unknown_command",
+	"_before_look",
+	"_after_look",
 }
 
 func mudUnsupported() map[Target]string {
@@ -829,6 +831,26 @@ var Words = []WordSpec{
 		GrammarGroup: GroupInventory,
 	},
 	{
+		Name:         "object_moved",
+		Signature:    "<@object> → <bool>",
+		Description:  "Pushes true when the object's current direct parent differs from its authored initial location (definition $ _location, else its defining room, else #_hidden for global objects). Nested contents are not marked moved when their container moves. Errors on undefined object references.",
+		Category:     "Variables & Inventory",
+		PopCount:     1,
+		PushCount:    1,
+		Example:      "? object_moved $item",
+		GrammarGroup: GroupInventory,
+	},
+	{
+		Name:         "object_describe",
+		Signature:    "<@object> → (void)",
+		Description:  "Prints the object's description using the same full section execution as typing the object's name alone, with no visibility or filtering logic of its own. Errors on undefined object references.",
+		Category:     "Variables & Inventory",
+		PopCount:     1,
+		PushCount:    0,
+		Example:      ": object_describe $item",
+		GrammarGroup: GroupInventory,
+	},
+	{
 		Name:         "room_name",
 		Signature:    "<#room> → <string>",
 		Description:  "Pushes the display name for a room reference: its authored `_name` when set, otherwise the humanized room identifier (no leading `#`).",
@@ -1223,6 +1245,18 @@ var SystemVars = []SystemVarSpec{
 		Name:        "$_message_ai_resolved",
 		Description: "Optional message printed when AI intent resolution maps player input to a command (`&_command` = resolved `.if` command). Executable .if text or a ~word reference.",
 		DefaultVal:  "\"\"",
+		ReadOnly:    true,
+	},
+	{
+		Name:        "$_describe_room_objects",
+		Description: "When true, every room render (start/reset, goto, look) prints a blank line followed by the descriptions of all visible direct occupants of the current room. Default false.",
+		DefaultVal:  "false",
+		ReadOnly:    true,
+	},
+	{
+		Name:        "$_describe_dropped_objects",
+		Description: "When true, every room render (start/reset, goto, look) prints a blank line followed by the descriptions of direct room occupants whose current parent differs from their authored initial location (object_moved). Default false. If _describe_room_objects is also true, each object prints once.",
+		DefaultVal:  "false",
 		ReadOnly:    true,
 	},
 }

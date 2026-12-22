@@ -71,7 +71,7 @@ func (e *Engine) stackPopUser() string {
 	}
 
 	// Check if user file exists
-	if _, err := e.loadUserHash(username); err != nil {
+	if !e.userExists(username) {
 		e.printfOut("ERROR: User %s does not exist.\n", username)
 		return ""
 	}
@@ -230,6 +230,20 @@ func splitQuotedString(s string) []Token {
 	tokens := make([]Token, 0, len(spans))
 	for _, sp := range spans {
 		tokens = append(tokens, NewToken(s[sp.Start:sp.End], sp.Start+1, sp.End+1)) // +1 for 1-indexed columns
+	}
+
+	return tokens
+}
+
+// splitScriptString splits a script/condition line into tokens in a single pass
+// with '(' and ')' as standalone delimiters so quoted strings right after '('
+// (e.g. `("hello world")`) remain intact. Returns 1-indexed columns.
+func splitScriptString(s string) []Token {
+	spans := lex.Scan(s, lex.Options{StopAtComment: true, SplitParens: true})
+
+	tokens := make([]Token, 0, len(spans))
+	for _, sp := range spans {
+		tokens = append(tokens, NewToken(s[sp.Start:sp.End], sp.Start+1, sp.End+1))
 	}
 
 	return tokens
@@ -878,9 +892,11 @@ func (e *Engine) expandProtocolSpan(span string) string {
 	last := 0
 	for _, m := range lex.Scan(inner, lex.Options{}) {
 		b.WriteString(inner[last:m.Start])
-		// Mirror printFormattedLine: string values are unquoted when printed.
-		val := e.resolveValue(inner[m.Start:m.End])
-		if isString(val) {
+		// Mirror printFormattedLine: unquote only values resolved from variables,
+		// preserving literal quoted arguments inside protocol tags.
+		raw := inner[m.Start:m.End]
+		val := e.resolveValue(raw)
+		if val != raw && isString(val) {
 			if unquoted, err := strconv.Unquote(val); err == nil {
 				val = unquoted
 			}

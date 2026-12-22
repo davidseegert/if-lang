@@ -21,7 +21,7 @@ func (e *Engine) RegisterMudCommands() {
 		}
 
 		// Broadcast to room
-		e.Mud.Broadcast(e.CurrentRoomName(), fmt.Sprintf("%s says: %s", e.CurrentUser(), message))
+		e.Mud.Broadcast(e.CurrentRoomName(), fmt.Sprintf("%s says: %s", e.CurrentDisplayName(), message))
 		e.printfOut("You say: %s\n", message)
 	})
 
@@ -38,7 +38,7 @@ func (e *Engine) RegisterMudCommands() {
 		}
 
 		// Broadcast action
-		e.Mud.Broadcast(e.CurrentRoomName(), fmt.Sprintf("%s %s", e.CurrentUser(), message))
+		e.Mud.Broadcast(e.CurrentRoomName(), fmt.Sprintf("%s %s", e.CurrentDisplayName(), message))
 		e.printfOut("You %s\n", message)
 	})
 
@@ -82,7 +82,12 @@ func (e *Engine) RegisterMudCommands() {
 			return
 		}
 
-		if strings.EqualFold(targetUser, e.CurrentUser()) {
+		targetCanonical, targetDisplay, ok := normalizeUsername(targetUser)
+		if !ok {
+			e.printfOut("User %s is not here.\n", targetUser)
+			return
+		}
+		if targetCanonical == e.CurrentUser() {
 			e.printlnOut("You can't give items to yourself.")
 			return
 		}
@@ -91,7 +96,7 @@ func (e *Engine) RegisterMudCommands() {
 		e.updateInventory(item, -amount)
 
 		// Determine target file path
-		targetPath := filepath.Join(e.getGameSaveFolderPath(), targetUser+".if")
+		targetPath := filepath.Join(e.getGameSaveFolderPath(), targetCanonical+".if")
 
 		if err := e.updateFileInventory(targetPath, item, amount); err != nil {
 			e.printfOut("Error giving item: %v\n", err)
@@ -101,11 +106,11 @@ func (e *Engine) RegisterMudCommands() {
 		}
 
 		if amount == 1 {
-			e.printfOut("You gave %s to %s.\n", item, targetUser)
-			e.Mud.Broadcast(e.CurrentRoomName(), fmt.Sprintf("%s gave %s to %s.", e.CurrentUser(), item, targetUser))
+			e.printfOut("You gave %s to %s.\n", item, targetDisplay)
+			e.Mud.Broadcast(e.CurrentRoomName(), fmt.Sprintf("%s gave %s to %s.", e.CurrentDisplayName(), item, targetDisplay))
 		} else {
-			e.printfOut("You gave %d %s to %s.\n", amount, item, targetUser)
-			e.Mud.Broadcast(e.CurrentRoomName(), fmt.Sprintf("%s gave %d %s to %s.", e.CurrentUser(), amount, item, targetUser))
+			e.printfOut("You gave %d %s to %s.\n", amount, item, targetDisplay)
+			e.Mud.Broadcast(e.CurrentRoomName(), fmt.Sprintf("%s gave %d %s to %s.", e.CurrentDisplayName(), amount, item, targetDisplay))
 		}
 	})
 
@@ -157,7 +162,7 @@ func (e *Engine) RegisterMudCommands() {
 
 		// Send private payload
 		// Format: "User whispers: message"
-		e.Mud.SendToUser(targetUser, fmt.Sprintf("%s whispers: %s", e.CurrentUser(), message))
+		e.Mud.SendToUser(targetUser, fmt.Sprintf("%s whispers: %s", e.CurrentDisplayName(), message))
 		e.printfOut("You whisper to %s: %s\n", targetUser, message)
 	})
 }

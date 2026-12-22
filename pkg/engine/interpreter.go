@@ -388,14 +388,21 @@ func (e *Engine) interpretLine(line string, lineIndent int, lastIfIndent int, la
 
 	switch tokenVal[0] {
 	case ';':
-		e.interpretScriptLine(tokens[1:])
+		stoks := splitScriptString(line)
+		if len(stoks) > 1 {
+			e.interpretScriptLine(stoks[1:])
+		}
 	case ':':
 		e.clearStack()
-		e.interpretScriptLine(tokens[1:])
+		stoks := splitScriptString(line)
+		if len(stoks) > 1 {
+			e.interpretScriptLine(stoks[1:])
+		}
 	case '?':
 		isIf = true
 		e.clearStack()
-		if e.interpretScriptLine(tokens[1:]) {
+		stoks := splitScriptString(line)
+		if len(stoks) > 1 && e.interpretScriptLine(stoks[1:]) {
 			returnValue := e.stackPopBoolean()
 			if returnValue {
 				extendIndentation = true
@@ -409,7 +416,8 @@ func (e *Engine) interpretLine(line string, lineIndent int, lastIfIndent int, la
 			// Conditional Loop
 			loopType = LoopTypeConditional
 			e.clearStack()
-			if e.interpretScriptLine(tokens[1:]) {
+			stoks := splitScriptString(line)
+			if len(stoks) > 1 && e.interpretScriptLine(stoks[1:]) {
 				returnValue := e.stackPopBoolean()
 				if returnValue {
 					extendIndentation = true
@@ -422,7 +430,10 @@ func (e *Engine) interpretLine(line string, lineIndent int, lastIfIndent int, la
 
 			// Execute rest of line to get values
 			e.clearStack()
-			_ = e.interpretScriptLine(tokens[1:])
+			stoks := splitScriptString(line)
+			if len(stoks) > 1 {
+				_ = e.interpretScriptLine(stoks[1:])
+			}
 
 			// Pop ALL values from stack into slice
 			values := []string{}
@@ -459,7 +470,8 @@ func (e *Engine) interpretLine(line string, lineIndent int, lastIfIndent int, la
 			if len(tokens) > 1 {
 				// Elseif with condition - evaluate the condition
 				e.clearStack()
-				if e.interpretScriptLine(tokens[1:]) {
+				stoks := splitScriptString(line)
+				if len(stoks) > 1 && e.interpretScriptLine(stoks[1:]) {
 					returnValue := e.stackPopBoolean()
 					if returnValue {
 						extendIndentation = true

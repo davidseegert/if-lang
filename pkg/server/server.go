@@ -100,7 +100,7 @@ func Run(args []string) {
 	var logModeStr, logName, logDir string
 	if engine.DevMode {
 		args = engine.NormalizeLogArgs(args)
-		flags.BoolVar(&debug, "debug", false, "Enable debug features (dev build only)")
+		flags.BoolVar(&debug, "debug", false, "Enable debug features (dev build only; unavailable for encrypted games)")
 		flags.StringVar(&logModeStr, "log", "", "Enable session logging: full, misses, inputs (dev build only)")
 		flags.StringVar(&logName, "log-name", "", "Optional name prefix for session log filename (dev build only)")
 		flags.StringVar(&logDir, "log-dir", "", "Optional directory for session logs (dev build only)")
@@ -108,9 +108,11 @@ func Run(args []string) {
 	flags.Parse(args)
 	tagsOverride := strings.TrimSpace(*tagsFlag)
 	if tagsOverride != "" {
-		if _, err := strconv.ParseBool(tagsOverride); err != nil {
+		b, err := strconv.ParseBool(tagsOverride)
+		if err != nil {
 			log.Fatalf("Invalid --tags value %q (use true or false)", tagsOverride)
 		}
+		tagsOverride = strconv.FormatBool(b)
 	}
 
 	var logMode engine.LogMode
@@ -119,6 +121,16 @@ func Run(args []string) {
 		logMode, err = engine.ParseLogMode(logModeStr)
 		if err != nil {
 			log.Fatalf("%v", err)
+		}
+	}
+
+	if debug {
+		probe, err := engine.NewEngine(nil, *gameDir, false, false, nil)
+		if err != nil {
+			log.Fatalf("Initialization failed: %v", err)
+		}
+		if !probe.DebugAllowed() {
+			log.Fatalf("--debug is unavailable for encrypted games (debug the plain data/ source instead)")
 		}
 	}
 
@@ -191,21 +203,36 @@ func Run(args []string) {
 		var req struct {
 			Input string `json:"input"`
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, err.Error(), 400)
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if len(req.Input) > 16<<10 {
+			http.Error(w, "input too large", http.StatusRequestEntityTooLarge)
 			return
 		}
 
-		go func() {
-			select {
-			case webIO.inputChan <- req.Input:
-			case <-r.Context().Done():
-			case <-time.After(2 * time.Second):
-			}
-		}()
-		w.WriteHeader(http.StatusOK)
+		timer := time.NewTimer(2 * time.Second)
+		defer timer.Stop()
+		select {
+		case webIO.inputChan <- req.Input:
+			w.WriteHeader(http.StatusOK)
+		case <-r.Context().Done():
+		case <-timer.C:
+			http.Error(w, "input queue full", http.StatusServiceUnavailable)
+		}
 	})
 
+	srv := &http.Server{
+		Addr:              ":" + cleanPort,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
 	log.Printf("Starting server on http://localhost:%s", cleanPort)
-	log.Fatal(http.ListenAndServe(":"+cleanPort, mux))
+	log.Fatal(srv.ListenAndServe())
 }

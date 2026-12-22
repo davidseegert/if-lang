@@ -188,7 +188,7 @@ func TestMudCommands(t *testing.T) {
 		e.writeKeyValue(e.getCurrentFilePath(), "@coin$_location", "_inventory")
 
 		// Setup otherUser file
-		otherUserPath := filepath.Join(e.getGameSaveFolderPath(), "otherUser.if")
+		otherUserPath := filepath.Join(e.getGameSaveFolderPath(), "otheruser.if")
 		// Ensure clean start
 		os.Remove(otherUserPath)
 		// e.updateFileInventory creates file if needed (implicitly via writeKeyValue)

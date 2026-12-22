@@ -1,0 +1,28 @@
+START BODY
+@ bag
+    A leather bag.
+@ key
+    A small brass key.
+
+! setup
+    : object_move @coin #start
+    : object_move @key @bag
+    moved_coin= ..
+    : print object_moved @coin
+    ..
+    moved_bag= ..
+    : print object_moved @bag
+    ..
+    moved_key= ..
+    : print object_moved @key
+    ..
+
+! desc
+    : object_describe @key
+    : object_describe @coin
+    : object_describe @missing
+
+! back
+    : object_move @key #start
+    moved_key_after= ..
+    : print object_moved @key

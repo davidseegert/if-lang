@@ -1294,7 +1294,7 @@ func (c *compiler) emitNodes(b *strings.Builder, indent string, roomID, objNameI
 				}
 			}
 			if !x.SuppressNewline {
-				b.WriteString(indent + "putchar('\\n');\n")
+				b.WriteString(indent + "rt_emit_newline();\n")
 			}
 
 		case ir.ScriptNode:
@@ -1688,6 +1688,10 @@ func (c *compiler) emitWord(b *strings.Builder, indent string, roomID, objNameID
 		b.WriteString(indent + "rt_word_object_children_print();\n")
 	case "objects_here":
 		b.WriteString(indent + "rt_word_objects_here();\n")
+	case "object_moved":
+		b.WriteString(indent + "rt_word_object_moved();\n")
+	case "object_describe":
+		b.WriteString(indent + "rt_word_object_describe();\n")
 	case "room_name":
 		b.WriteString(indent + "rt_word_room_name();\n")
 	case "object_name":
@@ -2019,7 +2023,7 @@ func emitFputsChunked(b *strings.Builder, indent, s string) {
 				n = chunkBytes
 			}
 		}
-		b.WriteString(indent + "fputs(" + cQuote(s[:n]) + ", stdout);\n")
+		b.WriteString(indent + "rt_emit_str(" + cQuote(s[:n]) + ");\n")
 		s = s[n:]
 	}
 }

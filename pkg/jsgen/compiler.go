@@ -1663,6 +1663,7 @@ func (b *fnBuilder) emitWord(roomID, objNameID int, word string, blockDepth int)
 		"player_inventory", "player_inventory_print", "ambiguous_objects", "player_take", "player_drop", "player_use", "player_has",
 		"object_move", "object_hide", "object_show",
 		"object_parent", "object_inside", "object_count", "object_children", "object_children_print",
+		"object_moved", "object_describe",
 		"objects_here",
 		"room_name", "object_name", "current_room_name", "current_object_name",
 		"set", "get", "unset", "exists", "call", "word_of":

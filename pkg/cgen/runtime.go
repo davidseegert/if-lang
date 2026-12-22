@@ -97,6 +97,7 @@ func (c *compiler) renderC() string {
 #define LOOP_MAX_DEPTH 16
 #define LOOP_POOL_CAP 256
 #define FRAME_CAP 64
+#define LOOK_MAX_DEPTH 16
 #define DYNSTR_SLOTS 128
 #define DYNSTR_STRIDE 512
 #define OVF_CAP 64
@@ -289,6 +290,8 @@ void rt_word_object_count(void);
 void rt_word_object_children(void);
 void rt_word_object_children_print(void);
 void rt_word_objects_here(void);
+void rt_word_object_moved(void);
+void rt_word_object_describe(void);
 void rt_word_room_name(void);
 void rt_word_object_name(void);
 void rt_word_current_room_name(void);
@@ -330,6 +333,8 @@ void rt_init_state(void);
 	fmt.Fprintf(&out, "static void (*const MSG_FN_MISSING_OBJECT)(void) = %s;\n", msgFnOrNull("_message_missing_object"))
 	fmt.Fprintf(&out, "static void (*const MSG_FN_AMBIGUOUS)(void) = %s;\n", msgFnOrNull("_message_ambiguous"))
 	fmt.Fprintf(&out, "static void (*const MSG_FN_MUD_DISABLED)(void) = %s;\n\n", msgFnOrNull("_message_mud_disabled"))
+	fmt.Fprintf(&out, "static void (*const CB_BEFORE_LOOK)(void) = %s;\n", cbFnOrNull(c.callbackFns, "_before_look"))
+	fmt.Fprintf(&out, "static void (*const CB_AFTER_LOOK)(void) = %s;\n\n", cbFnOrNull(c.callbackFns, "_after_look"))
 
 	// Emit static metadata tables
 	numPersist := len(c.persistSpecs)
@@ -377,6 +382,8 @@ void rt_init_state(void);
 	fmt.Fprintf(&out, "#define TEMP_SLOT_OBJ %d\n", c.tempMap["_object"])
 	fmt.Fprintf(&out, "#define TEMP_SLOT_OBJS %d\n", c.tempMap["_objects"])
 	fmt.Fprintf(&out, "#define HAS_IGNORE %d\n", boolToInt(c.proj.HasIgnore))
+	fmt.Fprintf(&out, "#define CFG_DESCRIBE_ROOM_OBJECTS %d\n", boolToInt(cConfigBool(c.proj.Config, "_describe_room_objects")))
+	fmt.Fprintf(&out, "#define CFG_DESCRIBE_DROPPED_OBJECTS %d\n", boolToInt(cConfigBool(c.proj.Config, "_describe_dropped_objects")))
 	fmt.Fprintf(&out, "#define NUM_PHRASE_ALIASES %d\n", len(c.proj.PhraseAliases))
 	fmt.Fprintf(&out, "#define NUM_SPLIT_ALIASES %d\n\n", len(c.proj.SplitAliases))
 
@@ -395,6 +402,9 @@ static int g_focus_obj = -1;
 static int g_quit = 0;
 static int g_reset_req = 0;
 static int g_flow_sig = 0;
+static int g_look_depth = 0;
+static int g_look_room[LOOK_MAX_DEPTH];
+static int g_look_done[LOOK_MAX_DEPTH];
 
 int g_style_on = 0;
 int g_style_fg = 0;
@@ -945,7 +955,7 @@ static int g_ovf_count = 0;
 	out.WriteString("void rt_init_state(void) {\n")
 	out.WriteString("    int i;\n")
 	out.WriteString("    g_sp = 0;\n    g_stack_base = 0;\n    g_param_sp = 0;\n    g_cur_room = START_ROOM_ID;\n    g_ctx_room = 0;\n    g_ctx_obj = 0;\n    g_focus_obj = -1;\n    g_ambig_count = 0;\n    g_quit = 0;\n    g_reset_req = 0;\n    g_flow_sig = 0;\n    g_last_input[0] = '\\0';\n    (void)MSG_FN_MUD_DISABLED;\n")
-	out.WriteString("    g_loop_depth = 0;\n    g_loop_pool_top = 0;\n    g_frame_depth = 0;\n    g_ovf_count = 0;\n")
+	out.WriteString("    g_loop_depth = 0;\n    g_loop_pool_top = 0;\n    g_frame_depth = 0;\n    g_ovf_count = 0;\n    g_look_depth = 0;\n")
 	out.WriteString(fmt.Sprintf("    for (i = 0; i < %d; i++) { persist_vars[i] = make_val(TY_UNSET, 0, 0, NULL); persist_init_vars[i] = make_val(TY_UNSET, 0, 0, NULL); }\n", numPersist))
 	for i, init := range c.persistInit {
 		if init.ty != tyUnset {
@@ -985,8 +995,38 @@ func cCallCb(cbs map[string]string, name string) string {
 	return ""
 }
 
+func cbFnOrNull(cbs map[string]string, name string) string {
+	if fn, ok := cbs[name]; ok {
+		return fn
+	}
+	return "NULL"
+}
+
+func cConfigBool(cfg map[string]string, key string) bool {
+	val, ok := cfg[key]
+	if !ok {
+		return false
+	}
+	val = strings.TrimSpace(val)
+	return strings.EqualFold(val, "true") || val == "1"
+}
+
 func cRuntimeBody(cbs map[string]string) string {
-	return fmt.Sprintf(`static void rt_utf8_toupper(const char *src, char *dst, int dst_cap) {
+	return fmt.Sprintf(`static unsigned long g_output_seq = 0;
+
+static void rt_emit_str(const char *s) {
+    if (s != NULL && s[0] != '\0') {
+        g_output_seq++;
+        fputs(s, stdout);
+    }
+}
+
+static void rt_emit_newline(void) {
+    g_output_seq++;
+    putchar('\n');
+}
+
+static void rt_utf8_toupper(const char *src, char *dst, int dst_cap) {
     int i = 0;
     int j = 0;
     while (src[i] != '\0' && j < dst_cap - 4) {
@@ -1306,6 +1346,146 @@ static int rt_effective_parent(int sid) {
     return LOC_HIDDEN;
 }
 
+static int rt_authored_parent(int sid) {
+    if (sid < 0 || sid >= NUM_OBJ_STATES) {
+        return LOC_HIDDEN;
+    }
+    if (obj_state_init_loc[sid] != 0) {
+        return obj_state_init_loc[sid];
+    }
+    if (obj_state_room[sid] > 0) {
+        return obj_state_room[sid];
+    }
+    return LOC_HIDDEN;
+}
+
+static int rt_object_moved_sid(int sid) {
+    return rt_effective_parent(sid) != rt_authored_parent(sid);
+}
+
+static void rt_describe_obj_sid(int sid, int fallback) {
+    int oid;
+    int idx;
+    int old_room;
+    int old_obj;
+    unsigned long before;
+    if (sid < 0 || sid >= NUM_OBJ_STATES) {
+        return;
+    }
+    oid = obj_state_name[sid];
+    idx = rt_find_obj_by_scope(obj_state_room[sid], oid);
+    if (idx < 0) {
+        return;
+    }
+    before = g_output_seq;
+    old_room = g_ctx_room;
+    old_obj = g_ctx_obj;
+    g_ctx_room = obj_state_room[sid];
+    g_ctx_obj = oid;
+    if (idx >= 0 && obj_table[idx].desc_fn != NULL) {
+        obj_table[idx].desc_fn();
+        g_flow_sig = 0;
+    }
+    if (fallback && g_output_seq == before) {
+        fputs(obj_state_label[sid], stdout);
+        putchar(10);
+        g_output_seq++;
+    }
+    g_ctx_room = old_room;
+    g_ctx_obj = old_obj;
+}
+
+static void rt_look_finalize_depth(int d) {
+    int room;
+    int any = 0;
+    int k;
+    if (d < 0 || d >= g_look_depth) {
+        return;
+    }
+    if (g_look_done[d]) {
+        return;
+    }
+    g_look_done[d] = 1;
+    room = g_look_room[d];
+    if (CFG_DESCRIBE_ROOM_OBJECTS || CFG_DESCRIBE_DROPPED_OBJECTS) {
+        for (k = 0; k < NUM_OBJ_STATES; k++) {
+            int sid = obj_state_sort_order[k];
+            if (rt_effective_parent(sid) != room) {
+                continue;
+            }
+            if (rt_find_obj_by_scope(obj_state_room[sid], obj_state_name[sid]) < 0) {
+                continue;
+            }
+            if (!CFG_DESCRIBE_ROOM_OBJECTS && !(CFG_DESCRIBE_DROPPED_OBJECTS && rt_object_moved_sid(sid))) {
+                continue;
+            }
+            if (!any) {
+                any = 1;
+                putchar(10);
+                g_output_seq++;
+            }
+            rt_describe_obj_sid(sid, 1);
+        }
+    }
+    if (CB_AFTER_LOOK != NULL) {
+        CB_AFTER_LOOK();
+        g_flow_sig = 0;
+    }
+}
+
+static void rt_flush_active_look(void) {
+    int i;
+    for (i = g_look_depth - 1; i >= 0; i--) {
+        if (!g_look_done[i]) {
+            rt_look_finalize_depth(i);
+            return;
+        }
+    }
+}
+
+static int rt_look_begin(int room) {
+    int d;
+    if (g_look_depth >= LOOK_MAX_DEPTH) {
+        return 0;
+    }
+    d = g_look_depth;
+    g_look_room[d] = room;
+    g_look_done[d] = 0;
+    g_look_depth++;
+    if (CB_BEFORE_LOOK != NULL) {
+        CB_BEFORE_LOOK();
+        g_flow_sig = 0;
+    }
+    if (g_look_done[d] || g_cur_room != room) {
+        return 0;
+    }
+    return 1;
+}
+
+static void rt_look_end(void) {
+    int d;
+    if (g_look_depth <= 0) {
+        return;
+    }
+    d = g_look_depth - 1;
+    if (!g_look_done[d]) {
+        rt_look_finalize_depth(d);
+    }
+    g_look_depth--;
+}
+
+static void rt_render_room_look(int room) {
+    int active;
+    g_ctx_room = room;
+    g_ctx_obj = 0;
+    active = rt_look_begin(room);
+    if (active && room >= 1 && room <= NUM_ROOMS && room_table[room].desc_fn != NULL) {
+        room_table[room].desc_fn();
+        g_flow_sig = 0;
+    }
+    rt_look_end();
+}
+
 static IfVal rt_make_obj_val_from_sid(int sid) {
     char buf[DYNSTR_STRIDE];
     const char *disp;
@@ -1571,13 +1751,13 @@ void rt_print_val(IfVal v) {
     char buf[64];
     if (v.ty == TY_NUM) {
         rt_format_num(v.num, buf);
-        fputs(buf, stdout);
+        rt_emit_str(buf);
     } else if (v.ty == TY_BOOL) {
-        fputs(v.id ? "true" : "false", stdout);
+        rt_emit_str(v.id ? "true" : "false");
     } else if (v.ty == TY_STR || v.ty == TY_ROOM || v.ty == TY_OBJ) {
-        fputs(v.str ? v.str : "", stdout);
+        rt_emit_str(v.str ? v.str : "");
     } else {
-        fputs("ERROR", stdout);
+        rt_emit_str("ERROR");
     }
 }
 
@@ -2687,6 +2867,7 @@ void rt_word_goto(void) {
         printf("ERROR: Expected Room.\n");
         return;
     }
+    rt_flush_active_look();
     if (g_cur_room >= 1 && g_cur_room <= NUM_ROOMS) {
         g_ctx_room = g_cur_room;
         g_ctx_obj = 0;
@@ -2703,23 +2884,17 @@ void rt_word_goto(void) {
         room_table[g_cur_room].enter_fn();
         g_flow_sig = 0;
     }
-    if (room_table[g_cur_room].desc_fn != NULL) {
-        room_table[g_cur_room].desc_fn();
-        g_flow_sig = 0;
-    }
+    rt_render_room_look(g_cur_room);
 }
 
 void rt_word_look(void) {
-    g_ctx_room = g_cur_room;
-    g_ctx_obj = 0;
-    if (g_cur_room >= 1 && g_cur_room <= NUM_ROOMS && room_table[g_cur_room].desc_fn != NULL) {
-        room_table[g_cur_room].desc_fn();
-        g_flow_sig = 0;
-    }
+    rt_flush_active_look();
+    rt_render_room_look(g_cur_room);
 }
 
 void rt_word_reset(void) {
     rt_init_state();
+    g_look_depth = 0;
     g_reset_req = 1;
     if (g_cur_room >= 1 && g_cur_room <= NUM_ROOMS) {
         g_ctx_room = g_cur_room;
@@ -2728,10 +2903,7 @@ void rt_word_reset(void) {
             room_table[g_cur_room].enter_fn();
             g_flow_sig = 0;
         }
-        if (room_table[g_cur_room].desc_fn != NULL) {
-            room_table[g_cur_room].desc_fn();
-            g_flow_sig = 0;
-        }
+        rt_render_room_look(g_cur_room);
     }
     g_ctx_room = 0;
     g_ctx_obj = 0;
@@ -2910,12 +3082,8 @@ void rt_word_load(void) {
     }
     fclose(f);
     if (g_cur_room >= 1 && g_cur_room <= NUM_ROOMS) {
-        g_ctx_room = g_cur_room;
-        g_ctx_obj = 0;
-        if (room_table[g_cur_room].desc_fn != NULL) {
-            room_table[g_cur_room].desc_fn();
-            g_flow_sig = 0;
-        }
+        rt_flush_active_look();
+        rt_render_room_look(g_cur_room);
     }
 }
 
@@ -2955,6 +3123,48 @@ static int rt_pick_obj_state(int obj_name_id) {
         }
     }
     return -1;
+}
+
+void rt_word_object_moved(void) {
+    IfVal v = rt_pop_resolved();
+    int sid;
+    int idx;
+    if (v.ty != TY_OBJ || v.id <= 0) {
+        printf("ERROR: Expected Object.\n");
+        return;
+    }
+    sid = rt_pick_obj_state(v.id);
+    if (sid < 0) {
+        printf("ERROR: File for object [%%s] does not exist.\n", v.str ? v.str : "");
+        return;
+    }
+    idx = rt_find_obj_by_scope(obj_state_room[sid], obj_state_name[sid]);
+    if (idx < 0) {
+        printf("ERROR: File for object [%%s] does not exist.\n", v.str ? v.str : "");
+        return;
+    }
+    rt_push(make_val(TY_BOOL, 0, rt_object_moved_sid(sid), NULL));
+}
+
+void rt_word_object_describe(void) {
+    IfVal v = rt_pop_resolved();
+    int sid;
+    int idx;
+    if (v.ty != TY_OBJ || v.id <= 0) {
+        printf("ERROR: Expected Object.\n");
+        return;
+    }
+    sid = rt_pick_obj_state(v.id);
+    if (sid < 0) {
+        printf("ERROR: File for object [%%s] does not exist.\n", v.str ? v.str : "");
+        return;
+    }
+    idx = rt_find_obj_by_scope(obj_state_room[sid], obj_state_name[sid]);
+    if (idx < 0) {
+        printf("ERROR: File for object [%%s] does not exist.\n", v.str ? v.str : "");
+        return;
+    }
+    rt_describe_obj_sid(sid, 0);
 }
 
 static int rt_update_inv(int obj_name_id, int delta) {
@@ -5046,10 +5256,7 @@ func cMainBody(cbs map[string]string, withStatus bool) string {
             room_table[g_cur_room].enter_fn();
             g_flow_sig = 0;
         }
-        if (room_table[g_cur_room].desc_fn != NULL) {
-            room_table[g_cur_room].desc_fn();
-            g_flow_sig = 0;
-        }
+        rt_render_room_look(g_cur_room);
     }
     g_ctx_room = 0;
     g_ctx_obj = 0;

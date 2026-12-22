@@ -36,6 +36,8 @@ var ValidCallbackNames = map[string]bool{
 	"_after_known_command":    true,
 	"_before_unknown_command": true,
 	"_after_unknown_command":  true,
+	"_before_look":            true,
+	"_after_look":             true,
 }
 
 // getWordSectionByLine returns the indented body lines following a single ^ header

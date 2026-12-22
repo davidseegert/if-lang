@@ -122,6 +122,12 @@ func SplitQuotedString(s string) []string {
 	return tokens
 }
 
+// splitScriptTokens splits a script/condition line in a single pass with '('
+// and ')' as standalone delimiters so quoted strings right after '(' remain intact.
+func splitScriptTokens(s string) []string {
+	return lex.Split(s, lex.Options{StopAtComment: true, SplitParens: true})
+}
+
 // FilterProtocol removes <#...#> protocol tags from a string.
 func FilterProtocol(s string) string {
 	const pStart = "<#"
@@ -458,6 +464,14 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 			proj.Rooms[roomName] = rdef
 			proj.RoomOrder = append(proj.RoomOrder, roomName)
 		}
+	}
+	if _, ok := proj.Rooms["_main"]; !ok {
+		rdef, err := parseRoomContent("_main", "", opts.KeepProtocol)
+		if err != nil {
+			return nil, err
+		}
+		proj.Rooms["_main"] = rdef
+		proj.RoomOrder = append([]string{"_main"}, proj.RoomOrder...)
 	}
 
 	// 5. Global Objects: objects.if and objects/*.if
@@ -1055,17 +1069,20 @@ func (p *fileParser) parseBlock(
 			continue
 
 		case ':':
-			scriptTokens := p.prepareScriptTokens(i, append([]string(nil), tokens[1:]...))
+			stoks := splitScriptTokens(mergedLine)
+			scriptTokens := p.prepareScriptTokens(i, stoks[1:])
 			nodes = append(nodes, ScriptNode{ClearStack: true, Tokens: scriptTokens, Span: p.lineSpan(i)})
 			i += 1 + linesToSkip
 
 		case ';':
-			scriptTokens := p.prepareScriptTokens(i, append([]string(nil), tokens[1:]...))
+			stoks := splitScriptTokens(mergedLine)
+			scriptTokens := p.prepareScriptTokens(i, stoks[1:])
 			nodes = append(nodes, ScriptNode{ClearStack: false, Tokens: scriptTokens, Span: p.lineSpan(i)})
 			i += 1 + linesToSkip
 
 		case '?':
-			chain, afterIdx, subCmds, subObjs, subWords := p.parseIfChain(i, end, lineIndent, tokens, linesToSkip, parseObjects, parseCommands, parseWords, guards)
+			stoks := splitScriptTokens(mergedLine)
+			chain, afterIdx, subCmds, subObjs, subWords := p.parseIfChain(i, end, lineIndent, stoks, linesToSkip, parseObjects, parseCommands, parseWords, guards)
 			nodes = append(nodes, chain)
 			cmds = append(cmds, subCmds...)
 			objs = append(objs, subObjs...)
@@ -1086,7 +1103,8 @@ func (p *fileParser) parseBlock(
 			cmds = append(cmds, subCmds...)
 			objs = append(objs, subObjs...)
 			words = append(words, subWords...)
-			exprTokens := p.prepareScriptTokens(i, append([]string(nil), tokens[1:]...))
+			stoks := splitScriptTokens(mergedLine)
+			exprTokens := p.prepareScriptTokens(i, stoks[1:])
 			if tok0 == "%" {
 				nodes = append(nodes, WhileNode{
 					CondTokens: exprTokens,
@@ -1211,7 +1229,8 @@ func (p *fileParser) parseIfChain(
 
 		var elseCond []string
 		if len(ntoks) > 1 {
-			elseCond = p.prepareScriptTokens(peek, append([]string(nil), ntoks[1:]...))
+			stoks := splitScriptTokens(mergedNext)
+			elseCond = p.prepareScriptTokens(peek, stoks[1:])
 		}
 
 		bStart := peek + 1 + nextSkip
@@ -1553,7 +1572,7 @@ func (p *fileParser) parseChoiceBlock(
 			if condIdx != -1 {
 				labelHeader = strings.TrimSpace(trimmed[:starts[condIdx]])
 				labelToks = toks[:condIdx]
-				condToks = p.prepareScriptTokens(j, append([]string(nil), toks[condIdx+1:]...))
+				condToks = p.prepareScriptTokens(j, splitScriptTokens(trimmed[starts[condIdx]+1:]))
 			}
 			key := ""
 			desc := ""
@@ -1713,7 +1732,21 @@ func parseTextNodeCore(line string, keepProtocol bool, allowApostropheComment bo
 				parts = append(parts, TextPart{Kind: TextStylePart, Value: tok, Style: st})
 				styleCount++
 			} else if keepProtocol {
-				appendLit(tok)
+				// Interpolate $var/&temp references embedded in protocol tags
+				// (e.g. <# state $px $py #>) by splitting the tag into literal
+				// and variable parts. This matches the Go interpreter's
+				// runtime expansion across all IR-based compilers.
+				cursor := 0
+				inner := tok[2 : len(tok)-2]
+				for _, m := range lex.Scan(inner, lex.Options{}) {
+					sub := inner[m.Start:m.End]
+					if IsVariableRefToken(sub) || IsTempVariableRefToken(sub) {
+						appendLit(tok[cursor : 2+m.Start])
+						parts = append(parts, TextPart{Kind: TextVar, Value: sub})
+						cursor = 2 + m.End
+					}
+				}
+				appendLit(tok[cursor:])
 			}
 		} else if backslashOnlyRegex.MatchString(tok) {
 			parts = append(parts, TextPart{Kind: TextNewline, Count: len(tok) / 2})

@@ -83,6 +83,8 @@ func (e *Engine) RegisterWords() {
 			return
 		}
 
+		e.flushActiveLookFrames()
+
 		oldRoom := e.CurrentRoomName()
 		if oldRoom != "" {
 			e.executeRoomLifecycle(oldRoom, "_exit")
@@ -90,7 +92,7 @@ func (e *Engine) RegisterWords() {
 
 		// MUD: Broadcast leaving
 		if e.MudMode {
-			msg := e.getTranslation(MudUserLeftRoom, e.CurrentUser())
+			msg := e.getTranslation(MudUserLeftRoom, e.CurrentDisplayName())
 			e.Mud.Broadcast(oldRoom, msg)
 		}
 
@@ -106,15 +108,11 @@ func (e *Engine) RegisterWords() {
 
 		e.executeRoomLifecycle(roomRef, "_enter")
 
-		data, _ := e.getCurrentRoom()
-		e.pushParseFile(roomPath, 1)
-		e.interpret(data)
-		e.flowSignal = flowNone
-		e.popParseFile()
+		e.renderCurrentRoomWithLook()
 
 		// MUD: Broadcast entering
 		if e.MudMode {
-			msg := e.getTranslation(MudUserEnteredRoom, e.CurrentUser())
+			msg := e.getTranslation(MudUserEnteredRoom, e.CurrentDisplayName())
 			e.Mud.Broadcast(e.CurrentRoomName(), msg)
 		}
 
@@ -122,19 +120,8 @@ func (e *Engine) RegisterWords() {
 	})
 
 	e.registerWord("look", func(e *Engine) {
-		// Just re-interpret the current room content
-		data, _ := e.getCurrentRoom()
-
-		// Set script context so room variables resolve correctly
-		e.SetScriptContext(e.CurrentRoomName(), "")
-
-		roomPath := e.roomNameToRoomPath(e.CurrentRoomName())
-
-		e.pushParseFile(roomPath, 1)
-		e.interpret(data)
-		e.flowSignal = flowNone
-		e.popParseFile()
-
+		e.flushActiveLookFrames()
+		e.renderCurrentRoomWithLook()
 		e.printUsersInRoom()
 	})
 
@@ -227,18 +214,10 @@ func (e *Engine) RegisterWords() {
 
 		e.loadGame(saveName)
 
-		data, ok := e.getCurrentRoom()
 		roomName, _ := e.readKeyValue(e.getCurrentFilePath(), "$_room")
-		roomPath := e.roomNameToRoomPath(roomName)
 		e.SetScriptContext(roomName, "")
-		if roomPath != "" {
-			e.pushParseFile(roomPath, 1)
-		}
-		e.interpret(data)
-		e.flowSignal = flowNone
-		if roomPath != "" {
-			e.popParseFile()
-		}
+		e.flushActiveLookFrames()
+		ok := e.renderCurrentRoomWithLook()
 
 		if !ok {
 			e.i18nError(ErrorLoadingRoom)
@@ -876,6 +855,41 @@ func (e *Engine) RegisterWords() {
 			}
 			e.printlnOut(name)
 		}
+	})
+
+	// object_moved: <@obj> → <bool>. True when the object's current direct
+	// parent differs from its authored initial location (definition
+	// $ _location, else its defining room, else #_hidden for globals).
+	e.registerWord("object_moved", func(e *Engine) {
+		item := e.stackPopObject()
+		if item == "" {
+			return
+		}
+		base, ok := e.resolveObjectBase(item)
+		if !ok {
+			e.i18nError(ErrorObjectDoesNotExist, item)
+			return
+		}
+		e.stackPushBoolean(e.objectMovedBase(base, e.loadLocationState()))
+	})
+
+	// object_describe: <@obj> → (void). Prints the object's description
+	// exactly like bare-name object display (full section execution), with
+	// no visibility/filtering logic of its own. Errors on undefined refs.
+	e.registerWord("object_describe", func(e *Engine) {
+		item := e.stackPopObject()
+		if item == "" {
+			return
+		}
+		target, ok := e.resolveObjectDescriptionTarget(item)
+		if !ok {
+			e.i18nError(ErrorObjectDoesNotExist, item)
+			return
+		}
+		if target.section == "" {
+			return
+		}
+		e.interpretObjectSection(target.section, target.ctxRoom, target.canonical)
 	})
 
 	// object_children: <@obj> → <child1>...<childN>. Pushes every

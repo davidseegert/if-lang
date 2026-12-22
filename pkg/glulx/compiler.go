@@ -1474,6 +1474,7 @@ func (c *compiler) emitNodes(fb *FuncBuilder, roomID, objNameID int, nodes []ir.
 				switch p.Kind {
 				case ir.TextLit:
 					if p.Value != "" {
+						fb.Add(Addr("g_output_seq"), Imm(1), Addr("g_output_seq"))
 						c.asm.EmitPrintLit(fb, p.Value)
 					}
 				case ir.TextVar:
@@ -1486,6 +1487,7 @@ func (c *compiler) emitNodes(fb *FuncBuilder, roomID, objNameID int, nodes []ir.
 						cnt = 1
 					}
 					for k := 0; k < cnt; k++ {
+						fb.Add(Addr("g_output_seq"), Imm(1), Addr("g_output_seq"))
 						fb.StreamChar(Imm('\n'))
 					}
 				case ir.TextStylePart:
@@ -1495,6 +1497,7 @@ func (c *compiler) emitNodes(fb *FuncBuilder, roomID, objNameID int, nodes []ir.
 				}
 			}
 			if !x.SuppressNewline {
+				fb.Add(Addr("g_output_seq"), Imm(1), Addr("g_output_seq"))
 				fb.StreamChar(Imm('\n'))
 			}
 
@@ -1899,6 +1902,10 @@ func (c *compiler) emitWord(fb *FuncBuilder, roomID, objNameID int, word string,
 		fb.CallF("rt_word_object_children_print", Discard())
 	case "objects_here":
 		fb.CallF("rt_word_objects_here", Discard())
+	case "object_moved":
+		fb.CallF("rt_word_object_moved", Discard())
+	case "object_describe":
+		fb.CallF("rt_word_object_describe", Discard())
 	case "room_name":
 		fb.CallF("rt_word_room_name", Discard())
 	case "object_name":
@@ -2597,7 +2604,7 @@ func (c *compiler) emitDataTables() {
 		"g_ambig_count", "g_last_exact", "g_last_inorder", "g_last_obj_exact",
 		"g_mp_prev", "g_mp_ord", "g_mp_cnt",
 		"g_bare_count", "g_best_bare_score", "g_valid_count",
-		"g_best_rm_score", "g_best_rm_cmd",
+		"g_best_rm_score", "g_best_rm_cmd", "g_look_depth", "g_output_seq",
 	}
 	for _, s := range scalars {
 		c.asm.AddBSSWords(s, 1)
@@ -2608,6 +2615,8 @@ func (c *compiler) emitDataTables() {
 	c.asm.AddBSSWords("g_bare_sids", 32)
 	c.asm.AddBSSWords("g_valid_oids", 32)
 	c.asm.AddBSSWords("g_valid_sids", 32)
+	c.asm.AddBSSWords("g_look_room", 16)
+	c.asm.AddBSSWords("g_look_done", 16)
 
 	c.asm.AddBSSWords("if_stack_ty", stackCap)
 	c.asm.AddBSSWords("if_stack_val", stackCap)

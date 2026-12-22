@@ -429,7 +429,12 @@ func (e *Engine) parseChoiceBlockLines(lines []string, startIndex int, choiceInd
 			if condIdx != -1 {
 				labelHeader = strings.TrimSpace(trimmed[:tokens[condIdx].StartPosition-1])
 				labelTokens = tokens[:condIdx]
-				condTokens = tokens[condIdx+1:]
+				offset := tokens[condIdx].EndPosition - 1
+				condTokens = splitScriptString(trimmed[offset:])
+				for ci := range condTokens {
+					condTokens[ci].StartPosition += offset
+					condTokens[ci].EndPosition += offset
+				}
 			}
 
 			key := ""

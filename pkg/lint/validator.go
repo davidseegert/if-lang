@@ -269,7 +269,13 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 								Message:  "Choice option conditional '?' is missing a condition expression.",
 							})
 						} else {
-							diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, "?", tokens[ti+1:], localObjects, effectiveLocalVars(), localWords, localWordParamCounts)...)
+							offset := tokens[ti].EndCol
+							condToks := TokenizeScriptLine(line[offset:])
+							for ci := range condToks {
+								condToks[ci].StartCol += offset
+								condToks[ci].EndCol += offset
+							}
+							diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, "?", condToks, localObjects, effectiveLocalVars(), localWords, localWordParamCounts)...)
 						}
 						break
 					}
@@ -568,7 +574,7 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 				})
 				continue
 			}
-			diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, "?", tokens[1:], localObjects, effectiveLocalVars(), localWords, localWordParamCounts)...)
+			diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, "?", TokenizeScriptLine(line)[1:], localObjects, effectiveLocalVars(), localWords, localWordParamCounts)...)
 
 		case "~":
 			if !activeIfIndents[indent] {
@@ -583,14 +589,14 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 				})
 			}
 			if len(tokens) > 1 {
-				diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, "~", tokens[1:], localObjects, effectiveLocalVars(), localWords, localWordParamCounts)...)
+				diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, "~", TokenizeScriptLine(line)[1:], localObjects, effectiveLocalVars(), localWords, localWordParamCounts)...)
 			}
 
 		case ":", ";":
 			if len(tokens) < 2 {
 				continue
 			}
-			diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, prefix, tokens[1:], localObjects, effectiveLocalVars(), localWords, localWordParamCounts)...)
+			diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, prefix, TokenizeScriptLine(line)[1:], localObjects, effectiveLocalVars(), localWords, localWordParamCounts)...)
 
 		case ">":
 			choiceStack = append(choiceStack, choiceScope{headerIndent: indent, optIndent: -1})
@@ -609,7 +615,7 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 					})
 					continue
 				}
-				diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, prefix, tokens[1:], localObjects, effectiveLocalVars(), localWords, localWordParamCounts)...)
+				diags = append(diags, idx.validateScriptTokens(filePath, lineIdx, prefix, TokenizeScriptLine(line)[1:], localObjects, effectiveLocalVars(), localWords, localWordParamCounts)...)
 			}
 		}
 	}

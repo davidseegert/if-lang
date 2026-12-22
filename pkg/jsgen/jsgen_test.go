@@ -299,6 +299,45 @@ process.stdout.write(JSON.stringify({
 	}
 }
 
+func TestProtocolTagVariablesInterpolate(t *testing.T) {
+	dir := writeTestProject(t, map[string]string{
+		"variables.if":   "$ cash 500\n$ day 3\n$ city \"aldenmark\"\n",
+		"rooms/_main.if": "<# state $cash $day $city #>\nvisible\n",
+	})
+	res, err := Compile(CompileOptions{GameDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	workDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workDir, "game.js"), []byte(res.JSSource), 0644); err != nil {
+		t.Fatal(err)
+	}
+	script := `const IFGame = require('./game.js');
+var rich = '';
+var g1 = IFGame.create({stripProtocol: false, onOutput: function (s) { rich += s; }});
+g1.start();
+var plain = '';
+var g2 = IFGame.create({stripProtocol: true, onOutput: function (s) { plain += s; }});
+g2.start();
+process.stdout.write(JSON.stringify({rich: rich, plain: plain}));
+`
+	out := runNodeScript(t, workDir, script)
+	var parsed struct {
+		Rich  string `json:"rich"`
+		Plain string `json:"plain"`
+	}
+	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatalf("unmarshal: %v (%s)", err, out)
+	}
+	if !strings.Contains(parsed.Rich, "<# state 500 3 aldenmark #>") {
+		t.Fatalf("expected variables expanded inside protocol tag, got:\n%s", parsed.Rich)
+	}
+	if strings.Contains(parsed.Plain, "<#") || !strings.Contains(parsed.Plain, "visible") {
+		t.Fatalf("expected protocol stripped in plain mode, got:\n%s", parsed.Plain)
+	}
+}
+
 func TestEmptyCallbackBodyStartsCleanly(t *testing.T) {
 	dir := writeTestProject(t, map[string]string{
 		"rooms/_main.if":         "Start room.\n",
@@ -763,5 +802,87 @@ process.stdout.write(out);
 	want := "GO= false JS= true C= false Z= false GLULX= false MUD= false"
 	if !strings.Contains(out, want) {
 		t.Fatalf("expected JS target flags %q, got:\n%s", want, out)
+	}
+}
+
+func TestProtocolTagEmbeddedVariablesExpanded(t *testing.T) {
+	dir := writeTestProject(t, map[string]string{
+		"variables.if":   "$ cash 500\n$ day 3\n$ city \"aldenmark\"\n",
+		"rooms/_main.if": "<# state $cash $day $city #>\nvisible\n",
+	})
+	res, err := Compile(CompileOptions{GameDir: dir})
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	workDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workDir, "game.js"), []byte(res.JSSource), 0644); err != nil {
+		t.Fatal(err)
+	}
+	script := `const IFGame = require('./game.js');
+var rich = '';
+var plain = '';
+var g = IFGame.create({
+    stripProtocol: false,
+    onOutput: function (s) { rich += s; }
+});
+g.start();
+var p = IFGame.create({
+    stripProtocol: true,
+    onOutput: function (s) { plain += s; }
+});
+p.start();
+process.stdout.write(JSON.stringify({ rich: rich, plain: plain }));
+`
+	out := runNodeScript(t, workDir, script)
+	var parsed struct {
+		Rich  string `json:"rich"`
+		Plain string `json:"plain"`
+	}
+	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatalf("unmarshal: %v (%s)", err, out)
+	}
+	if !strings.Contains(parsed.Rich, "<# state 500 3 aldenmark #>") {
+		t.Fatalf("expected embedded variables expanded inside protocol tag, got %q", parsed.Rich)
+	}
+	if strings.Contains(parsed.Plain, "<#") || !strings.Contains(parsed.Plain, "visible") {
+		t.Fatalf("expected protocol tags stripped in plain mode, got %q", parsed.Plain)
+	}
+}
+
+func TestJSGenQuotedStringAfterOpenParenAndMissingMain(t *testing.T) {
+	gameDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(gameDir, "rooms"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gameDir, "rooms", "other.if"), []byte("Other.\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Compile(CompileOptions{GameDir: gameDir})
+	if err != nil {
+		t.Fatalf("Compile without _main.if failed: %v", err)
+	}
+	if res.JSSource == "" {
+		t.Fatal("expected non-empty JS output")
+	}
+
+	gameDir2 := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(gameDir2, "rooms"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	src := ": print (\"hello world\")\n: print (\"a ' b\")\n: print (\"a ) b\")\n"
+	if err := os.WriteFile(filepath.Join(gameDir2, "rooms", "_main.if"), []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+	res2, err := Compile(CompileOptions{GameDir: gameDir2})
+	if err != nil {
+		t.Fatalf("Compile with quoted strings after '(' failed: %v", err)
+	}
+	workDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workDir, "game.js"), []byte(res2.JSSource), 0644); err != nil {
+		t.Fatal(err)
+	}
+	out := runNodeScript(t, workDir, `const IFGame = require('./game.js'); var s = ''; var g = IFGame.create({ onOutput: function (c) { s += c; } }); g.start(); process.stdout.write(s);`)
+	if !strings.Contains(out, "hello world") || !strings.Contains(out, "a ' b") || !strings.Contains(out, "a ) b") {
+		t.Fatalf("unexpected output from JS runtime: %q", out)
 	}
 }

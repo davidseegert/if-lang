@@ -31,6 +31,21 @@ func TokenizeLine(line string) []Token {
 	return tokens
 }
 
+// TokenizeScriptLine splits a script/condition line in a single pass with '('
+// and ')' as standalone delimiters so quoted strings right after '(' remain intact.
+func TokenizeScriptLine(line string) []Token {
+	spans := lex.Scan(line, lex.Options{StopAtComment: true, SplitParens: true})
+	tokens := make([]Token, 0, len(spans))
+	for _, sp := range spans {
+		tokens = append(tokens, Token{
+			Value:    line[sp.Start:sp.End],
+			StartCol: sp.Start,
+			EndCol:   sp.End,
+		})
+	}
+	return tokens
+}
+
 // NormalizeScriptTokens splits '(' and ')' into standalone delimiter tokens for
 // script-expression contexts while preserving quoted strings and column spans.
 func NormalizeScriptTokens(tokens []Token) []Token {

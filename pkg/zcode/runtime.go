@@ -3,7 +3,17 @@ package zcode
 import (
 	"fmt"
 	"sort"
+	"strings"
 )
+
+func zConfigBool(cfg map[string]string, key string) bool {
+	val, ok := cfg[key]
+	if !ok {
+		return false
+	}
+	val = strings.TrimSpace(val)
+	return strings.EqualFold(val, "true") || val == "1"
+}
 
 func (c *compiler) emitDynamicAndStaticTables() {
 	sa := c.asm
@@ -111,6 +121,8 @@ func (c *compiler) emitDynamicAndStaticTables() {
 	sa.AllocDynamic("BARE_SIDS", 32*2, 2)
 	sa.AllocDynamic("VALID_OIDS", 32*2, 2)
 	sa.AllocDynamic("VALID_SIDS", 32*2, 2)
+	sa.AllocDynamic("LOOK_ROOM", lookMaxDepth*2, 2)
+	sa.AllocDynamic("LOOK_DONE", lookMaxDepth, 1)
 
 	c.addrOvfRoom = sa.AllocDynamic("OVF_ROOM", ovfCap*2, 2)
 	c.addrOvfObj = sa.AllocDynamic("OVF_OBJ", ovfCap*2, 2)
@@ -341,12 +353,14 @@ func (c *compiler) emitDynamicAndStaticTables() {
 
 	c.offObjStateName = sa.AllocStaticZero("OBJ_STATE_NAME", numObjStates*2, 2)
 	c.offObjStateRoom = sa.AllocStaticZero("OBJ_STATE_ROOM", numObjStates*2, 2)
+	offObjStateInit := sa.AllocStaticZero("OBJ_STATE_INIT", numObjStates*2, 2)
 	offObjStateStr := sa.AllocStaticZero("OBJ_STATE_STR", numObjStates*2, 2)
 	offObjStateDispStr := sa.AllocStaticZero("OBJ_STATE_DISPSTR", numObjStates*2, 2)
 	offObjStateSort := sa.AllocStaticZero("OBJ_STATE_SORT", numObjStates*2, 2)
 	for i, os := range c.objStates {
 		sa.WriteStaticU16(c.offObjStateName+i*2, os.objNameID)
 		sa.WriteStaticU16(c.offObjStateRoom+i*2, os.roomID)
+		sa.WriteStaticU16(offObjStateInit+i*2, uint16(os.initLoc))
 		sa.WriteStaticU16(offObjStateStr+i*2, os.nameStrID)
 		sa.WriteStaticU16(offObjStateDispStr+i*2, os.dispStrID)
 	}
@@ -1537,6 +1551,7 @@ func (c *compiler) emitRtStringsAndPrint() {
 
 	// rt_print_val(ty, val)
 	c.addRt("rt_print_val", 3, func(rb *RoutineBuilder) {
+		rb.Add(Var(GlobalVar(gOutputSeq)), Imm(1), GlobalVar(gOutputSeq))
 		cBool := rb.NewLabel("pbool")
 		cStr := rb.NewLabel("pstr")
 		cDyn := rb.NewLabel("pdyn")
@@ -3704,8 +3719,204 @@ func (c *compiler) emitRtWordsMathAndVars() {
 		rb.RTrue()
 	})
 
+	// Look pipeline helpers
+	c.addRt("rt_authored_parent", 2, func(rb *RoutineBuilder) {
+		// L0=sid, L1=init
+		bad := rb.NewLabel("apbad")
+		zero := rb.NewLabel("apzero")
+		rb.Jl(Var(LocalVar(0)), Imm(0), true, bad)
+		rb.Jl(Var(LocalVar(0)), Imm(len(c.objStates)), false, bad)
+		rb.LoadW(SymAddr("OBJ_STATE_INIT"), Var(LocalVar(0)), LocalVar(1))
+		rb.Jz(Var(LocalVar(1)), true, zero)
+		rb.Ret(Var(LocalVar(1)))
+		rb.Label(zero)
+		rb.LoadW(SymAddr("OBJ_STATE_ROOM"), Var(LocalVar(0)), LocalVar(1))
+		rb.Ret(Var(LocalVar(1)))
+		rb.Label(bad)
+		rb.Ret(Imm(0))
+	})
+
+	c.addRt("rt_object_moved_sid", 3, func(rb *RoutineBuilder) {
+		// L0=sid, L1=cur, L2=init
+		notMoved := rb.NewLabel("omno")
+		rb.CallS(SymPacked("rt_effective_parent"), LocalVar(1), Var(LocalVar(0)))
+		rb.CallS(SymPacked("rt_authored_parent"), LocalVar(2), Var(LocalVar(0)))
+		rb.Je(Var(LocalVar(1)), Var(LocalVar(2)), true, notMoved)
+		rb.RTrue()
+		rb.Label(notMoved)
+		rb.RFalse()
+	})
+
+	c.addRt("rt_describe_obj_sid", 8, func(rb *RoutineBuilder) {
+		// L0=sid, L1=fallback, L2=oid, L3=objIdx, L4=before, L5=oldRoom, L6=oldObj, L7=tmp
+		done := rb.NewLabel("dodone")
+		noDesc := rb.NewLabel("dond")
+		noFb := rb.NewLabel("donfb")
+		rb.Jl(Var(LocalVar(0)), Imm(0), true, done)
+		rb.Jl(Var(LocalVar(0)), Imm(len(c.objStates)), false, done)
+		rb.LoadW(SymAddr("OBJ_STATE_NAME"), Var(LocalVar(0)), LocalVar(2))
+		rb.LoadW(SymAddr("OBJ_STATE_ROOM"), Var(LocalVar(0)), GlobalVar(gScratch1))
+		rb.CallS(SymPacked("rt_find_obj_by_scope"), LocalVar(3), Var(GlobalVar(gScratch1)), Var(LocalVar(2)))
+		rb.Store(LocalVar(4), Var(GlobalVar(gOutputSeq)))
+		rb.Store(LocalVar(5), Var(GlobalVar(gCtxRoom)))
+		rb.Store(LocalVar(6), Var(GlobalVar(gCtxObj)))
+		rb.LoadW(SymAddr("OBJ_STATE_ROOM"), Var(LocalVar(0)), GlobalVar(gCtxRoom))
+		rb.Store(GlobalVar(gCtxObj), Var(LocalVar(2)))
+		rb.Jl(Var(LocalVar(3)), Imm(0), true, done)
+		rb.Mul(Var(LocalVar(3)), Imm(12), GlobalVar(gScratch1))
+		rb.Add(Var(GlobalVar(gScratch1)), Imm(3), GlobalVar(gScratch1))
+		rb.LoadW(SymAddr("OBJ_TABLE"), Var(GlobalVar(gScratch1)), LocalVar(7))
+		rb.Jz(Var(LocalVar(7)), true, noDesc)
+		rb.Call1N(Var(LocalVar(7)))
+		rb.Store(GlobalVar(gFlowSig), Imm(0))
+		rb.Label(noDesc)
+		rb.Jz(Var(LocalVar(1)), true, noFb)
+		rb.Je(Var(GlobalVar(gOutputSeq)), Var(LocalVar(4)), false, noFb)
+		rb.LoadW(SymAddr("OBJ_STATE_DISPSTR"), Var(LocalVar(0)), LocalVar(7))
+		rb.LoadW(SymAddr("STR_PADDR"), Var(LocalVar(7)), LocalVar(7))
+		rb.PrintPAddr(Var(LocalVar(7)))
+		rb.NewLine()
+		rb.Add(Var(GlobalVar(gOutputSeq)), Imm(1), GlobalVar(gOutputSeq))
+		rb.Label(noFb)
+		rb.Store(GlobalVar(gCtxRoom), Var(LocalVar(5)))
+		rb.Store(GlobalVar(gCtxObj), Var(LocalVar(6)))
+		rb.Label(done)
+		rb.RTrue()
+	})
+
+	describeRoom := zConfigBool(c.proj.Config, "_describe_room_objects")
+	describeDropped := zConfigBool(c.proj.Config, "_describe_dropped_objects")
+
+	c.addRt("rt_look_finalize_depth", 8, func(rb *RoutineBuilder) {
+		// L0=d, L1=room, L2=any, L3=i, L4=sid, L5=tmp, L6=tmp2, L7=tmp3
+		bad := rb.NewLabel("lfbad")
+		skipLoop := rb.NewLabel("lfskl")
+		afterLp := rb.NewLabel("lfafter")
+		rb.Jl(Var(LocalVar(0)), Imm(0), true, bad)
+		rb.Jl(Var(LocalVar(0)), Var(GlobalVar(gLookDepth)), false, bad)
+		rb.LoadB(SymAddr("LOOK_DONE"), Var(LocalVar(0)), LocalVar(5))
+		rb.Jz(Var(LocalVar(5)), false, bad)
+		rb.StoreB(SymAddr("LOOK_DONE"), Var(LocalVar(0)), Imm(1))
+		rb.LoadW(SymAddr("LOOK_ROOM"), Var(LocalVar(0)), LocalVar(1))
+		if describeRoom || describeDropped {
+			rb.Store(LocalVar(2), Imm(0))
+			rb.Store(LocalVar(3), Imm(0))
+			loopTop := rb.NewLabel("lftop")
+			loopNext := rb.NewLabel("lfnxt")
+			loopDone := rb.NewLabel("lfdone")
+			skipCand := rb.NewLabel("lfskip")
+			rb.Label(loopTop)
+			rb.Jl(Var(LocalVar(3)), Imm(len(c.objStates)), false, loopDone)
+			rb.LoadW(SymAddr("OBJ_STATE_SORT"), Var(LocalVar(3)), LocalVar(4))
+			rb.CallS(SymPacked("rt_effective_parent"), LocalVar(5), Var(LocalVar(4)))
+			rb.Je(Var(LocalVar(5)), Var(LocalVar(1)), false, loopNext)
+			rb.LoadW(SymAddr("OBJ_STATE_ROOM"), Var(LocalVar(4)), GlobalVar(gScratch1))
+			rb.LoadW(SymAddr("OBJ_STATE_NAME"), Var(LocalVar(4)), LocalVar(6))
+			rb.CallS(SymPacked("rt_find_obj_by_scope"), LocalVar(6), Var(GlobalVar(gScratch1)), Var(LocalVar(6)))
+			rb.Jl(Var(LocalVar(6)), Imm(0), true, loopNext)
+			if describeRoom {
+				// all direct occupants
+			} else {
+				rb.CallS(SymPacked("rt_object_moved_sid"), LocalVar(5), Var(LocalVar(4)))
+				rb.Jz(Var(LocalVar(5)), true, skipCand)
+			}
+			rb.Jz(Var(LocalVar(2)), false, skipCand)
+			rb.Store(LocalVar(2), Imm(1))
+			rb.NewLine()
+			rb.Add(Var(GlobalVar(gOutputSeq)), Imm(1), GlobalVar(gOutputSeq))
+			rb.Label(skipCand)
+			rb.CallN(SymPacked("rt_describe_obj_sid"), Var(LocalVar(4)), Imm(1))
+			rb.Label(loopNext)
+			rb.Add(Var(LocalVar(3)), Imm(1), LocalVar(3))
+			rb.Jump(loopTop)
+			rb.Label(loopDone)
+		}
+		rb.Jump(afterLp)
+		rb.Label(skipLoop)
+		rb.Label(afterLp)
+		if sym, ok := c.callbackSyms["_after_look"]; ok {
+			rb.Call1N(SymPacked(sym))
+			rb.Store(GlobalVar(gFlowSig), Imm(0))
+		}
+		rb.Label(bad)
+		rb.RTrue()
+	})
+
+	c.addRt("rt_flush_active_look", 2, func(rb *RoutineBuilder) {
+		// L0=i, L1=tmp
+		top := rb.NewLabel("fltop")
+		next := rb.NewLabel("flnxt")
+		done := rb.NewLabel("fldone")
+		rb.Sub(Var(GlobalVar(gLookDepth)), Imm(1), LocalVar(0))
+		rb.Label(top)
+		rb.Jl(Var(LocalVar(0)), Imm(0), true, done)
+		rb.LoadB(SymAddr("LOOK_DONE"), Var(LocalVar(0)), LocalVar(1))
+		rb.Jz(Var(LocalVar(1)), false, next)
+		rb.CallN(SymPacked("rt_look_finalize_depth"), Var(LocalVar(0)))
+		rb.RTrue()
+		rb.Label(next)
+		rb.Sub(Var(LocalVar(0)), Imm(1), LocalVar(0))
+		rb.Jump(top)
+		rb.Label(done)
+		rb.RFalse()
+	})
+
+	c.addRt("rt_look_begin", 3, func(rb *RoutineBuilder) {
+		// L0=room, L1=d, L2=tmp
+		full := rb.NewLabel("lbfull")
+		bad := rb.NewLabel("lbbad")
+		rb.Jl(Var(GlobalVar(gLookDepth)), Imm(lookMaxDepth), false, full)
+		rb.Store(LocalVar(1), Var(GlobalVar(gLookDepth)))
+		rb.StoreW(SymAddr("LOOK_ROOM"), Var(LocalVar(1)), Var(LocalVar(0)))
+		rb.StoreB(SymAddr("LOOK_DONE"), Var(LocalVar(1)), Imm(0))
+		rb.Add(Var(LocalVar(1)), Imm(1), GlobalVar(gLookDepth))
+		if sym, ok := c.callbackSyms["_before_look"]; ok {
+			rb.Call1N(SymPacked(sym))
+			rb.Store(GlobalVar(gFlowSig), Imm(0))
+		}
+		rb.LoadB(SymAddr("LOOK_DONE"), Var(LocalVar(1)), LocalVar(2))
+		rb.Jz(Var(LocalVar(2)), false, bad)
+		rb.Je(Var(GlobalVar(gCurRoom)), Var(LocalVar(0)), false, bad)
+		rb.RTrue()
+		rb.Label(full)
+		rb.Label(bad)
+		rb.RFalse()
+	})
+
+	c.addRt("rt_look_end", 2, func(rb *RoutineBuilder) {
+		// L0=d, L1=tmp
+		done := rb.NewLabel("ledone")
+		rb.Jl(Var(GlobalVar(gLookDepth)), Imm(1), true, done)
+		rb.Sub(Var(GlobalVar(gLookDepth)), Imm(1), LocalVar(0))
+		rb.LoadB(SymAddr("LOOK_DONE"), Var(LocalVar(0)), LocalVar(1))
+		rb.Jz(Var(LocalVar(1)), false, done)
+		rb.CallN(SymPacked("rt_look_finalize_depth"), Var(LocalVar(0)))
+		rb.Label(done)
+		rb.Sub(Var(GlobalVar(gLookDepth)), Imm(1), GlobalVar(gLookDepth))
+		rb.RTrue()
+	})
+
+	c.addRt("rt_render_room_look", 3, func(rb *RoutineBuilder) {
+		// L0=room, L1=active, L2=tmp
+		skipBody := rb.NewLabel("rrskip")
+		rb.Store(GlobalVar(gCtxRoom), Var(LocalVar(0)))
+		rb.Store(GlobalVar(gCtxObj), Imm(0))
+		rb.CallS(SymPacked("rt_look_begin"), LocalVar(1), Var(LocalVar(0)))
+		rb.Jz(Var(LocalVar(1)), true, skipBody)
+		rb.Jl(Var(LocalVar(0)), Imm(1), true, skipBody)
+		rb.Jg(Var(LocalVar(0)), Imm(len(c.rooms)), true, skipBody)
+		rb.Mul(Var(LocalVar(0)), Imm(9), LocalVar(2))
+		rb.LoadW(SymAddr("ROOM_TABLE"), Var(LocalVar(2)), LocalVar(2))
+		rb.Jz(Var(LocalVar(2)), true, skipBody)
+		rb.Call1N(Var(LocalVar(2)))
+		rb.Store(GlobalVar(gFlowSig), Imm(0))
+		rb.Label(skipBody)
+		rb.CallN(SymPacked("rt_look_end"))
+		rb.RTrue()
+	})
+
 	// rt_word_goto
-	c.addRt("rt_word_goto", 2, func(rb *RoutineBuilder) {
+	c.addRt("rt_word_goto", 3, func(rb *RoutineBuilder) {
 		rb.Call1N(SymPacked("rt_pop_resolved"))
 		ok := rb.NewLabel("gok")
 		bad := rb.NewLabel("gbad")
@@ -3718,6 +3929,8 @@ func (c *compiler) emitRtWordsMathAndVars() {
 		rb.NewLine()
 		rb.RFalse()
 		rb.Label(ok)
+		rb.Store(LocalVar(2), Var(GlobalVar(gTmpVal)))
+		rb.Call1N(SymPacked("rt_flush_active_look"))
 		// Run old room _exit
 		skipOldExit := rb.NewLabel("skoe")
 		rb.Jl(Var(GlobalVar(gCurRoom)), Imm(1), true, skipOldExit)
@@ -3732,7 +3945,7 @@ func (c *compiler) emitRtWordsMathAndVars() {
 		rb.Store(GlobalVar(gFlowSig), Imm(0))
 		rb.Label(skipOldExit)
 
-		rb.Store(GlobalVar(gCurRoom), Var(GlobalVar(gTmpVal)))
+		rb.Store(GlobalVar(gCurRoom), Var(LocalVar(2)))
 		rb.Store(GlobalVar(gCtxRoom), Var(GlobalVar(gCurRoom)))
 		rb.Store(GlobalVar(gCtxObj), Imm(0))
 		rb.Store(GlobalVar(gFocusObj), Imm(-1))
@@ -3747,28 +3960,15 @@ func (c *compiler) emitRtWordsMathAndVars() {
 		rb.Store(GlobalVar(gFlowSig), Imm(0))
 		rb.Label(skipEnter)
 
-		// Run room body
-		rb.Mul(Var(GlobalVar(gCurRoom)), Imm(9), LocalVar(0))
-		rb.LoadW(SymAddr("ROOM_TABLE"), Var(LocalVar(0)), LocalVar(1))
-		skip := rb.NewLabel("gskip")
-		rb.Jz(Var(LocalVar(1)), true, skip)
-		rb.Call1N(Var(LocalVar(1)))
-		rb.Store(GlobalVar(gFlowSig), Imm(0))
-		rb.Label(skip)
+		// Run room body via look pipeline
+		rb.CallN(SymPacked("rt_render_room_look"), Var(GlobalVar(gCurRoom)))
 		rb.RTrue()
 	})
 
 	// rt_word_look
 	c.addRt("rt_word_look", 2, func(rb *RoutineBuilder) {
-		rb.Store(GlobalVar(gCtxRoom), Var(GlobalVar(gCurRoom)))
-		rb.Store(GlobalVar(gCtxObj), Imm(0))
-		rb.Mul(Var(GlobalVar(gCurRoom)), Imm(9), LocalVar(0))
-		rb.LoadW(SymAddr("ROOM_TABLE"), Var(LocalVar(0)), LocalVar(1))
-		skip := rb.NewLabel("lskip")
-		rb.Jz(Var(LocalVar(1)), true, skip)
-		rb.Call1N(Var(LocalVar(1)))
-		rb.Store(GlobalVar(gFlowSig), Imm(0))
-		rb.Label(skip)
+		rb.Call1N(SymPacked("rt_flush_active_look"))
+		rb.CallN(SymPacked("rt_render_room_look"), Var(GlobalVar(gCurRoom)))
 		rb.RTrue()
 	})
 
@@ -4193,6 +4393,59 @@ func (c *compiler) emitRtInventory() {
 		rb.Jump(top)
 		rb.Label(done)
 		rb.RTrue()
+	})
+
+	c.addRt("rt_word_object_moved", 3, func(rb *RoutineBuilder) {
+		// L0=oid, L1=sid, L2=tmp
+		badObj := rb.NewLabel("ombad")
+		notDef := rb.NewLabel("omndef")
+		rb.Call1N(SymPacked("rt_pop_resolved"))
+		rb.Store(LocalVar(0), Var(GlobalVar(gTmpVal)))
+		rb.Je(Var(GlobalVar(gTmpType)), Imm(tyObj), false, badObj)
+		rb.Jz(Var(LocalVar(0)), true, badObj)
+		rb.CallS(SymPacked("rt_pick_obj_state"), LocalVar(1), Var(LocalVar(0)))
+		rb.Je(Var(LocalVar(1)), Imm(-1), true, notDef)
+		rb.LoadW(SymAddr("OBJ_STATE_ROOM"), Var(LocalVar(1)), GlobalVar(gScratch1))
+		rb.LoadW(SymAddr("OBJ_STATE_NAME"), Var(LocalVar(1)), LocalVar(2))
+		rb.CallS(SymPacked("rt_find_obj_by_scope"), LocalVar(2), Var(GlobalVar(gScratch1)), Var(LocalVar(2)))
+		rb.Jl(Var(LocalVar(2)), Imm(0), true, notDef)
+		rb.CallS(SymPacked("rt_object_moved_sid"), LocalVar(2), Var(LocalVar(1)))
+		rb.CallN(SymPacked("rt_push"), Imm(tyBool), Var(LocalVar(2)))
+		rb.RTrue()
+		rb.Label(badObj)
+		rb.PrintLiteral("ERROR: Expected Object.")
+		rb.NewLine()
+		rb.RFalse()
+		rb.Label(notDef)
+		rb.PrintLiteral("ERROR: File for object does not exist.")
+		rb.NewLine()
+		rb.RFalse()
+	})
+
+	c.addRt("rt_word_object_describe", 3, func(rb *RoutineBuilder) {
+		// L0=oid, L1=sid, L2=tmp
+		badObj := rb.NewLabel("odbad")
+		notDef := rb.NewLabel("odndef")
+		rb.Call1N(SymPacked("rt_pop_resolved"))
+		rb.Store(LocalVar(0), Var(GlobalVar(gTmpVal)))
+		rb.Je(Var(GlobalVar(gTmpType)), Imm(tyObj), false, badObj)
+		rb.Jz(Var(LocalVar(0)), true, badObj)
+		rb.CallS(SymPacked("rt_pick_obj_state"), LocalVar(1), Var(LocalVar(0)))
+		rb.Je(Var(LocalVar(1)), Imm(-1), true, notDef)
+		rb.LoadW(SymAddr("OBJ_STATE_ROOM"), Var(LocalVar(1)), GlobalVar(gScratch1))
+		rb.LoadW(SymAddr("OBJ_STATE_NAME"), Var(LocalVar(1)), LocalVar(2))
+		rb.CallS(SymPacked("rt_find_obj_by_scope"), LocalVar(2), Var(GlobalVar(gScratch1)), Var(LocalVar(2)))
+		rb.Jl(Var(LocalVar(2)), Imm(0), true, notDef)
+		rb.CallN(SymPacked("rt_describe_obj_sid"), Var(LocalVar(1)), Imm(0))
+		rb.RTrue()
+		rb.Label(badObj)
+		rb.PrintLiteral("ERROR: Expected Object.")
+		rb.NewLine()
+		rb.RFalse()
+		rb.Label(notDef)
+		rb.PrintLiteral("ERROR: File for object does not exist.")
+		rb.NewLine()
+		rb.RFalse()
 	})
 
 	c.addRt("rt_word_objects_here", 4, func(rb *RoutineBuilder) {

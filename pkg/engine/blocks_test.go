@@ -152,3 +152,25 @@ func TestNormalizeScriptTokensSpans(t *testing.T) {
 		t.Fatalf("'+' span = %d..%d, want 2..3", norm[1].StartPosition, norm[1].EndPosition)
 	}
 }
+
+func TestQuotedStringsImmediatelyAfterOpenParen(t *testing.T) {
+	cases := []struct {
+		line string
+		want string
+	}{
+		{`: print ("hello world")`, "hello world"},
+		{`: print ("a ' b")`, "a ' b"},
+		{`: print ("a ) b")`, "a ) b"},
+		{`: print (str_concat "hello world" "!")`, "hello world!"},
+	}
+	for _, tc := range cases {
+		e, mockIO := setupTempGame(t, map[string]string{
+			"rooms/_main.if": tc.line + "\n",
+		})
+		e.initNewGame()
+		got := strings.Join(mockIO.Output, "")
+		if got != tc.want {
+			t.Errorf("%s => %q, want %q", tc.line, got, tc.want)
+		}
+	}
+}

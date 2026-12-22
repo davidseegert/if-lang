@@ -1,0 +1,5 @@
+$ _prompt "> "
+$ _start_room "#_main"
+$ _language "EN"
+$ _describe_room_objects false
+$ _describe_dropped_objects true

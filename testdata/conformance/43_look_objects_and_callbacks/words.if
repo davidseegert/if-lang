@@ -1,0 +1,4 @@
+^ _before_look
+    BL $_room
+^ _after_look
+    AL $_room

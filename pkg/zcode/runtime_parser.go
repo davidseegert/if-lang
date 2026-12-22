@@ -2332,6 +2332,8 @@ func (c *compiler) emitRtMain() {
 		rb.Store(GlobalVar(gCurRoom), Imm(int(startRoomID)))
 		rb.Store(GlobalVar(gLastInputSlot), Imm(-1))
 		rb.Store(GlobalVar(gFocusObj), Imm(-1))
+		rb.Store(GlobalVar(gLookDepth), Imm(0))
+		rb.Store(GlobalVar(gOutputSeq), Imm(0))
 		if c.tags {
 			rb.Call1N(SymPacked("rt_style_reset"))
 		}
@@ -2353,14 +2355,7 @@ func (c *compiler) emitRtMain() {
 			rb.Store(GlobalVar(gFlowSig), Imm(0))
 			rb.Label(skipEnter)
 
-			rb.Mul(Var(GlobalVar(gCurRoom)), Imm(9), LocalVar(0))
-			rb.LoadW(SymAddr("ROOM_TABLE"), Var(LocalVar(0)), LocalVar(1))
-			skipStart := rb.NewLabel("sks")
-			rb.Jz(Var(LocalVar(1)), true, skipStart)
-			rb.Store(GlobalVar(gFlowSig), Imm(0))
-			rb.Call1N(Var(LocalVar(1)))
-			rb.Store(GlobalVar(gFlowSig), Imm(0))
-			rb.Label(skipStart)
+			rb.CallN(SymPacked("rt_render_room_look"), Var(GlobalVar(gCurRoom)))
 		}
 
 		// onLoad callback in global context

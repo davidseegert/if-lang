@@ -44,7 +44,9 @@ type Engine struct {
 	quietVarErrors          bool              // Suppresses "variable not defined" diagnostics (used by the exists word)
 	flowSignal              flowSignal
 	interpretDepth          int       // Nesting depth of interpret() calls
-	currentUser             string    // Username of the currently logged in user (empty if none)
+	currentUser             string    // Canonical lowercase username of the currently logged in user (empty if none)
+	currentDisplayName      string    // Original-cased display name from the account's _name field
+	accountFingerprint      string    // Account record snapshot at login; changes revoke the session
 	SessionID               string    // Unique ID for the session (used for temp files in MUD mode)
 	MudMode                 bool      // If true, enables MUD specific logic (auth, persistence)
 	Debug                   bool      // If true, enables debug/developer features
@@ -84,8 +86,12 @@ type Engine struct {
 	cachedRoomsPath      string
 	lastGameDir          string
 	lastSaveDir          string
+	lastSaveGameDir      string
+	lastSaveBasePath     string
 	lastRoomsDir         string
+	lastRoomsGameDir     string
 	lastBasePath         string
+	lastRoomsBasePath    string
 
 	// State Cache
 	stateCache map[string]string
@@ -117,12 +123,23 @@ type Engine struct {
 	// Runtime ambiguity candidates for ambiguous_objects word
 	ambiguousObjects []string
 
+	// Active room render ("look") frames for _before_look/_after_look
+	// balancing when a room body triggers a transition mid-render.
+	roomLookFrames []*roomLookFrame
+
+	// Monotonic counter incremented whenever visible output is emitted.
+	// Used to detect descriptions that rendered nothing (name fallback).
+	outputCalls uint64
+
 	// In-memory source buffers for inline e.interpret() unit tests without a file on disk
 	inlineWaitBuffers map[string][]string
 	inlineWaitSeq     int
 
 	// MUD Manager
 	Mud MudManager
+
+	// In-memory failed-login throttling (never persisted to account files)
+	loginThrottle *LoginThrottle
 
 	// Optional AI Intent Resolver (injected by native hosts; nil on WASM/VM)
 	aiResolver          AIResolver
@@ -150,6 +167,12 @@ type MudManager interface {
 	ReadUserKeyValue(username, filePath, key string) (string, bool, error)
 	WriteUserKeyValue(username, filePath, key, value string) error
 	DeleteUserKeyValue(username, filePath, key string) error
+}
+
+// SessionTerminator is optionally implemented by a MudManager to invalidate
+// older sessions when the same account logs in again.
+type SessionTerminator interface {
+	TerminateUserSessions(username, exceptSessionID string)
 }
 
 type ParseFileStackItem struct {
@@ -231,6 +254,7 @@ func newEngine(ioInstance IO, gameDir, resolvedGameDir string, gameFS fs.FS, log
 		InputCommands:   make(map[string]InputCommandHandler),
 		TempState:       make(map[string]string),
 		TempVariables:   make(map[string]string),
+		loginThrottle:   NewLoginThrottle(),
 		SaveDir:         "save",
 		I18nDir:         "i18n",
 		RoomsDir:        "rooms",
@@ -241,7 +265,18 @@ func newEngine(ioInstance IO, gameDir, resolvedGameDir string, gameFS fs.FS, log
 	return e
 }
 
+// DebugAllowed reports whether --debug may be enabled for this game.
+// Debug mode is refused for encrypted (embedded) games as a soft measure
+// against one-flag cheating with a dev-capable binary; debug the plain
+// data/ source instead.
+func (e *Engine) DebugAllowed() bool {
+	return e != nil && !e.StaticGameData
+}
+
 func (e *Engine) SetDebug(debug bool) {
+	if debug && !e.DebugAllowed() {
+		debug = false
+	}
 	e.Debug = debug
 	if e.IsDebug() {
 		e.RegisterDevCommands()
@@ -374,6 +409,7 @@ func (e *Engine) initNewGame() {
 	e.stateCache = nil
 	e.isDirty = false
 	e.mu.Unlock()
+	e.roomLookFrames = nil
 
 	defaultStart := "#_main"
 	if e.MudMode {
@@ -391,24 +427,18 @@ func (e *Engine) initNewGame() {
 	e.deleteKeyValue(e.getCurrentFilePath(), "$_focus")
 
 	startPath := filepath.Join(e.getRoomsPath(), startFile)
-	data, err := e.readRoomFile(startPath, isMainRoomRef(startRoom))
-	if err != nil {
+	if _, err := e.readRoomFile(startPath, isMainRoomRef(startRoom)); err != nil {
 		e.i18nError(ErrorReadingFile, err)
 		e.Running = false
 		return
 	}
-
-	mainPath := filepath.Join(e.getRoomsPath(), startFile)
 
 	// Set script context so room variables resolve correctly during interpretation
 	e.SetScriptContext(startRoom, "")
 
 	e.executeRoomLifecycle(startRoom, "_enter")
 
-	e.pushParseFile(mainPath, 1)
-	e.interpret(string(data))
-	e.flowSignal = flowNone
-	e.popParseFile()
+	e.renderCurrentRoomWithLook()
 
 	// Execute _load callback in global context so variables are global
 	// We save and restore/reset context just in case, though here we know startRoom is valid.
@@ -710,10 +740,34 @@ func (e *Engine) CurrentUser() string {
 	return e.currentUser
 }
 
+// CurrentDisplayName returns the original-cased account _name, falling back to
+// the canonical lowercase username when no display name is available.
+func (e *Engine) CurrentDisplayName() string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if e.currentDisplayName != "" {
+		return e.currentDisplayName
+	}
+	return e.currentUser
+}
+
 func (e *Engine) SetCurrentUser(user string) {
+	canonical := strings.ToLower(user)
+	display := user
+	fingerprint := ""
+	if canonical != "" {
+		if rec, err := e.readUserRecordFile(e.getUserFilePath(canonical)); err == nil {
+			if rec.name != "" {
+				display = rec.name
+			}
+			fingerprint = userRecordFingerprint(rec)
+		}
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.currentUser = user
+	e.currentUser = canonical
+	e.currentDisplayName = display
+	e.accountFingerprint = fingerprint
 }
 
 func (e *Engine) usernameFromSavePath(filePath string) (string, bool) {

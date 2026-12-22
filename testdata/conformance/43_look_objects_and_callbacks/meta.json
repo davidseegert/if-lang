@@ -1,0 +1,18 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "BL #_main",
+    "MAIN BODY",
+    "AL #_main",
+    "BL #start",
+    "START BODY",
+    "AL #start",
+    "moved_coin= true",
+    "moved_bag= false",
+    "moved_key= true",
+    "A small brass key.",
+    "A small gold coin.",
+    "ERROR:",
+    "moved_key_after= false"
+  ]
+}

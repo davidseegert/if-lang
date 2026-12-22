@@ -1,0 +1,8 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "Room start.",
+    "A small brass key.",
+    "rock"
+  ]
+}

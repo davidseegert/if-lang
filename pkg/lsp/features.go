@@ -579,15 +579,10 @@ func isScriptOrConditionLine(trimmed string) bool {
 // lineTokensForEditor tokenizes a line and splits parentheses inside script
 // expression tokens so hover/completion gap-checking sees individual words.
 func lineTokensForEditor(line string) []lint.Token {
-	tokens := lint.TokenizeLine(line)
-	if len(tokens) > 1 && isScriptOrConditionLine(strings.TrimSpace(line)) {
-		norm := lint.NormalizeScriptTokens(tokens[1:])
-		out := make([]lint.Token, 0, len(norm)+1)
-		out = append(out, tokens[0])
-		out = append(out, norm...)
-		return out
+	if isScriptOrConditionLine(strings.TrimSpace(line)) {
+		return lint.TokenizeScriptLine(line)
 	}
-	return tokens
+	return lint.TokenizeLine(line)
 }
 
 func sortCompletionItems(items []CompletionItem) {

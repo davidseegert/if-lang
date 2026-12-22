@@ -43,7 +43,7 @@ func printUsage() {
 	fmt.Println("  --session, -session <name>   Stateless turn-by-turn session (save/<game>/<name>.if; exits after each turn)")
 	fmt.Println("  --cmd, -cmd <text>           Send one command turn and exit (omit on first call to print intro)")
 	fmt.Println("  --reset, -reset              Reset session save before running")
-	fmt.Println("  --debug, -debug              Enable debug/cheat commands (dev build only)")
+	fmt.Println("  --debug, -debug              Enable debug/cheat commands (dev build only; unavailable for encrypted games)")
 	fmt.Println("  --log, -log [mode]           Log session to log/: full (default), misses, inputs (dev build only)")
 	fmt.Println("  --log-name <name>            Optional name prefix for session log filename (dev build only)")
 	fmt.Println("  --log-dir <dir>              Optional directory for session logs (dev build only)")

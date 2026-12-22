@@ -544,3 +544,21 @@ func TestWordParamsLintAndArity(t *testing.T) {
 		t.Errorf("unexpected param diagnostic codes: %+v (%+v)", codes, badWordDiags)
 	}
 }
+
+func TestValidateQuotedStringsAfterOpenParen(t *testing.T) {
+	dir := t.TempDir()
+	roomsDir := filepath.Join(dir, "rooms")
+	if err := os.MkdirAll(roomsDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	src := "Start.\n! test\n    : print (\"hello world\")\n    : print (\"a ' b\")\n    : print (\"a ) b\")\n    : print (str_concat \"hello world\" \"!\")\n"
+	mainPath := filepath.Join(roomsDir, "_main.if")
+	if err := os.WriteFile(mainPath, []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+	idx := NewIndex(dir)
+	diags := idx.ValidateDocument(mainPath, src)
+	if len(diags) != 0 {
+		t.Fatalf("expected 0 diagnostics, got %+v", diags)
+	}
+}

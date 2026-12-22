@@ -50,3 +50,18 @@ func TestProtocolTokenExpandsEmbeddedVariables(t *testing.T) {
 		t.Fatalf("FilterProtocol = %q, want payload fully inside tag", filtered)
 	}
 }
+
+func TestProtocolTokenPreservesLiteralQuotesAndUnquotesVariables(t *testing.T) {
+	e, mockIO := setupTempGame(t, map[string]string{
+		"variables.if":   "$ msg \"hello world\"\n",
+		"rooms/_main.if": "<# image \"hero portrait.png\" #>\n<# say $msg #>\n",
+	})
+	e.initNewGame()
+	out := strings.Join(mockIO.Output, "")
+	if !strings.Contains(out, `<# image "hero portrait.png" #>`) {
+		t.Fatalf("expected literal quotes preserved inside protocol token, got %q", out)
+	}
+	if !strings.Contains(out, `<# say hello world #>`) {
+		t.Fatalf("expected variable string value unquoted inside protocol token, got %q", out)
+	}
+}

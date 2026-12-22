@@ -43,6 +43,33 @@ func TestDevModeAndDebugCommands(t *testing.T) {
 	}
 }
 
+func TestDebugRefusedForEncryptedGame(t *testing.T) {
+	// An EncryptedFS-backed engine (embedded assets.blob) must refuse --debug
+	// even in a dev build, so a shipped dev-capable binary cannot be turned
+	// into a cheat engine by flag alone.
+	e, err := NewEngineWithFS(NewTestMockIO(""), "data_test", &EncryptedFS{}, false, false, nil, NewMemoryStorage())
+	if err != nil {
+		t.Fatalf("failed to create encrypted-game engine: %v", err)
+	}
+	if e.DebugAllowed() {
+		t.Errorf("Expected DebugAllowed() to be false for encrypted game")
+	}
+	e.SetDebug(true)
+	if e.Debug || e.IsDebug() {
+		t.Errorf("Expected debug to stay off for encrypted game, got Debug=%v IsDebug=%v", e.Debug, e.IsDebug())
+	}
+
+	// Plain-data games keep the existing behaviour.
+	plain := NewTestEngine("")
+	if !plain.DebugAllowed() {
+		t.Errorf("Expected DebugAllowed() to be true for plain game")
+	}
+	plain.SetDebug(true)
+	if DevMode && !plain.IsDebug() {
+		t.Errorf("Expected debug to be on for plain game in dev build")
+	}
+}
+
 func TestDevVariableInspectionAndMutation(t *testing.T) {
 	e := NewTestEngine("")
 	io := e.IO.(*TestMockIO)

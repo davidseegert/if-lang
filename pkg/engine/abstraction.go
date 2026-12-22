@@ -151,9 +151,15 @@ func compileFileTemplate(fileContent string) *fileTemplate {
 	for i, line := range rawLines {
 		_, isRaw := rawLineContent(line)
 		trimmed := strings.TrimSpace(line)
+		var words []Token
+		if len(trimmed) > 0 && (trimmed[0] == '?' || trimmed[0] == '~') {
+			words = splitScriptString(line)
+		} else {
+			words = splitQuotedString(line)
+		}
 		tpl.lines[i] = templateLine{
 			indentation: leadingWhitespaceCount(line),
-			words:       splitQuotedString(line),
+			words:       words,
 			isRaw:       isRaw,
 			isComment:   strings.HasPrefix(trimmed, "'"),
 			isBlank:     trimmed == "",

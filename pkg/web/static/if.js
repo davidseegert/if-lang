@@ -548,54 +548,73 @@
         // Active presentation state: persistent across lines/turns until closed
         // or <#style_reset#>. Text is rendered as flat spans carrying the state
         // snapshot at append time, so no styled DOM element spans turns.
-        var styleState = { fg: 'default', bg: 'default', bold: false, italic: false, reverse: false, fixed: false };
-        var styleStacks = { fg: [], bg: [], bold: [], italic: [], reverse: [], fixed: [] };
-
-        function resetStyleState() {
-            styleState = { fg: 'default', bg: 'default', bold: false, italic: false, reverse: false, fixed: false };
-            styleStacks = { fg: [], bg: [], bold: [], italic: [], reverse: [], fixed: [] };
+        function createStyleTracker() {
+            return {
+                state: { fg: 'default', bg: 'default', bold: false, italic: false, reverse: false, fixed: false },
+                stacks: { fg: [], bg: [], bold: [], italic: [], reverse: [], fixed: [] }
+            };
         }
 
-        function applyStyleCommand(cmd) {
+        var outputStyle = createStyleTracker();
+
+        function resetStyleTracker(tracker) {
+            tracker.state = { fg: 'default', bg: 'default', bold: false, italic: false, reverse: false, fixed: false };
+            tracker.stacks = { fg: [], bg: [], bold: [], italic: [], reverse: [], fixed: [] };
+        }
+
+        function applyStyleCommandTo(tracker, cmd) {
             if (!cmd) return;
             if (cmd.kind === 'reset') {
-                resetStyleState();
+                resetStyleTracker(tracker);
                 return;
             }
             if (cmd.kind === 'fg' || cmd.kind === 'bg') {
                 var ch = cmd.kind;
                 if (cmd.close) {
-                    if (styleStacks[ch].length > 0) {
-                        styleState[ch] = styleStacks[ch].pop();
+                    if (tracker.stacks[ch].length > 0) {
+                        tracker.state[ch] = tracker.stacks[ch].pop();
                     }
                     return;
                 }
-                styleStacks[ch].push(styleState[ch]);
-                styleState[ch] = cmd.color;
+                tracker.stacks[ch].push(tracker.state[ch]);
+                tracker.state[ch] = cmd.color;
                 return;
             }
             if (cmd.kind === 'attr') {
                 var a = cmd.attr;
                 if (cmd.close) {
-                    if (styleStacks[a].length > 0) {
-                        styleState[a] = styleStacks[a].pop();
+                    if (tracker.stacks[a].length > 0) {
+                        tracker.state[a] = tracker.stacks[a].pop();
                     }
                     return;
                 }
-                styleStacks[a].push(styleState[a]);
-                styleState[a] = true;
+                tracker.stacks[a].push(tracker.state[a]);
+                tracker.state[a] = true;
             }
         }
 
-        function currentStyleClass() {
+        function styleTrackerClass(tracker) {
+            var s = tracker.state;
             var classes = [];
-            if (styleState.fg !== 'default') classes.push('if-fg-' + styleState.fg);
-            if (styleState.bg !== 'default') classes.push('if-bg-' + styleState.bg);
-            if (styleState.bold) classes.push('if-bold');
-            if (styleState.italic) classes.push('if-italic');
-            if (styleState.reverse) classes.push('if-reverse');
-            if (styleState.fixed) classes.push('if-fixed');
+            if (s.fg !== 'default') classes.push('if-fg-' + s.fg);
+            if (s.bg !== 'default') classes.push('if-bg-' + s.bg);
+            if (s.bold) classes.push('if-bold');
+            if (s.italic) classes.push('if-italic');
+            if (s.reverse) classes.push('if-reverse');
+            if (s.fixed) classes.push('if-fixed');
             return classes.join(' ');
+        }
+
+        function resetStyleState() {
+            resetStyleTracker(outputStyle);
+        }
+
+        function applyStyleCommand(cmd) {
+            applyStyleCommandTo(outputStyle, cmd);
+        }
+
+        function currentStyleClass() {
+            return styleTrackerClass(outputStyle);
         }
 
         function scrollToBottom() {
@@ -745,7 +764,7 @@
         }
 
         function appendFormattedChunk(line, addNewline) {
-            var tagRe = /<#([^>]*?)#>/g;
+            var tagRe = /<#([\s\S]*?)#>/g;
             var lastIdx = 0;
             var match;
             while ((match = tagRe.exec(line)) !== null) {
@@ -853,8 +872,11 @@
             for (var idx = 0; idx < lines.length; idx++) {
                 var line = lines[idx];
                 var trimmed = trimStr(line);
-                if (/^<#[^>]+#>$/.test(trimmed)) {
-                    parseTag(trimmed, false);
+                var standaloneTags = trimmed.match(/<#[\s\S]*?#>/g);
+                if (standaloneTags && trimmed.replace(/<#[\s\S]*?#>/g, '') === '') {
+                    for (var ti = 0; ti < standaloneTags.length; ti++) {
+                        parseTag(standaloneTags[ti], false);
+                    }
                     continue;
                 }
                 if (idx < lines.length - 1) {
@@ -877,14 +899,15 @@
             }
             removeClass(statusBar, 'hidden');
             var raw = String(text);
-            var tagRe = /<#([^>]*?)#>/g;
+            var tagRe = /<#([\s\S]*?)#>/g;
+            var statusStyle = createStyleTracker();
             var lastIdx = 0;
             var match;
             function appendStatusText(chunk) {
                 if (!chunk) {
                     return;
                 }
-                var cls = currentStyleClass();
+                var cls = styleTrackerClass(statusStyle);
                 if (cls) {
                     var span = document.createElement('span');
                     span.className = cls;
@@ -898,7 +921,7 @@
                 appendStatusText(raw.slice(lastIdx, match.index));
                 var cmd = parseStyleCommand(trimStr(match[1]));
                 if (cmd) {
-                    applyStyleCommand(cmd);
+                    applyStyleCommandTo(statusStyle, cmd);
                 }
                 lastIdx = tagRe.lastIndex;
             }

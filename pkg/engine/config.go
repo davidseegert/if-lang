@@ -32,7 +32,12 @@ const commentCharacter = "'"
 // Paths
 
 func (e *Engine) getGameSaveFolderPath() string {
-	return filepath.Join(e.getSaveFolderPath(), e.GameDir)
+	saveRoot := e.getSaveFolderPath()
+	_, name := e.storageLayoutSnapshot()
+	if name == "" {
+		return saveRoot
+	}
+	return filepath.Join(saveRoot, name)
 }
 
 func sanitizeSessionID(name string) string {
@@ -77,14 +82,12 @@ func (e *Engine) getCurrentFilePath() string {
 func (e *Engine) getRoomsPath() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.cachedGameFolderPath == "" || e.lastGameDir != e.GameDir || e.lastBasePath != e.BasePath {
-		e.cachedGameFolderPath = e.resolveFolderPath(e.GameDir)
-		e.lastGameDir = e.GameDir
-		e.lastBasePath = e.BasePath
-	}
-	if e.cachedRoomsPath == "" || e.lastRoomsDir != e.RoomsDir {
-		e.cachedRoomsPath = filepath.Join(e.cachedGameFolderPath, e.RoomsDir)
+	if e.cachedRoomsPath == "" || e.lastRoomsDir != e.RoomsDir ||
+		e.lastRoomsGameDir != e.GameDir || e.lastRoomsBasePath != e.BasePath {
+		e.cachedRoomsPath = filepath.Join(resolveGameDirPath(e.GameDir, e.BasePath), e.RoomsDir)
 		e.lastRoomsDir = e.RoomsDir
+		e.lastRoomsGameDir = e.GameDir
+		e.lastRoomsBasePath = e.BasePath
 	}
 	return e.cachedRoomsPath
 }
@@ -251,11 +254,64 @@ func (e *Engine) StatusLineEnabled() bool {
 
 // basePath moved to Engine struct
 
+func resolveGameDirPath(gameDir, basePath string) string {
+	if basePath != "" {
+		if filepath.IsAbs(gameDir) {
+			return filepath.Clean(gameDir)
+		}
+		return filepath.Clean(filepath.Join(basePath, gameDir))
+	}
+	if filepath.IsAbs(gameDir) {
+		return filepath.Clean(gameDir)
+	}
+	// Prefer a game directory next to the executable (matches NewEngineWithStorage).
+	if exe, err := os.Executable(); err == nil {
+		candidate := filepath.Join(filepath.Dir(exe), gameDir)
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			return filepath.Clean(candidate)
+		}
+	}
+	if abs, err := filepath.Abs(gameDir); err == nil {
+		return filepath.Clean(abs)
+	}
+	return filepath.Clean(gameDir)
+}
+
+// storageLayout derives the base storage parent and game namespace from the
+// resolved game folder. With -game /path/project/data this yields base
+// /path/project and name "data", so saves/users live beside the project folder
+// at /path/project/save/data and /path/project/users/data.
+func storageLayout(gameDir, basePath string) (base, name string) {
+	cleanGameDir := filepath.Clean(gameDir)
+	if basePath != "" {
+		base = filepath.Clean(basePath)
+		if cleanGameDir == "." || cleanGameDir == "" {
+			return base, ""
+		}
+		if filepath.IsAbs(cleanGameDir) {
+			return base, filepath.Base(cleanGameDir)
+		}
+		return base, cleanGameDir
+	}
+	gameAbs := resolveGameDirPath(gameDir, "")
+	if cleanGameDir == "." || cleanGameDir == "" {
+		return gameAbs, ""
+	}
+	return filepath.Dir(gameAbs), filepath.Base(gameAbs)
+}
+
+func (e *Engine) storageLayoutSnapshot() (base, name string) {
+	e.mu.RLock()
+	gameDir, basePath := e.GameDir, e.BasePath
+	e.mu.RUnlock()
+	return storageLayout(gameDir, basePath)
+}
+
 func (e *Engine) getGameFolderPath() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.cachedGameFolderPath == "" || e.lastGameDir != e.GameDir || e.lastBasePath != e.BasePath {
-		e.cachedGameFolderPath = e.resolveFolderPath(e.GameDir)
+		e.cachedGameFolderPath = resolveGameDirPath(e.GameDir, e.BasePath)
 		e.lastGameDir = e.GameDir
 		e.lastBasePath = e.BasePath
 	}
@@ -265,28 +321,17 @@ func (e *Engine) getGameFolderPath() string {
 func (e *Engine) getSaveFolderPath() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.cachedSaveFolderPath == "" || e.lastSaveDir != e.SaveDir || e.lastBasePath != e.BasePath {
-		if e.BasePath == "" && !filepath.IsAbs(e.SaveDir) && e.resolvedGameDir != "" {
-			e.cachedSaveFolderPath = filepath.Join(filepath.Dir(filepath.Clean(e.resolvedGameDir)), e.SaveDir)
+	if e.cachedSaveFolderPath == "" || e.lastSaveDir != e.SaveDir ||
+		e.lastSaveGameDir != e.GameDir || e.lastSaveBasePath != e.BasePath {
+		if filepath.IsAbs(e.SaveDir) {
+			e.cachedSaveFolderPath = filepath.Clean(e.SaveDir)
 		} else {
-			e.cachedSaveFolderPath = e.resolveFolderPath(e.SaveDir)
+			base, _ := storageLayout(e.GameDir, e.BasePath)
+			e.cachedSaveFolderPath = filepath.Join(base, e.SaveDir)
 		}
 		e.lastSaveDir = e.SaveDir
-		e.lastBasePath = e.BasePath
+		e.lastSaveGameDir = e.GameDir
+		e.lastSaveBasePath = e.BasePath
 	}
 	return e.cachedSaveFolderPath
-}
-
-func (e *Engine) resolveFolderPath(dir string) string {
-	if e.BasePath != "" {
-		return filepath.Join(e.BasePath, dir)
-	}
-	if filepath.IsAbs(dir) {
-		return dir
-	}
-	executablePath, err := os.Executable()
-	if err == nil {
-		return filepath.Join(filepath.Dir(executablePath), dir)
-	}
-	return filepath.Join(".", dir)
 }

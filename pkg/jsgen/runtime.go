@@ -19,53 +19,55 @@ type jsSplitAliasPayload struct {
 }
 
 type jsDataPayload struct {
-	ID               string                 `json:"id"`
-	Language         string                 `json:"language"`
-	StartRoomID      int                    `json:"startRoomId"`
-	RoomCanonID      int                    `json:"roomCanonId"`
-	ImplicitParentID int                    `json:"implicitParentId"`
-	HasEmptyCfg      bool                   `json:"hasEmptyCfg"`
-	HasIgnore        bool                   `json:"hasIgnore"`
-	Cfg              jsCfgPayload           `json:"cfg"`
-	MsgFns           map[string]int         `json:"msgFns"`
-	TempSlotCmd      int                    `json:"tempSlotCmd"`
-	TempSlotObj      int                    `json:"tempSlotObj"`
-	TempSlotObjs     int                    `json:"tempSlotObjs"`
-	PersistCount     int                    `json:"persistCount"`
-	PersistRoom      []int                  `json:"persistRoom"`
-	PersistObj       []int                  `json:"persistObj"`
-	PersistName      []int                  `json:"persistName"`
-	PersistInit      []jsLitPayload         `json:"persistInit"`
-	ObjVarRefs       [][]int                `json:"objVarRefs"`
-	TempCount        int                    `json:"tempCount"`
-	VarNameCount     int                    `json:"varNameCount"`
-	Words            []string               `json:"words"`
-	WordCanon        []int                  `json:"wordCanon"`
-	WordIgnore       []int                  `json:"wordIgnore"`
-	WordIsObjCmd     []int                  `json:"wordIsObjCmd"`
-	PhraseAliases    []jsPhraseAliasPayload `json:"phraseAliases"`
-	SplitAliases     []jsSplitAliasPayload  `json:"splitAliases"`
-	WordIDList       []int                  `json:"wordIdList"`
-	ObjStateRoom     []int                  `json:"objStateRoom"`
-	ObjStateName     []int                  `json:"objStateName"`
-	ObjStateDisp     []string               `json:"objStateDisp"`
-	ObjStateLabel    []string               `json:"objStateLabel"`
-	ObjStateInit     []int                  `json:"objStateInit"`
-	ObjStateSort     []int                  `json:"objStateSort"`
-	VarOpenID        int                    `json:"varOpenId"`
-	VarSysOpenID     int                    `json:"varSysOpenId"`
-	RoomObjList      []int                  `json:"roomObjList"`
-	Patterns         [][]int                `json:"patterns"`
-	Cmds             [][]int                `json:"cmds"`
-	GlobalCmdStart   int                    `json:"globalCmdStart"`
-	GlobalCmdCount   int                    `json:"globalCmdCount"`
-	Objs             [][]int                `json:"objs"`
-	Rooms            []jsRoomPayload        `json:"rooms"`
-	Choices          []jsChoiceData         `json:"choices"`
-	Callbacks        map[string]int         `json:"callbacks"`
-	WordParams       [][]int                `json:"wordParams"`
-	WordDispatches   [][]int                `json:"wordDispatches"`
-	Funcs            [][][]any              `json:"funcs"`
+	ID                     string                 `json:"id"`
+	Language               string                 `json:"language"`
+	StartRoomID            int                    `json:"startRoomId"`
+	RoomCanonID            int                    `json:"roomCanonId"`
+	ImplicitParentID       int                    `json:"implicitParentId"`
+	HasEmptyCfg            bool                   `json:"hasEmptyCfg"`
+	HasIgnore              bool                   `json:"hasIgnore"`
+	DescribeRoomObjects    bool                   `json:"describeRoomObjects"`
+	DescribeDroppedObjects bool                   `json:"describeDroppedObjects"`
+	Cfg                    jsCfgPayload           `json:"cfg"`
+	MsgFns                 map[string]int         `json:"msgFns"`
+	TempSlotCmd            int                    `json:"tempSlotCmd"`
+	TempSlotObj            int                    `json:"tempSlotObj"`
+	TempSlotObjs           int                    `json:"tempSlotObjs"`
+	PersistCount           int                    `json:"persistCount"`
+	PersistRoom            []int                  `json:"persistRoom"`
+	PersistObj             []int                  `json:"persistObj"`
+	PersistName            []int                  `json:"persistName"`
+	PersistInit            []jsLitPayload         `json:"persistInit"`
+	ObjVarRefs             [][]int                `json:"objVarRefs"`
+	TempCount              int                    `json:"tempCount"`
+	VarNameCount           int                    `json:"varNameCount"`
+	Words                  []string               `json:"words"`
+	WordCanon              []int                  `json:"wordCanon"`
+	WordIgnore             []int                  `json:"wordIgnore"`
+	WordIsObjCmd           []int                  `json:"wordIsObjCmd"`
+	PhraseAliases          []jsPhraseAliasPayload `json:"phraseAliases"`
+	SplitAliases           []jsSplitAliasPayload  `json:"splitAliases"`
+	WordIDList             []int                  `json:"wordIdList"`
+	ObjStateRoom           []int                  `json:"objStateRoom"`
+	ObjStateName           []int                  `json:"objStateName"`
+	ObjStateDisp           []string               `json:"objStateDisp"`
+	ObjStateLabel          []string               `json:"objStateLabel"`
+	ObjStateInit           []int                  `json:"objStateInit"`
+	ObjStateSort           []int                  `json:"objStateSort"`
+	VarOpenID              int                    `json:"varOpenId"`
+	VarSysOpenID           int                    `json:"varSysOpenId"`
+	RoomObjList            []int                  `json:"roomObjList"`
+	Patterns               [][]int                `json:"patterns"`
+	Cmds                   [][]int                `json:"cmds"`
+	GlobalCmdStart         int                    `json:"globalCmdStart"`
+	GlobalCmdCount         int                    `json:"globalCmdCount"`
+	Objs                   [][]int                `json:"objs"`
+	Rooms                  []jsRoomPayload        `json:"rooms"`
+	Choices                []jsChoiceData         `json:"choices"`
+	Callbacks              map[string]int         `json:"callbacks"`
+	WordParams             [][]int                `json:"wordParams"`
+	WordDispatches         [][]int                `json:"wordDispatches"`
+	Funcs                  [][][]any              `json:"funcs"`
 }
 
 type jsCfgPayload struct {
@@ -131,6 +133,8 @@ func (c *compiler) renderJS(gameDir string) string {
 		promptStr = p
 	}
 	_, hasEmpty := c.proj.Config["_message_empty_input"]
+	describeRoomObjects := strings.EqualFold(strings.TrimSpace(c.proj.Config["_describe_room_objects"]), "true") || strings.TrimSpace(c.proj.Config["_describe_room_objects"]) == "1"
+	describeDroppedObjects := strings.EqualFold(strings.TrimSpace(c.proj.Config["_describe_dropped_objects"]), "true") || strings.TrimSpace(c.proj.Config["_describe_dropped_objects"]) == "1"
 
 	roomWordID := c.internWord("room")
 	if len(c.wordCanon) < len(c.words) {
@@ -346,13 +350,15 @@ func (c *compiler) renderJS(gameDir string) string {
 		implicitParentID = id
 	}
 	payload := jsDataPayload{
-		ID:               computeGameID(gameDir, c.proj),
-		Language:         c.proj.Language,
-		StartRoomID:      startRoomID,
-		RoomCanonID:      roomCanonID,
-		ImplicitParentID: implicitParentID,
-		HasEmptyCfg:      hasEmpty,
-		HasIgnore:        c.proj.HasIgnore,
+		ID:                     computeGameID(gameDir, c.proj),
+		Language:               c.proj.Language,
+		StartRoomID:            startRoomID,
+		RoomCanonID:            roomCanonID,
+		ImplicitParentID:       implicitParentID,
+		HasEmptyCfg:            hasEmpty,
+		HasIgnore:              c.proj.HasIgnore,
+		DescribeRoomObjects:    describeRoomObjects,
+		DescribeDroppedObjects: describeDroppedObjects,
 		Cfg: jsCfgPayload{
 			Prompt: promptStr,
 		},
@@ -645,6 +651,8 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
         var inStatus = false;
         var statusBuf = '';
         var lastInput = '';
+        var lookFrames = [];
+        var outputSeq = 0;
 
         var inpTokens = [];
         var inpWordId = [];
@@ -665,6 +673,7 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
             if (!s) {
                 return;
             }
+            outputSeq++;
             if (inLine) {
                 lineBuf += s;
                 return;
@@ -710,6 +719,8 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
             statusBuf = '';
             lastInput = '';
             ambigObjs = [];
+            lookFrames = [];
+            outputSeq = 0;
 
             persistVars = new Array(DATA.persistCount);
             for (j = 0; j < DATA.persistCount; j++) {
@@ -1000,6 +1011,161 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
                 return DATA.objStateRoom[sid];
             }
             return LOC_HIDDEN;
+        }
+
+        function authoredParent(sid) {
+            if (sid < 0 || sid >= objLoc.length) {
+                return LOC_HIDDEN;
+            }
+            if (DATA.objStateInit && DATA.objStateInit[sid]) {
+                return DATA.objStateInit[sid];
+            }
+            if (DATA.objStateRoom[sid] > 0) {
+                return DATA.objStateRoom[sid];
+            }
+            return LOC_HIDDEN;
+        }
+
+        function objectMovedSid(sid) {
+            return effectiveParent(sid) !== authoredParent(sid);
+        }
+
+        function objectDescribeItems(sid, restoreRoom, restoreObj, fallbackName) {
+            var items = [];
+            var oid = DATA.objStateName[sid];
+            var entry = findObjByScope(DATA.objStateRoom[sid], oid);
+            if (entry < 0) {
+                return items;
+            }
+            var fnIdx = entry >= 0 ? DATA.objs[entry][3] : -1;
+            var beforeSeq = 0;
+            items.push({
+                cont: function () {
+                    beforeSeq = outputSeq;
+                    ctxRoom = DATA.objStateRoom[sid];
+                    ctxObj = oid;
+                }
+            });
+            if (fnIdx >= 0) {
+                items.push(fnFrame(fnIdx, false));
+                items.push({ cont: function () { flowSig = 0; } });
+            }
+            if (fallbackName !== null && typeof fallbackName !== 'undefined') {
+                items.push({
+                    cont: function () {
+                        if (outputSeq === beforeSeq) {
+                            emitRaw(fallbackName + '\n');
+                        }
+                    }
+                });
+            }
+            items.push({
+                cont: function () {
+                    ctxRoom = restoreRoom;
+                    ctxObj = restoreObj;
+                }
+            });
+            return items;
+        }
+
+        function buildLookFinalizeItems(frame) {
+            var items = [];
+            var j, k, sid;
+            if (DATA.describeRoomObjects || DATA.describeDroppedObjects) {
+                var sortOrder = DATA.objStateSort || [];
+                var cands = [];
+                for (j = 0; j < sortOrder.length; j++) {
+                    sid = sortOrder[j];
+                    if (effectiveParent(sid) !== frame.roomId) {
+                        continue;
+                    }
+                    if (findObjByScope(DATA.objStateRoom[sid], DATA.objStateName[sid]) < 0) {
+                        continue;
+                    }
+                    if (DATA.describeRoomObjects) {
+                        cands.push(sid);
+                    } else if (DATA.describeDroppedObjects && objectMovedSid(sid)) {
+                        cands.push(sid);
+                    }
+                }
+                if (cands.length > 0) {
+                    items.push({ cont: function () { emitRaw('\n'); } });
+                    for (j = 0; j < cands.length; j++) {
+                        var descItems = objectDescribeItems(cands[j], frame.roomId, 0, objDispStr(cands[j]));
+                        for (k = 0; k < descItems.length; k++) {
+                            items.push(descItems[k]);
+                        }
+                    }
+                }
+            }
+            items.push(cbItem('_after_look'));
+            return items;
+        }
+
+        function popLookFrame(frame) {
+            for (var i = lookFrames.length - 1; i >= 0; i--) {
+                if (lookFrames[i] === frame) {
+                    lookFrames.splice(i, 1);
+                    return;
+                }
+            }
+        }
+
+        function finalizeLookFrame(frame) {
+            if (!frame || frame.afterDone) {
+                return;
+            }
+            frame.afterDone = true;
+            var items = buildLookFinalizeItems(frame);
+            if (items.length > 0) {
+                pushSeq(items);
+            }
+        }
+
+        function finalizeActiveLookItems() {
+            for (var i = lookFrames.length - 1; i >= 0; i--) {
+                var frame = lookFrames[i];
+                if (frame && !frame.afterDone) {
+                    frame.afterDone = true;
+                    return buildLookFinalizeItems(frame);
+                }
+            }
+            return [];
+        }
+
+        function lookItemsForRoom(roomId) {
+            var items = [];
+            var frame = { roomId: roomId, afterDone: false, skipBody: false };
+            items.push({
+                cont: function () {
+                    ctxRoom = roomId;
+                    ctxObj = 0;
+                    lookFrames.push(frame);
+                }
+            });
+            items.push(cbItem('_before_look'));
+            items.push({
+                cont: function () {
+                    frame.skipBody = frame.afterDone || curRoom !== roomId;
+                }
+            });
+            items.push({
+                cont: function () {
+                    if (frame.skipBody) {
+                        return;
+                    }
+                    var rm = (roomId >= 1 && roomId < DATA.rooms.length) ? DATA.rooms[roomId] : null;
+                    if (rm && rm.descFn >= 0) {
+                        pushSeq([
+                            fnFrame(rm.descFn, false),
+                            { cont: function () { flowSig = 0; } }
+                        ]);
+                    }
+                }
+            });
+            items.push({ cont: function () { finalizeLookFrame(frame); } });
+            items.push({ cont: function () { popLookFrame(frame); } });
+            return items;
         }
 
         function makeObjValFromSid(sid) {
@@ -2300,7 +2466,7 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
                     emitRaw('ERROR: Expected Room.\n');
                     return;
                 }
-                var seq = [];
+                var seq = finalizeActiveLookItems();
                 if (curRoom >= 1 && curRoom < DATA.rooms.length && DATA.rooms[curRoom].exitFn >= 0) {
                     ctxRoom = curRoom;
                     ctxObj = 0;
@@ -2320,9 +2486,9 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
                             enterSeq.push(fnFrame(nextRm.enterFn, false));
                             enterSeq.push({ cont: function () { flowSig = 0; } });
                         }
-                        if (nextRm.descFn >= 0) {
-                            enterSeq.push(fnFrame(nextRm.descFn, false));
-                            enterSeq.push({ cont: function () { flowSig = 0; } });
+                        var lookItems = lookItemsForRoom(nextRoom);
+                        for (var li = 0; li < lookItems.length; li++) {
+                            enterSeq.push(lookItems[li]);
                         }
                         pushSeq(enterSeq);
                     }
@@ -2331,14 +2497,13 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
                 return;
             }
             if (w === 'look') {
-                ctxRoom = curRoom;
-                ctxObj = 0;
-                if (curRoom >= 1 && curRoom < DATA.rooms.length && DATA.rooms[curRoom].descFn >= 0) {
-                    pushSeq([
-                        fnFrame(DATA.rooms[curRoom].descFn, false),
-                        { cont: function () { flowSig = 0; } }
-                    ]);
+                var lookFin = finalizeActiveLookItems();
+                var lookSeq = lookFin.slice(0);
+                var lookItemsCur = lookItemsForRoom(curRoom);
+                for (var lj = 0; lj < lookItemsCur.length; lj++) {
+                    lookSeq.push(lookItemsCur[lj]);
                 }
+                pushSeq(lookSeq);
                 return;
             }
             if (w === 'reset') {
@@ -2353,9 +2518,9 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
                         rseq.push(fnFrame(rm.enterFn, false));
                         rseq.push({ cont: function () { flowSig = 0; } });
                     }
-                    if (rm.descFn >= 0) {
-                        rseq.push(fnFrame(rm.descFn, false));
-                        rseq.push({ cont: function () { flowSig = 0; } });
+                    var resetLookItems = lookItemsForRoom(curRoom);
+                    for (var rli = 0; rli < resetLookItems.length; rli++) {
+                        rseq.push(resetLookItems[rli]);
                     }
                     rseq.push({ cont: function () { ctxRoom = 0; ctxObj = 0; } });
                     pushSeq(rseq);
@@ -2406,14 +2571,13 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
                     emitRaw('ERROR: Invalid save file.\n');
                     return;
                 }
-                if (curRoom >= 1 && curRoom < DATA.rooms.length && DATA.rooms[curRoom].descFn >= 0) {
-                    ctxRoom = curRoom;
-                    ctxObj = 0;
-                    pushSeq([
-                        fnFrame(DATA.rooms[curRoom].descFn, false),
-                        { cont: function () { flowSig = 0; } }
-                    ]);
+                var loadFin = finalizeActiveLookItems();
+                var loadSeq = loadFin.slice(0);
+                var loadLookItems = lookItemsForRoom(curRoom);
+                for (var lli = 0; lli < loadLookItems.length; lli++) {
+                    loadSeq.push(loadLookItems[lli]);
                 }
+                pushSeq(loadSeq);
                 return;
             }
             if (w === 'input' || w === 'input_word' || w === 'input_password') {
@@ -2439,6 +2603,35 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
                 }
                 printPrompt();
                 waitState = { kind: w, isFloat: isFloat, minv: minv, maxv: maxv };
+                return;
+            }
+            if (w === 'object_describe') {
+                var odv = popResolved();
+                if (odv.ty !== TY_OBJ || odv.id <= 0) {
+                    emitRaw('ERROR: Expected Object.\n');
+                    return;
+                }
+                var odSid = pickObjState(odv.id);
+                if (odSid < 0 || findObjByScope(DATA.objStateRoom[odSid], DATA.objStateName[odSid]) < 0) {
+                    emitRaw('ERROR: File for object [' + (odv.str || '') + '] does not exist.\n');
+                    return;
+                }
+                var odItems = objectDescribeItems(odSid, ctxRoom, ctxObj, null);
+                pushSeq(odItems);
+                return;
+            }
+            if (w === 'object_moved') {
+                var omv = popResolved();
+                if (omv.ty !== TY_OBJ || omv.id <= 0) {
+                    emitRaw('ERROR: Expected Object.\n');
+                    return;
+                }
+                var omSid = pickObjState(omv.id);
+                if (omSid < 0 || findObjByScope(DATA.objStateRoom[omSid], DATA.objStateName[omSid]) < 0) {
+                    emitRaw('ERROR: File for object [' + (omv.str || '') + '] does not exist.\n');
+                    return;
+                }
+                pushBool(objectMovedSid(omSid));
                 return;
             }
             if (w === 'object_children_print') {
@@ -4044,9 +4237,9 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
                     seq.push(fnFrame(rm.enterFn, false));
                     seq.push({ cont: function () { flowSig = 0; } });
                 }
-                if (rm.descFn >= 0) {
-                    seq.push(fnFrame(rm.descFn, false));
-                    seq.push({ cont: function () { flowSig = 0; } });
+                var startLookItems = lookItemsForRoom(curRoom);
+                for (var sli = 0; sli < startLookItems.length; sli++) {
+                    seq.push(startLookItems[sli]);
                 }
             }
             seq.push({ cont: function () { ctxRoom = 0; ctxObj = 0; } });
