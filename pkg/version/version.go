@@ -12,7 +12,7 @@ import (
 )
 
 // DefaultVersion is the fallback semver when no Git tag or ldflags override is set.
-const DefaultVersion = "0.1.0"
+const DefaultVersion = "0.1.1"
 
 // Version is overridden at link time via -ldflags.
 var Version = DefaultVersion
