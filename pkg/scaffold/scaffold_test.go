@@ -3,6 +3,7 @@ package scaffold
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -33,6 +34,14 @@ func TestScaffoldProject(t *testing.T) {
 		if _, err := os.Stat(file); os.IsNotExist(err) {
 			t.Errorf("Expected file '%s' to exist after scaffold", file)
 		}
+	}
+
+	configData, err := os.ReadFile(filepath.Join(testTarget, "config.if"))
+	if err != nil {
+		t.Fatalf("Read config.if: %v", err)
+	}
+	if !strings.Contains(string(configData), "$ _describe_room_objects true") {
+		t.Errorf("Expected scaffold config to enable _describe_room_objects, got:\n%s", configData)
 	}
 
 	// 2. Abort when directory already exists

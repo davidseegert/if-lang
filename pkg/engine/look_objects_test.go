@@ -158,7 +158,7 @@ func TestLookCallbacksAndNestedGotoFlush(t *testing.T) {
 	})
 	e.initNewGame()
 	got := strings.Join(mockIO.Output, "")
-	want := "BL #_main\nMain body.\nAL #_main\nBL #hall\nHall body.\nAL #hall\n"
+	want := "BL #_main\nMain body.\nAL #_main\nBL #hall\nHall body.\n\nA small brass key.\nAL #hall\n"
 	if got != want {
 		t.Fatalf("look callbacks nested goto output = %q, want %q", got, want)
 	}
@@ -168,7 +168,7 @@ func TestLookCallbacksAndNestedGotoFlush(t *testing.T) {
 		e.SetScriptContext(roomRef, "")
 	}
 	e.interpret(`: look`)
-	wantLook := "BL #hall\nHall body.\nAL #hall\n"
+	wantLook := "BL #hall\nHall body.\n\nA small brass key.\nAL #hall\n"
 	if got := strings.Join(mockIO.Output, ""); got != wantLook {
 		t.Fatalf("explicit look callback output = %q, want %q", got, wantLook)
 	}

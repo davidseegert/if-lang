@@ -1249,8 +1249,8 @@ var SystemVars = []SystemVarSpec{
 	},
 	{
 		Name:        "$_describe_room_objects",
-		Description: "When true, every room render (start/reset, goto, look) prints a blank line followed by the descriptions of all visible direct occupants of the current room. Default false.",
-		DefaultVal:  "false",
+		Description: "When true, every room render (start/reset, goto, look) prints a blank line followed by the descriptions of all visible direct occupants of the current room. Default true; set false to disable.",
+		DefaultVal:  "true",
 		ReadOnly:    true,
 	},
 	{

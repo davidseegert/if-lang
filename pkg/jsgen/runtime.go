@@ -133,8 +133,14 @@ func (c *compiler) renderJS(gameDir string) string {
 		promptStr = p
 	}
 	_, hasEmpty := c.proj.Config["_message_empty_input"]
-	describeRoomObjects := strings.EqualFold(strings.TrimSpace(c.proj.Config["_describe_room_objects"]), "true") || strings.TrimSpace(c.proj.Config["_describe_room_objects"]) == "1"
-	describeDroppedObjects := strings.EqualFold(strings.TrimSpace(c.proj.Config["_describe_dropped_objects"]), "true") || strings.TrimSpace(c.proj.Config["_describe_dropped_objects"]) == "1"
+	describeRoomObjects := true
+	if val, ok := c.proj.Config["_describe_room_objects"]; ok {
+		describeRoomObjects = strings.EqualFold(strings.TrimSpace(val), "true") || strings.TrimSpace(val) == "1"
+	}
+	describeDroppedObjects := false
+	if val, ok := c.proj.Config["_describe_dropped_objects"]; ok {
+		describeDroppedObjects = strings.EqualFold(strings.TrimSpace(val), "true") || strings.TrimSpace(val) == "1"
+	}
 
 	roomWordID := c.internWord("room")
 	if len(c.wordCanon) < len(c.words) {

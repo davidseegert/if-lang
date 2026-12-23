@@ -6,10 +6,10 @@ import (
 	"strings"
 )
 
-func zConfigBool(cfg map[string]string, key string) bool {
+func zConfigBool(cfg map[string]string, key string, defaultValue bool) bool {
 	val, ok := cfg[key]
 	if !ok {
-		return false
+		return defaultValue
 	}
 	val = strings.TrimSpace(val)
 	return strings.EqualFold(val, "true") || val == "1"
@@ -3784,8 +3784,8 @@ func (c *compiler) emitRtWordsMathAndVars() {
 		rb.RTrue()
 	})
 
-	describeRoom := zConfigBool(c.proj.Config, "_describe_room_objects")
-	describeDropped := zConfigBool(c.proj.Config, "_describe_dropped_objects")
+	describeRoom := zConfigBool(c.proj.Config, "_describe_room_objects", true)
+	describeDropped := zConfigBool(c.proj.Config, "_describe_dropped_objects", false)
 
 	c.addRt("rt_look_finalize_depth", 8, func(rb *RoutineBuilder) {
 		// L0=d, L1=room, L2=any, L3=i, L4=sid, L5=tmp, L6=tmp2, L7=tmp3

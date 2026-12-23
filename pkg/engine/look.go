@@ -90,7 +90,7 @@ func (e *Engine) renderCurrentRoomWithLook() bool {
 }
 
 func (e *Engine) renderRoomObjectDescriptions(roomRef string) {
-	describeRoom := e.GetConfigBool("_describe_room_objects", false)
+	describeRoom := e.GetConfigBool("_describe_room_objects", true)
 	describeDropped := e.GetConfigBool("_describe_dropped_objects", false)
 	if !describeRoom && !describeDropped {
 		return

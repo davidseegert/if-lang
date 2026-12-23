@@ -5,10 +5,10 @@ import (
 	"strings"
 )
 
-func glConfigBool(cfg map[string]string, key string) bool {
+func glConfigBool(cfg map[string]string, key string, defaultValue bool) bool {
 	val, ok := cfg[key]
 	if !ok {
-		return false
+		return defaultValue
 	}
 	val = strings.TrimSpace(val)
 	return strings.EqualFold(val, "true") || val == "1"
@@ -769,8 +769,8 @@ func (c *compiler) emitStackAndScopeHelpers() {
 	fb.Return(Imm(-2))
 	c.asm.AddFunc(fb)
 
-	describeRoom := glConfigBool(c.proj.Config, "_describe_room_objects")
-	describeDropped := glConfigBool(c.proj.Config, "_describe_dropped_objects")
+	describeRoom := glConfigBool(c.proj.Config, "_describe_room_objects", true)
+	describeDropped := glConfigBool(c.proj.Config, "_describe_dropped_objects", false)
 
 	// rt_authored_parent(L0=sid) -> parentCode
 	fb = NewFuncBuilder("rt_authored_parent", 2)

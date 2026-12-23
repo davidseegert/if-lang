@@ -4,3 +4,4 @@ $ _language "EN"
 $ _message_unknown_command "UNKNOWN"
 $ _message_inventory_empty "Inventory is empty."
 $ _message_inventory_header "Inventory:"
+$ _describe_room_objects false

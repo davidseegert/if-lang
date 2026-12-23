@@ -382,8 +382,8 @@ void rt_init_state(void);
 	fmt.Fprintf(&out, "#define TEMP_SLOT_OBJ %d\n", c.tempMap["_object"])
 	fmt.Fprintf(&out, "#define TEMP_SLOT_OBJS %d\n", c.tempMap["_objects"])
 	fmt.Fprintf(&out, "#define HAS_IGNORE %d\n", boolToInt(c.proj.HasIgnore))
-	fmt.Fprintf(&out, "#define CFG_DESCRIBE_ROOM_OBJECTS %d\n", boolToInt(cConfigBool(c.proj.Config, "_describe_room_objects")))
-	fmt.Fprintf(&out, "#define CFG_DESCRIBE_DROPPED_OBJECTS %d\n", boolToInt(cConfigBool(c.proj.Config, "_describe_dropped_objects")))
+	fmt.Fprintf(&out, "#define CFG_DESCRIBE_ROOM_OBJECTS %d\n", boolToInt(cConfigBool(c.proj.Config, "_describe_room_objects", true)))
+	fmt.Fprintf(&out, "#define CFG_DESCRIBE_DROPPED_OBJECTS %d\n", boolToInt(cConfigBool(c.proj.Config, "_describe_dropped_objects", false)))
 	fmt.Fprintf(&out, "#define NUM_PHRASE_ALIASES %d\n", len(c.proj.PhraseAliases))
 	fmt.Fprintf(&out, "#define NUM_SPLIT_ALIASES %d\n\n", len(c.proj.SplitAliases))
 
@@ -1002,10 +1002,10 @@ func cbFnOrNull(cbs map[string]string, name string) string {
 	return "NULL"
 }
 
-func cConfigBool(cfg map[string]string, key string) bool {
+func cConfigBool(cfg map[string]string, key string, defaultValue bool) bool {
 	val, ok := cfg[key]
 	if !ok {
-		return false
+		return defaultValue
 	}
 	val = strings.TrimSpace(val)
 	return strings.EqualFold(val, "true") || val == "1"
