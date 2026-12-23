@@ -1,0 +1,4 @@
+@ glob
+    $ _location #_main
+    $ gv "gv_def"
+    Global object.

@@ -1,0 +1,5 @@
+$ dup "vars"
+$ g_num 42
+$ g_str "hello"
+$ g_bool true
+$ g_neg -7

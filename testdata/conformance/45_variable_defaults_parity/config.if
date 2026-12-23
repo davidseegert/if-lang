@@ -1,0 +1,8 @@
+$ _prompt "P> "
+$ _start_room "#_main"
+$ _language "EN"
+$ _describe_room_objects false
+$ _describe_dropped_objects false
+$ dup "cfg"
+$ _custom_cfg "cfgval"
+$ _id "variable-defaults-parity"

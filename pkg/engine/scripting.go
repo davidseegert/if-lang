@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/davidseegert/if-lang/pkg/ir"
 	"github.com/davidseegert/if-lang/pkg/lex"
 )
 
@@ -647,6 +648,25 @@ func (e *Engine) getObjectStateKey(itemName string) string {
 	// Fallback to current room
 	roomName := extractRoomName(e.CurrentRoomName())
 	return "#" + roomName + itemName
+}
+
+// objectStateVarDefault returns the implicit default for an object state
+// system variable when no state value or authored variable exists yet.
+// This matches the compiled targets' object state defaults.
+func (e *Engine) objectStateVarDefault(baseKey, varName string) (string, bool) {
+	switch strings.ToLower(varName) {
+	case "_amount":
+		return "0", true
+	case "_taken":
+		return "false", true
+	case "_location":
+		baseKey = normalizeObjectBaseKey(baseKey)
+		if strings.HasPrefix(baseKey, "#") && strings.Contains(baseKey, "@") {
+			return baseKey[:strings.LastIndex(baseKey, "@")], true
+		}
+		return "#_hidden", true
+	}
+	return "", false
 }
 
 func (e *Engine) updateInventory(itemName string, change int) {
@@ -1308,6 +1328,12 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 		if val, ok := e.GetConfigOk(varName); ok {
 			return val, true
 		}
+		if e.hasGlobalVariableDef(varName) {
+			return e.readVariableFromFile(filepath.Join(e.getGameFolderPath(), "variables.if"), varName)
+		}
+		if val, ok := ir.ScriptConfigDefault(varName); ok {
+			return val, true
+		}
 		value, ok := e.readVariableFromFile(filepath.Join(e.getGameFolderPath(), "variables.if"), varName)
 		return value, ok
 	}
@@ -1346,6 +1372,10 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 				if val, ok := e.getInheritedObjectVariableFrom(localObj, varName, statePath); ok {
 					return val, true
 				}
+				baseKey := "#" + cleanRoomName + "@" + strings.TrimPrefix(localObj.Name, "@")
+				if val, ok := e.objectStateVarDefault(baseKey, varName); ok {
+					return val, true
+				}
 			}
 		}
 
@@ -1381,12 +1411,12 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 				if val, ok := e.getInheritedObjectVariableFrom(globalObj, varName, statePath); ok {
 					return val, true
 				}
+				if val, ok := e.objectStateVarDefault("@"+strings.TrimPrefix(globalObj.Name, "@"), varName); ok {
+					return val, true
+				}
 			}
-			if variableName == "$_amount" {
-				return "0", true
-			}
-			if variableName == "$_taken" {
-				return "false", true
+			if val, ok := e.objectStateVarDefault("#"+extractRoomName(roomName)+"@"+cleanObjName, varName); ok {
+				return val, true
 			}
 		}
 
@@ -1398,6 +1428,12 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 			return val, true
 		}
 		if val, ok := e.GetConfigOk(varName); ok {
+			return val, true
+		}
+		if e.hasGlobalVariableDef(varName) {
+			return e.readVariableFromFile(filepath.Join(e.getGameFolderPath(), "variables.if"), varName)
+		}
+		if val, ok := ir.ScriptConfigDefault(varName); ok {
 			return val, true
 		}
 		value, ok := e.readVariableFromFile(filepath.Join(e.getGameFolderPath(), "variables.if"), varName)
@@ -1436,6 +1472,9 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 					return val, true
 				}
 				if val, ok := e.getInheritedObjectVariableFrom(localObj, varName, statePath); ok {
+					return val, true
+				}
+				if val, ok := e.objectStateVarDefault("#"+cleanRoom+"@"+canonObjName, varName); ok {
 					return val, true
 				}
 			}
@@ -1478,6 +1517,9 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 		if val, ok := e.getInheritedObjectVariableFrom(globalObj, varName, statePath); ok {
 			return val, true
 		}
+		if val, ok := e.objectStateVarDefault("@"+canonObjName, varName); ok {
+			return val, true
+		}
 		return "", false
 	}
 
@@ -1509,6 +1551,9 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 				if val, ok := e.getInheritedObjectVariableFrom(localObj, varName, statePath); ok {
 					return val, true
 				}
+				if val, ok := e.objectStateVarDefault("#"+cleanRoom+"@"+canonObjName, varName); ok {
+					return val, true
+				}
 			}
 		}
 
@@ -1530,6 +1575,9 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 			return val, true
 		}
 		if val, ok := e.getInheritedObjectVariableFrom(globalObj, varName, statePath); ok {
+			return val, true
+		}
+		if val, ok := e.objectStateVarDefault("@"+canonObjName, varName); ok {
 			return val, true
 		}
 	}

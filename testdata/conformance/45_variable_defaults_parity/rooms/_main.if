@@ -1,0 +1,38 @@
+Room body.
+$ room_def $g_num
+$ room_str "rv"
+& turn_temp 7
+@ chest
+    A chest.
+@ box
+    $ _location @chest
+    $ own "ov"
+    $ def_from_var $g_num
+    A box.
+    ! probe
+        Obj own $own def $def_from_var temp &turn_temp
+        ObjState amt $_amount taken $_taken loc $_location
+        ObjRefs @box$_amount @box$_taken @box$_location chest @chest$_amount @chest$_taken @chest$_location
+! vars
+    Vars g $g_num str $g_str bool $g_bool neg $g_neg dup $dup ddup $$dup room $room_def rstr $room_str temp &turn_temp custom $_custom_cfg
+    Cfg prompt $_prompt start $_start_room lang $_language desc $_describe_room_objects dropped $_describe_dropped_objects ai $_ai_mode debug $_debug msg $_message_unknown_command
+! refs
+    Refs glob @@glob$_amount @@glob$_taken @@glob$_location hidden @@hidden$_amount @@hidden$_taken @@hidden$_location
+    Pref @box$_amount @box$_taken @box$_location #_main@box$_amount #_main@box$_taken #_main@box$_location
+! setvars
+    : set $room_str "changed"
+    : set &turn_temp 9
+    SET
+! show
+    Show room $room_str temp &turn_temp
+! takeglob
+    : player_take @glob
+    TAKE
+! dropglob
+    : player_drop @glob
+    DROP
+! movebox
+    : object_move @box #_main
+    MOVED
+! quit
+    : quit

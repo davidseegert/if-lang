@@ -1,0 +1,15 @@
+vars
+refs
+box
+vars
+probe box
+setvars
+show
+vars
+takeglob
+refs
+dropglob
+refs
+movebox
+probe box
+quit

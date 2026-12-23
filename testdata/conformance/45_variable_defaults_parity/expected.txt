@@ -1,0 +1,26 @@
+Room body.
+P> Vars g 42 str hello bool true neg -7 dup cfg ddup cfg room 42 rstr rv temp 7 custom cfgval
+Cfg prompt P>  start #_main lang EN desc false dropped false ai off debug false msg
+P> Refs glob 0 false #_main hidden 0 false #_hidden
+Pref 0 false @chest 0 false @chest
+P> A box.
+P> Vars g 42 str hello bool true neg -7 dup cfg ddup cfg room 42 rstr rv temp 7 custom cfgval
+Cfg prompt P>  start #_main lang EN desc false dropped false ai off debug false msg
+P> Obj own ov def 42 temp 7
+ObjState amt 0 taken false loc @chest
+ObjRefs 0 false @chest chest 0 false #_main
+P> SET
+P> Show room changed temp 7
+P> Vars g 42 str hello bool true neg -7 dup cfg ddup cfg room 42 rstr changed temp 7 custom cfgval
+Cfg prompt P>  start #_main lang EN desc false dropped false ai off debug false msg
+P> TAKE
+P> Refs glob 1 true _inventory hidden 0 false #_hidden
+Pref 0 false @chest 0 false @chest
+P> DROP
+P> Refs glob 0 true #_main hidden 0 false #_hidden
+Pref 0 false @chest 0 false @chest
+P> MOVED
+P> Obj own ov def 42 temp 7
+ObjState amt 0 taken false loc #_main
+ObjRefs 0 false #_main chest 0 false #_main
+P>
