@@ -106,6 +106,7 @@ func (w *WasmIO) SetChoices(options []engine.ChoiceOption) {
 		for i, opt := range options {
 			jsOpts[i] = map[string]interface{}{
 				"key":         opt.Key,
+				"value":       opt.Value,
 				"label":       opt.Text,
 				"text":        opt.Text,
 				"description": opt.Description,

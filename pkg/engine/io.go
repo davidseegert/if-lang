@@ -3,6 +3,7 @@ package engine
 // ChoiceOption represents an interactive choice option.
 type ChoiceOption struct {
 	Key         string `json:"key"`
+	Value       string `json:"value"`
 	Text        string `json:"text"`
 	Label       string `json:"label"`
 	Description string `json:"description"`

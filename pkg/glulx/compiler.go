@@ -158,6 +158,7 @@ type compiledRoom struct {
 type compiledChoiceOpt struct {
 	hdrStrID  int
 	keyStrID  int
+	valStrID  int
 	fullStrID int
 	descStrID int
 	condFn    string
@@ -607,6 +608,11 @@ func (c *compiler) compile() ([]byte, error) {
 	c.tempSlotCmd = c.internTempSlot("_command")
 	c.tempSlotObj = c.internTempSlot("_object")
 	c.tempSlotObjs = c.internTempSlot("_objects")
+	for _, d := range ir.ScriptConfigDefaults {
+		slot := c.internPersistSlot(0, 0, d.Name)
+		c.persistSpecs[slot].hasInit = true
+		c.persistSpecs[slot].init = litVal{ty: tyStr, val: uint32(c.internStr(d.Value))}
+	}
 	varNames := make([]string, 0, len(c.proj.GlobalVars))
 	for k := range c.proj.GlobalVars {
 		varNames = append(varNames, k)
@@ -616,6 +622,18 @@ func (c *compiler) compile() ([]byte, error) {
 		slot := c.internPersistSlot(0, 0, vn)
 		c.persistSpecs[slot].hasInit = true
 		c.persistSpecs[slot].init = c.parseLiteral(c.proj.GlobalVars[vn])
+	}
+	// Config keys are exposed as global string variables and win on collision
+	// with variables.if, matching the Go engine.
+	cfgNames := make([]string, 0, len(c.proj.Config))
+	for k := range c.proj.Config {
+		cfgNames = append(cfgNames, k)
+	}
+	sort.Strings(cfgNames)
+	for _, cn := range cfgNames {
+		slot := c.internPersistSlot(0, 0, cn)
+		c.persistSpecs[slot].hasInit = true
+		c.persistSpecs[slot].init = litVal{ty: tyStr, val: uint32(c.internStr(c.proj.Config[cn]))}
 	}
 	c.scanProjectForVars()
 
@@ -924,7 +942,7 @@ func (c *compiler) scanVarToken(roomID, objNameID int, tok string) {
 		c.internTempSlot(tok)
 		return
 	}
-	if tok == "$_mud" || tok == "$_go" || tok == "$_js" || tok == "$_c" || tok == "$_z" || tok == "$_glulx" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" {
+	if tok == "$_mud" || tok == "$_go" || tok == "$_js" || tok == "$_c" || tok == "$_z" || tok == "$_glulx" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" || tok == "$_ai_mode" || tok == "$$_ai_mode" {
 		return
 	}
 	if strings.HasSuffix(tok, "$_name") {
@@ -1612,9 +1630,18 @@ func (c *compiler) emitNodes(fb *FuncBuilder, roomID, objNameID int, nodes []ir.
 					cfb.Return(Local(0))
 					c.asm.AddFunc(cfb)
 				}
+				keyStr := strings.ToLower(opt.Key)
+				valStrID := c.strEmpty
+				if opt.AutoNum {
+					keyStr = "0"
+					if opt.Value != "" {
+						valStrID = c.internStr(strings.ToLower(opt.Value))
+					}
+				}
 				opts = append(opts, compiledChoiceOpt{
 					hdrStrID:  c.internStr(opt.Header),
-					keyStrID:  c.internStr(strings.ToLower(opt.Key)),
+					keyStrID:  c.internStr(keyStr),
+					valStrID:  valStrID,
 					fullStrID: c.internStr(strings.ToLower(opt.FullText)),
 					descStrID: c.internStr(opt.Description),
 					condFn:    condFn,
@@ -2002,6 +2029,10 @@ func (c *compiler) emitPushVarRef(fb *FuncBuilder, roomID, objNameID int, tok st
 	if strings.HasPrefix(tok, "&") {
 		slot := c.internTempSlot(tok)
 		fb.CallFII("rt_push", Imm(tyTempVarRef), Imm(int32(slot)), Discard())
+		return
+	}
+	if tok == "$_ai_mode" || tok == "$$_ai_mode" {
+		fb.CallFII("rt_push", Imm(tyStr), ImmU32(uint32(c.internStr("off"))), Discard())
 		return
 	}
 	if tok == "$_mud" {
@@ -2566,6 +2597,7 @@ func (c *compiler) emitDataTables() {
 	if len(c.choices) == 0 {
 		c.asm.AddROMWords("choice_hdr_str", []uint32{0})
 		c.asm.AddROMWords("choice_key_str", []uint32{0})
+		c.asm.AddROMWords("choice_val_str", []uint32{0})
 		c.asm.AddROMWords("choice_full_str", []uint32{0})
 		c.asm.AddROMWords("choice_desc_str", []uint32{0})
 		c.asm.AddROMSymTable("choice_cond_fn", []string{""})
@@ -2573,6 +2605,7 @@ func (c *compiler) emitDataTables() {
 	} else {
 		ch := make([]uint32, len(c.choices))
 		ck := make([]uint32, len(c.choices))
+		cv := make([]uint32, len(c.choices))
 		cfu := make([]uint32, len(c.choices))
 		cd := make([]uint32, len(c.choices))
 		cc := make([]string, len(c.choices))
@@ -2580,6 +2613,7 @@ func (c *compiler) emitDataTables() {
 		for i, o := range c.choices {
 			ch[i] = uint32(o.hdrStrID)
 			ck[i] = uint32(o.keyStrID)
+			cv[i] = uint32(o.valStrID)
 			cfu[i] = uint32(o.fullStrID)
 			cd[i] = uint32(o.descStrID)
 			cc[i] = o.condFn
@@ -2587,6 +2621,7 @@ func (c *compiler) emitDataTables() {
 		}
 		c.asm.AddROMWords("choice_hdr_str", ch)
 		c.asm.AddROMWords("choice_key_str", ck)
+		c.asm.AddROMWords("choice_val_str", cv)
 		c.asm.AddROMWords("choice_full_str", cfu)
 		c.asm.AddROMWords("choice_desc_str", cd)
 		c.asm.AddROMSymTable("choice_cond_fn", cc)

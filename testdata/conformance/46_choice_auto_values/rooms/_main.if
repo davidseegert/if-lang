@@ -1,0 +1,22 @@
+In Hall.
+! menu1
+    : set &flag 1
+    > Action:
+      0.secret Hidden ? = &flag 0
+        HIDDEN
+      0.open_door Open door ? = &flag 1
+        CHOSE_OPEN
+      0.ask-guard Ask guard
+        CHOSE_ASK
+      0 Leave
+        CHOSE_LEAVE
+! menu2
+    > Extra:
+      0.bare
+        CHOSE_BARE
+      a Alpha fixed
+        CHOSE_ALPHA
+      0.5 Half step
+        CHOSE_HALF
+! quit
+    : quit

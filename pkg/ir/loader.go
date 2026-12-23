@@ -1616,9 +1616,12 @@ func (p *fileParser) parseChoiceBlock(
 		if ro.bodyEnd > ro.bodyStart {
 			bodyNodes, _, _, _, _, _, _ = p.parseBlock(ro.bodyStart, ro.bodyEnd, true, parseObjects, parseCommands, false, guards)
 		}
+		autoNum, val := ParseChoiceKey(ro.key)
 		opts = append(opts, ChoiceOption{
 			Header:      ro.header,
 			Key:         ro.key,
+			Value:       val,
+			AutoNum:     autoNum,
 			FullText:    ro.header,
 			Description: ro.desc,
 			CondTokens:  ro.condTokens,

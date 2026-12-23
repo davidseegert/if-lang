@@ -1,0 +1,36 @@
+In Hall.
+> Action:
+1 Open door
+2 Ask guard
+3 Leave
+> Action:
+1 Open door
+2 Ask guard
+3 Leave
+> CHOSE_OPEN
+> Action:
+1 Open door
+2 Ask guard
+3 Leave
+> CHOSE_ASK
+> Action:
+1 Open door
+2 Ask guard
+3 Leave
+> CHOSE_LEAVE
+> Extra:
+1
+a Alpha fixed
+0.5 Half step
+> CHOSE_BARE
+> Extra:
+1
+a Alpha fixed
+0.5 Half step
+> CHOSE_ALPHA
+> Extra:
+1
+a Alpha fixed
+0.5 Half step
+> CHOSE_HALF
+>

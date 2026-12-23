@@ -539,12 +539,12 @@ func (c *compiler) emitDynamicAndStaticTables() {
 	}
 
 	for _, ch := range c.choices {
-		sz := (2 + len(ch.options)*6) * 2
+		sz := (2 + len(ch.options)*7) * 2
 		off := sa.AllocStaticZero(ch.sym, sz, 2)
 		sa.WriteStaticU16(off+0, ch.promptStrID)
 		sa.WriteStaticU16(off+2, uint16(len(ch.options)))
 		for idx, opt := range ch.options {
-			ob := off + 4 + idx*12
+			ob := off + 4 + idx*14
 			sa.WriteStaticU16(ob+0, opt.headerStrID)
 			sa.WriteStaticU16(ob+2, opt.keyStrID)
 			sa.WriteStaticU16(ob+4, opt.fullStrID)
@@ -553,6 +553,7 @@ func (c *compiler) emitDynamicAndStaticTables() {
 				sa.PatchStaticSymbol(ob+8, opt.condSym, true)
 			}
 			sa.PatchStaticSymbol(ob+10, opt.bodySym, true)
+			sa.WriteStaticU16(ob+12, opt.valStrID)
 		}
 		c.offChoiceTables = append(c.offChoiceTables, off)
 	}
@@ -871,10 +872,11 @@ func (c *compiler) emitRtStackAndResolve() {
 		rb.RTrue()
 	})
 
-	// rt_effective_parent(sid) -> int16 parent loc (OBJ_LOC[sid] if != 0, else OBJ_STATE_ROOM[sid])
+	// rt_effective_parent(sid) -> int16 parent loc (OBJ_LOC[sid] if != 0, else OBJ_STATE_ROOM[sid] or hidden)
 	c.addRt("rt_effective_parent", 2, func(rb *RoutineBuilder) {
 		ret0 := rb.NewLabel("ep0")
 		useRoom := rb.NewLabel("eprm")
+		isHidden := rb.NewLabel("ephid")
 		rb.Jl(Var(LocalVar(0)), Imm(0), true, ret0)
 		rb.Jl(Var(LocalVar(0)), Imm(len(c.objStates)), false, ret0)
 		rb.LoadW(SymAddr("OBJ_LOC"), Var(LocalVar(0)), LocalVar(1))
@@ -882,7 +884,10 @@ func (c *compiler) emitRtStackAndResolve() {
 		rb.Ret(Var(LocalVar(1)))
 		rb.Label(useRoom)
 		rb.LoadW(SymAddr("OBJ_STATE_ROOM"), Var(LocalVar(0)), LocalVar(1))
+		rb.Jg(Var(LocalVar(1)), Imm(0), false, isHidden)
 		rb.Ret(Var(LocalVar(1)))
+		rb.Label(isHidden)
+		rb.Ret(Imm(-2))
 		rb.Label(ret0)
 		rb.Ret(Imm(0))
 	})
@@ -898,7 +903,12 @@ func (c *compiler) emitRtStackAndResolve() {
 		rb.Store(GlobalVar(gTmpVal), Imm(int(c.internValueString("_inventory"))))
 		rb.RTrue()
 		rb.Label(chkRoom)
-		rb.Je(Var(LocalVar(0)), Imm(-2), true, isRoom)
+		chkNotHidden := rb.NewLabel("sprnh")
+		rb.Je(Var(LocalVar(0)), Imm(-2), false, chkNotHidden)
+		rb.Store(GlobalVar(gTmpType), Imm(tyStr))
+		rb.Store(GlobalVar(gTmpVal), Imm(int(c.internValueString("#_hidden"))))
+		rb.RTrue()
+		rb.Label(chkNotHidden)
 		rb.Jg(Var(LocalVar(0)), Imm(0), false, chkObj)
 		rb.Jg(Var(LocalVar(0)), Imm(len(c.rooms)), true, emptyLbl)
 		rb.Label(isRoom)
@@ -4895,7 +4905,7 @@ func (c *compiler) emitRtLoopsAndChoice() {
 		rb.Label(vTop)
 		rb.Jl(Var(LocalVar(3)), Var(LocalVar(2)), false, vDone)
 		rb.Jl(Var(LocalVar(3)), Imm(64), false, vDone)
-		rb.Mul(Var(LocalVar(3)), Imm(6), LocalVar(4))
+		rb.Mul(Var(LocalVar(3)), Imm(7), LocalVar(4))
 		rb.Add(Var(LocalVar(4)), Imm(2), LocalVar(4))
 		// Check condSym (word +4)
 		rb.Add(Var(LocalVar(4)), Imm(4), GlobalVar(gScratch1))
@@ -4948,30 +4958,20 @@ func (c *compiler) emitRtLoopsAndChoice() {
 		rb.Jl(Var(LocalVar(3)), Var(LocalVar(2)), false, pDone)
 		rb.LoadB(SymAddr("CHOICE_AUTO_NUM"), Var(LocalVar(3)), LocalVar(9))
 		rb.Je(Var(LocalVar(9)), Imm(255), true, pNext)
-		rb.Mul(Var(LocalVar(3)), Imm(6), LocalVar(4))
+		rb.Mul(Var(LocalVar(3)), Imm(7), LocalVar(4))
 		rb.Add(Var(LocalVar(4)), Imm(2), LocalVar(4))
 		pFixed := rb.NewLabel("pfix")
 		rb.Jz(Var(LocalVar(9)), true, pFixed)
 		rb.PrintNum(Var(LocalVar(9)))
-		rb.Add(Var(LocalVar(4)), Imm(3), GlobalVar(gScratch1))
-		rb.LoadW(Var(LocalVar(0)), Var(GlobalVar(gScratch1)), LocalVar(6))
+		// headerStrID (word +0) holds original-case description for auto-numbered options
+		rb.LoadW(Var(LocalVar(0)), Var(LocalVar(4)), LocalVar(6))
 		rb.LoadW(SymAddr("STR_BYTES"), Var(LocalVar(6)), GlobalVar(gScratch1))
 		rb.LoadB(Var(GlobalVar(gScratch1)), Imm(0), GlobalVar(gScratch2))
 		noDescPrint := rb.NewLabel("pnd")
 		rb.Jz(Var(GlobalVar(gScratch2)), true, noDescPrint)
 		rb.PrintLiteral(" ")
-		// Print original description after "0 " from headerStrID!
-		rb.LoadW(Var(LocalVar(0)), Var(LocalVar(4)), LocalVar(6))
-		rb.LoadW(SymAddr("STR_BYTES"), Var(LocalVar(6)), LocalVar(6))
-		rb.LoadB(Var(LocalVar(6)), Imm(0), LocalVar(7))
-		rb.Store(LocalVar(8), Imm(3))
-		pdLoop := rb.NewLabel("pdloop")
-		rb.Label(pdLoop)
-		rb.Jg(Var(LocalVar(8)), Var(LocalVar(7)), true, noDescPrint)
-		rb.LoadB(Var(LocalVar(6)), Var(LocalVar(8)), GlobalVar(gScratch1))
-		rb.PrintChar(Var(GlobalVar(gScratch1)))
-		rb.Add(Var(LocalVar(8)), Imm(1), LocalVar(8))
-		rb.Jump(pdLoop)
+		rb.LoadW(SymAddr("STR_PADDR"), Var(LocalVar(6)), LocalVar(6))
+		rb.PrintPAddr(Var(LocalVar(6)))
 		rb.Label(noDescPrint)
 		rb.NewLine()
 		rb.Jump(pNext)
@@ -5009,7 +5009,7 @@ func (c *compiler) emitRtLoopsAndChoice() {
 		rb.Jl(Var(LocalVar(3)), Var(LocalVar(2)), false, outer)
 		rb.LoadB(SymAddr("CHOICE_AUTO_NUM"), Var(LocalVar(3)), LocalVar(9))
 		rb.Je(Var(LocalVar(9)), Imm(255), true, mNext)
-		rb.Mul(Var(LocalVar(3)), Imm(6), LocalVar(4))
+		rb.Mul(Var(LocalVar(3)), Imm(7), LocalVar(4))
 		rb.Add(Var(LocalVar(4)), Imm(2), LocalVar(4))
 
 		mFixed := rb.NewLabel("mfix")
@@ -5019,6 +5019,16 @@ func (c *compiler) emitRtLoopsAndChoice() {
 		rb.CallS(SymPacked("rt_str_byte_addr"), LocalVar(8), Imm(tyDynStr), Var(LocalVar(7)))
 		rb.CallS(SymPacked("rt_str_bytes_equal"), LocalVar(6), Var(LocalVar(5)), Var(LocalVar(8)))
 		rb.Jz(Var(LocalVar(6)), false, mHit)
+		// Check hidden value (word +6) if non-empty
+		rb.Add(Var(LocalVar(4)), Imm(6), GlobalVar(gScratch1))
+		rb.LoadW(Var(LocalVar(0)), Var(GlobalVar(gScratch1)), GlobalVar(gScratch1))
+		rb.LoadW(SymAddr("STR_BYTES"), Var(GlobalVar(gScratch1)), GlobalVar(gScratch1))
+		rb.LoadB(Var(GlobalVar(gScratch1)), Imm(0), GlobalVar(gScratch2))
+		noValChk := rb.NewLabel("mnv")
+		rb.Jz(Var(GlobalVar(gScratch2)), true, noValChk)
+		rb.CallS(SymPacked("rt_str_bytes_equal"), LocalVar(6), Var(LocalVar(5)), Var(GlobalVar(gScratch1)))
+		rb.Jz(Var(LocalVar(6)), false, mHit)
+		rb.Label(noValChk)
 		// Also check "<auto> <desc>" by building into L8 if desc non-empty
 		rb.Add(Var(LocalVar(4)), Imm(3), GlobalVar(gScratch1))
 		rb.LoadW(Var(LocalVar(0)), Var(GlobalVar(gScratch1)), LocalVar(7))

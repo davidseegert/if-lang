@@ -256,6 +256,31 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 				top.optIndent = indent
 			}
 			if indent == top.optIndent {
+				keyTok := tokens[0]
+				if strings.HasPrefix(keyTok.Value, "0.") {
+					if autoNum, _ := ir.ParseChoiceKey(keyTok.Value); !autoNum {
+						// Allow purely numeric decimal keys such as "0.5", reject malformed "0." or "0.bad.id"
+						afterDot := keyTok.Value[2:]
+						allDigits := len(afterDot) > 0
+						for i := 0; i < len(afterDot); i++ {
+							if afterDot[i] < '0' || afterDot[i] > '9' {
+								allDigits = false
+								break
+							}
+						}
+						if !allDigits {
+							diags = append(diags, Diagnostic{
+								File:     filePath,
+								Line:     lineIdx,
+								StartCol: keyTok.StartCol,
+								EndCol:   keyTok.EndCol,
+								Severity: SeverityError,
+								Code:     "invalid-choice-key",
+								Message:  fmt.Sprintf("Invalid auto-numbered choice key %q; expected 0.<id> starting with a letter or '_' and containing only letters, digits, '_' or '-'.", keyTok.Value),
+							})
+						}
+					}
+				}
 				for ti := 1; ti < len(tokens); ti++ {
 					if tokens[ti].Value == "?" {
 						if ti+1 >= len(tokens) {

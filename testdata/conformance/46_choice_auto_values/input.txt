@@ -1,0 +1,14 @@
+menu1
+secret
+OPEN_DOOR
+menu1
+2 ask guard
+menu1
+3
+menu2
+bare
+menu2
+a
+menu2
+0.5
+quit

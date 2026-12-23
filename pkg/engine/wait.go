@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/davidseegert/if-lang/pkg/ir"
 )
 
 const (
@@ -450,9 +452,12 @@ func (e *Engine) parseChoiceBlockLines(lines []string, startIndex int, choiceInd
 				desc = strings.Join(descParts, " ")
 			}
 
+			autoNumKey, val := ir.ParseChoiceKey(key)
 			parsed = append(parsed, choiceOption{
 				header:      labelHeader,
 				key:         key,
+				value:       val,
+				autoNum:     autoNumKey,
 				fullText:    labelHeader,
 				description: desc,
 				condTokens:  condTokens,
@@ -483,7 +488,7 @@ func (e *Engine) parseChoiceBlockLines(lines []string, startIndex int, choiceInd
 				continue
 			}
 		}
-		if opt.key == "0" {
+		if opt.autoNum {
 			opt.key = strconv.Itoa(autoNum)
 			if opt.description != "" {
 				opt.header = opt.key + " " + opt.description
@@ -492,6 +497,9 @@ func (e *Engine) parseChoiceBlockLines(lines []string, startIndex int, choiceInd
 			}
 			opt.fullText = opt.header
 			autoNum++
+		}
+		if opt.value == "" {
+			opt.value = opt.key
 		}
 		visible = append(visible, opt)
 	}
@@ -503,6 +511,7 @@ func choiceOptionsToUI(opts []choiceOption) []ChoiceOption {
 	for i, opt := range opts {
 		res[i] = ChoiceOption{
 			Key:         opt.key,
+			Value:       opt.value,
 			Text:        opt.header,
 			Label:       opt.header,
 			Description: opt.description,
@@ -1029,6 +1038,7 @@ func (e *Engine) resolvePendingWait(rawInput string) bool {
 		matchedIdx := -1
 		for idx, opt := range opts {
 			if strings.EqualFold(trimmed, opt.key) ||
+				(opt.value != "" && strings.EqualFold(trimmed, opt.value)) ||
 				strings.EqualFold(trimmed, opt.fullText) ||
 				(opt.description != "" && strings.EqualFold(trimmed, opt.description)) {
 				matchedIdx = idx

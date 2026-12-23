@@ -685,6 +685,10 @@ func (e *Engine) handleVariableDefinition(tokens []Token) {
 		return
 	}
 
+	// Resolve the value if it is a variable reference, matching compiled
+	// VarDefNode execution (which resolves the pushed value before set).
+	value = e.resolveValue(value)
+
 	// Resolve the variable path based on usage (bubble-up) logic
 	// We prepend $ to ensure it's treated as a variable reference for resolution
 	resolvedKey := e.resolveVariablePath("$" + key)
@@ -711,6 +715,8 @@ func (e *Engine) handleTempVariableDefinition(tokens []Token) {
 type choiceOption struct {
 	header      string
 	key         string
+	value       string
+	autoNum     bool
 	fullText    string
 	description string
 	condTokens  []Token

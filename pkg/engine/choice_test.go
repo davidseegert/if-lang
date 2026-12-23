@@ -273,3 +273,88 @@ NEVER_AFTER`
 		}
 	})
 }
+
+func TestChoiceAutoNumberDotValues(t *testing.T) {
+	script := `> What do you do?
+  0.secret Hidden option ? false
+    SECRET
+  0.open_door "Open" the door ? true
+    OPENED
+  0.go-away Walk away
+    WALKED
+  0 Stay put
+    STAYED
+  0.5 Half step
+    HALF`
+
+	t.Run("display, UI payload, and matching by hidden value", func(t *testing.T) {
+		e := NewTestEngine("")
+		e.BasePath = t.TempDir()
+		e.interpret(script)
+
+		mockIO := e.IO.(*TestMockIO)
+		if len(mockIO.LastOptions) != 4 {
+			t.Fatalf("expected 4 visible options, got %d: %+v", len(mockIO.LastOptions), mockIO.LastOptions)
+		}
+		wantUI := []ChoiceOption{
+			{Key: "1", Value: "open_door", Text: `1 "Open" the door`, Label: `1 "Open" the door`, Description: `"Open" the door`},
+			{Key: "2", Value: "go-away", Text: "2 Walk away", Label: "2 Walk away", Description: "Walk away"},
+			{Key: "3", Value: "3", Text: "3 Stay put", Label: "3 Stay put", Description: "Stay put"},
+			{Key: "0.5", Value: "0.5", Text: "0.5 Half step", Label: "0.5 Half step", Description: "Half step"},
+		}
+		for i, want := range wantUI {
+			got := mockIO.LastOptions[i]
+			if got != want {
+				t.Errorf("option %d = %+v, want %+v", i, got, want)
+			}
+		}
+
+		// Hidden option value and raw authored tokens must not match
+		for _, bad := range []string{"secret", "0", "0.open_door"} {
+			e.RunTurn(bad)
+			if !e.hasPendingWait() {
+				t.Fatalf("expected %q to be rejected and keep choice pending", bad)
+			}
+		}
+
+		// Case-insensitive match on hidden value
+		e.RunTurn("OPEN_DOOR")
+		if e.hasPendingWait() {
+			t.Fatalf("expected OPEN_DOOR to resolve choice")
+		}
+		out := strings.Join(mockIO.Output, "")
+		if !strings.Contains(out, "OPENED") {
+			t.Errorf("expected OPENED in output, got:\n%s", out)
+		}
+		if strings.Contains(out, "0.open_door") || strings.Contains(out, "open_door") {
+			t.Errorf("hidden value leaked into output:\n%s", out)
+		}
+	})
+
+	t.Run("match by effective number, fulltext, description, and float literal key", func(t *testing.T) {
+		cases := []struct {
+			input string
+			want  string
+		}{
+			{"2", "WALKED"},
+			{"2 walk away", "WALKED"},
+			{"walk away", "WALKED"},
+			{"go-away", "WALKED"},
+			{"3", "STAYED"},
+			{"0.5", "HALF"},
+		}
+		for _, tc := range cases {
+			e := NewTestEngine("")
+			e.BasePath = t.TempDir()
+			e.interpret(script)
+			e.RunTurn(tc.input)
+			if e.hasPendingWait() {
+				t.Fatalf("input %q did not resolve choice", tc.input)
+			}
+			out := strings.Join(e.IO.(*TestMockIO).Output, "")
+			if !strings.Contains(out, tc.want) {
+				t.Errorf("input %q: expected %q in output, got:\n%s", tc.input, tc.want, out)
+			}
+		}
+	})
+}

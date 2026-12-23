@@ -820,6 +820,9 @@
                     var btn = document.createElement('button');
                     btn.type = 'button';
                     btn.className = 'choice-btn';
+                    if (opt.value || opt.key) {
+                        btn.dataset.choiceValue = opt.value || opt.key;
+                    }
                     btn.textContent = opt.label || opt.text;
                     btn.addEventListener('click', function () {
                         var val = opt.key;

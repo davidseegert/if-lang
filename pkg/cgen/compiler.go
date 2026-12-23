@@ -129,12 +129,14 @@ type cRoom struct {
 }
 
 type cChoiceOpt struct {
-	header string
-	key    string
-	full   string
-	desc   string
-	condFn string
-	bodyFn string
+	header  string
+	key     string
+	value   string
+	autoNum int
+	full    string
+	desc    string
+	condFn  string
+	bodyFn  string
 }
 
 type cChoice struct {
@@ -523,13 +525,19 @@ func (c *compiler) collectAll() {
 	c.internTempSlot("_object")
 	c.internTempSlot("_objects")
 
-	for k, v := range c.proj.Config {
-		slot := c.internPersistSlot(0, 0, k)
-		c.persistInit[slot] = cLiteralVal{ty: tyStr, str: v}
+	// Config-backed system variable defaults, then global variables, then
+	// explicit config keys: precedence matches the Go engine.
+	for _, d := range ir.ScriptConfigDefaults {
+		slot := c.internPersistSlot(0, 0, d.Name)
+		c.persistInit[slot] = cLiteralVal{ty: tyStr, str: d.Value}
 	}
 	for k, v := range c.proj.GlobalVars {
 		slot := c.internPersistSlot(0, 0, k)
 		c.persistInit[slot] = c.parseLiteral(v)
+	}
+	for k, v := range c.proj.Config {
+		slot := c.internPersistSlot(0, 0, k)
+		c.persistInit[slot] = cLiteralVal{ty: tyStr, str: v}
 	}
 
 	for _, objKey := range c.proj.GlobalObjOrder {
@@ -850,7 +858,7 @@ func (c *compiler) collectVarToken(roomID, objNameID int, tok string) {
 		c.internTempSlot(tok)
 		return
 	}
-	if tok == "$_mud" || tok == "$_go" || tok == "$_js" || tok == "$_c" || tok == "$_z" || tok == "$_glulx" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" {
+	if tok == "$_mud" || tok == "$_go" || tok == "$_js" || tok == "$_c" || tok == "$_z" || tok == "$_glulx" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" || tok == "$_ai_mode" || tok == "$$_ai_mode" {
 		return
 	}
 	if strings.HasSuffix(tok, "$_name") {
@@ -1455,13 +1463,27 @@ func (c *compiler) emitNodes(b *strings.Builder, indent string, roomID, objNameI
 				c.fnCounter++
 				bodyFn := fmt.Sprintf("if_choice_opt_%d", c.fnCounter)
 				c.emitFunction(bodyFn, roomID, objNameID, opt.Body, false)
+				hdr := opt.Header
+				key := strings.ToLower(opt.Key)
+				val := ""
+				autoNum := 0
+				full := strings.ToLower(opt.FullText)
+				if opt.AutoNum {
+					hdr = opt.Description
+					key = "0"
+					val = strings.ToLower(opt.Value)
+					autoNum = 1
+					full = ""
+				}
 				ch.options = append(ch.options, cChoiceOpt{
-					header: opt.Header,
-					key:    strings.ToLower(opt.Key),
-					full:   strings.ToLower(opt.FullText),
-					desc:   strings.ToLower(opt.Description),
-					condFn: condFn,
-					bodyFn: bodyFn,
+					header:  hdr,
+					key:     key,
+					value:   val,
+					autoNum: autoNum,
+					full:    full,
+					desc:    strings.ToLower(opt.Description),
+					condFn:  condFn,
+					bodyFn:  bodyFn,
 				})
 			}
 			c.choices = append(c.choices, ch)
@@ -1788,6 +1810,10 @@ func (c *compiler) emitPushVarRef(b *strings.Builder, indent string, roomID, obj
 	if strings.HasPrefix(tok, "&") {
 		slot := c.internTempSlot(tok)
 		b.WriteString(fmt.Sprintf("%srt_push_ref(%d, %d);\n", indent, tyTempVarRef, slot))
+		return
+	}
+	if tok == "$_ai_mode" || tok == "$$_ai_mode" {
+		b.WriteString(fmt.Sprintf("%srt_push(%s);\n", indent, cLitExpr(cLiteralVal{ty: tyStr, str: "off"})))
 		return
 	}
 	if tok == "$_mud" {

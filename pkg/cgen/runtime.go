@@ -172,6 +172,8 @@ typedef struct {
 typedef struct {
     const char *header;
     const char *key;
+    const char *value;
+    int auto_num;
     const char *full;
     const char *desc;
     int (*cond_fn)(void);
@@ -942,8 +944,8 @@ static int g_ovf_count = 0;
 			if cond == "" {
 				cond = "NULL"
 			}
-			out.WriteString(fmt.Sprintf("    {%s, %s, %s, %s, %s, %s}%s\n",
-				cQuote(opt.header), cQuote(opt.key), cQuote(opt.full), cQuote(opt.desc), cond, opt.bodyFn, comma))
+			out.WriteString(fmt.Sprintf("    {%s, %s, %s, %d, %s, %s, %s, %s}%s\n",
+				cQuote(opt.header), cQuote(opt.key), cQuote(opt.value), opt.autoNum, cQuote(opt.full), cQuote(opt.desc), cond, opt.bodyFn, comma))
 		}
 		out.WriteString("};\n\n")
 	}
@@ -3688,10 +3690,10 @@ void rt_run_choice(const char *prompt, int nopts, const IfChoiceOpt *opts) {
             continue;
         }
         vis[nvis] = i;
-        if (strcmp(opts[i].key, "0") == 0) {
+        if (opts[i].auto_num) {
             sprintf(dyn_key[nvis], "%%d", auto_num);
-            if (opts[i].desc[0] != '\0') {
-                sprintf(dyn_hdr[nvis], "%%d %%s", auto_num, opts[i].header + 1 + (opts[i].header[1] == ' ' ? 1 : 0));
+            if (opts[i].header[0] != '\0') {
+                sprintf(dyn_hdr[nvis], "%%d %%s", auto_num, opts[i].header);
             } else {
                 sprintf(dyn_hdr[nvis], "%%d", auto_num);
             }
@@ -3727,6 +3729,7 @@ void rt_run_choice(const char *prompt, int nopts, const IfChoiceOpt *opts) {
         for (i = 0; i < nvis; i++) {
             int oi = vis[i];
             if (strcmp(lowered, dyn_key[i]) == 0 ||
+                (opts[oi].value[0] != '\0' && strcmp(lowered, opts[oi].value) == 0) ||
                 strcmp(lowered, dyn_full[i]) == 0 ||
                 (opts[oi].desc[0] != '\0' && strcmp(lowered, opts[oi].desc) == 0)) {
                 if (opts[oi].body_fn != NULL) {

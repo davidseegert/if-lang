@@ -174,12 +174,14 @@ type jsRoom struct {
 }
 
 type jsChoiceOpt struct {
-	header string
-	key    string
-	full   string
-	desc   string
-	condFn int
-	bodyFn int
+	header  string
+	key     string
+	value   string
+	autoNum bool
+	full    string
+	desc    string
+	condFn  int
+	bodyFn  int
 }
 
 type jsChoice struct {
@@ -666,13 +668,19 @@ func (c *compiler) collectAll() {
 		c.collectFromNodes(0, 0, nodes)
 	}
 
-	for k, v := range c.proj.Config {
-		slot := c.internPersistSlot(0, 0, k)
-		c.persistInit[slot] = jsLiteralVal{ty: tyStr, str: v}
+	// Config-backed system variable defaults, then global variables, then
+	// explicit config keys: precedence matches the Go engine.
+	for _, d := range ir.ScriptConfigDefaults {
+		slot := c.internPersistSlot(0, 0, d.Name)
+		c.persistInit[slot] = jsLiteralVal{ty: tyStr, str: d.Value}
 	}
 	for k, v := range c.proj.GlobalVars {
 		slot := c.internPersistSlot(0, 0, k)
 		c.persistInit[slot] = c.parseLiteral(v)
+	}
+	for k, v := range c.proj.Config {
+		slot := c.internPersistSlot(0, 0, k)
+		c.persistInit[slot] = jsLiteralVal{ty: tyStr, str: v}
 	}
 
 	for _, objKey := range c.proj.GlobalObjOrder {
@@ -989,7 +997,7 @@ func (c *compiler) collectVarToken(roomID, objNameID int, tok string) {
 		c.internTempSlot(tok)
 		return
 	}
-	if tok == "$_mud" || tok == "$_go" || tok == "$_js" || tok == "$_c" || tok == "$_z" || tok == "$_glulx" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" {
+	if tok == "$_mud" || tok == "$_go" || tok == "$_js" || tok == "$_c" || tok == "$_z" || tok == "$_glulx" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" || tok == "$_ai_mode" || tok == "$$_ai_mode" {
 		return
 	}
 	if strings.HasSuffix(tok, "$_name") {
@@ -1548,13 +1556,25 @@ func (b *fnBuilder) emitNodes(roomID, objNameID int, nodes []ir.Node) {
 					b.c.funcs[condFn] = cb.ins
 				}
 				bodyFn := b.c.compileFunction(roomID, objNameID, opt.Body)
+				hdr := opt.Header
+				key := strings.ToLower(opt.Key)
+				val := opt.Key
+				full := strings.ToLower(opt.FullText)
+				if opt.AutoNum {
+					hdr = opt.Description
+					key = "0"
+					val = opt.Value
+					full = ""
+				}
 				ch.options = append(ch.options, jsChoiceOpt{
-					header: opt.Header,
-					key:    strings.ToLower(opt.Key),
-					full:   strings.ToLower(opt.FullText),
-					desc:   strings.ToLower(opt.Description),
-					condFn: condFn,
-					bodyFn: bodyFn,
+					header:  hdr,
+					key:     key,
+					value:   val,
+					autoNum: opt.AutoNum,
+					full:    full,
+					desc:    strings.ToLower(opt.Description),
+					condFn:  condFn,
+					bodyFn:  bodyFn,
 				})
 			}
 			chIdx := len(b.c.choices)
@@ -1750,6 +1770,10 @@ func (b *fnBuilder) emitPushVarRef(roomID, objNameID int, tok string) {
 	if strings.HasPrefix(tok, "&") {
 		slot := b.c.internTempSlot(tok)
 		b.emit(opPushRef, tyTempVarRef, slot)
+		return
+	}
+	if tok == "$_ai_mode" || tok == "$$_ai_mode" {
+		b.emit(opPushLit, tyStr, float64(0), 0, "off")
 		return
 	}
 	if tok == "$_mud" {

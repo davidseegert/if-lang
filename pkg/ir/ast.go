@@ -74,10 +74,49 @@ func (IterLoopNode) isNode() {}
 type ChoiceOption struct {
 	Header      string
 	Key         string
+	Value       string // optional hidden stable value/id from 0.<value>
+	AutoNum     bool   // true when authored as "0" or "0.<value>"
 	FullText    string
 	Description string
 	CondTokens  []string
 	Body        []Node
+}
+
+// IsValidChoiceValue reports whether id is a valid hidden value identifier for
+// an auto-numbered choice key (0.<id>): starts with [A-Za-z_] and contains
+// only [A-Za-z0-9_-].
+func IsValidChoiceValue(id string) bool {
+	if len(id) == 0 {
+		return false
+	}
+	c0 := id[0]
+	if !((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z') || c0 == '_') {
+		return false
+	}
+	for i := 1; i < len(id); i++ {
+		c := id[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// ParseChoiceKey interprets the leading key token of a choice option.
+//   - "0"       -> autoNum=true, value=""
+//   - "0.<id>"  -> autoNum=true, value="<id>" when IsValidChoiceValue(id)
+//   - otherwise -> autoNum=false, value="" (e.g. "1", "a", "0.5")
+func ParseChoiceKey(raw string) (autoNum bool, value string) {
+	if raw == "0" {
+		return true, ""
+	}
+	if len(raw) > 2 && raw[0] == '0' && raw[1] == '.' {
+		id := raw[2:]
+		if IsValidChoiceValue(id) {
+			return true, id
+		}
+	}
+	return false, ""
 }
 
 type ChoiceNode struct {

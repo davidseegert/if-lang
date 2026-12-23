@@ -207,6 +207,7 @@ type choiceOptionMeta struct {
 	keyStrID    uint16
 	fullStrID   uint16
 	descStrID   uint16
+	valStrID    uint16
 	condSym     string
 	bodySym     string
 }
@@ -935,17 +936,20 @@ func (c *compiler) collectAll() {
 	c.tempSlotObjs = c.internTempSlot("_objects")
 	_, c.hasEmptyCfg = c.proj.Config["_message_empty_input"]
 
-	// Global config & variables -> initial persistent slots (roomID=0, objNameID=0)
-	for k, v := range c.proj.Config {
-		slot := c.internPersistSlot(0, 0, k)
-		c.persistInit[slot] = typedVal{ty: tyStr, val: c.internValueString(v)}
-		// Note: config values like "0"/"1"/"true" may also be parsed as int/bool if referenced by scripts,
-		// keep string unless numeric? In engine config.go, config values are unquoted strings;
-		// scripts normally use variables.if for numeric state. Still handle numeric config gracefully if needed.
+	// Config-backed system variable defaults, global variables, then explicit
+	// config keys -> initial persistent slots (roomID=0, objNameID=0).
+	// Precedence matches the Go engine.
+	for _, d := range ir.ScriptConfigDefaults {
+		slot := c.internPersistSlot(0, 0, d.Name)
+		c.persistInit[slot] = typedVal{ty: tyStr, val: c.internValueString(d.Value)}
 	}
 	for k, v := range c.proj.GlobalVars {
 		slot := c.internPersistSlot(0, 0, k)
 		c.persistInit[slot] = c.parseLiteralTypedVal(v)
+	}
+	for k, v := range c.proj.Config {
+		slot := c.internPersistSlot(0, 0, k)
+		c.persistInit[slot] = typedVal{ty: tyStr, val: c.internValueString(v)}
 	}
 
 	// Pre-intern standard strings needed by runtime
@@ -1306,7 +1310,7 @@ func (c *compiler) collectVarToken(roomID, objNameID uint16, tok string) {
 		c.internTempSlot(tok)
 		return
 	}
-	if tok == "$_mud" || tok == "$_go" || tok == "$_js" || tok == "$_c" || tok == "$_z" || tok == "$_glulx" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" {
+	if tok == "$_mud" || tok == "$_go" || tok == "$_js" || tok == "$_c" || tok == "$_z" || tok == "$_glulx" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" || tok == "$_ai_mode" || tok == "$$_ai_mode" {
 		return
 	}
 	if strings.HasSuffix(tok, "$_name") {
@@ -1992,11 +1996,22 @@ func (c *compiler) emitChoiceNode(rb *RoutineBuilder, roomID, objNameID uint16, 
 		optBodySym := fmt.Sprintf("choice_opt_%d", c.routineCounter)
 		c.compileBodyRoutine(optBodySym, roomID, objNameID, opt.Body, false)
 
+		hdr := opt.Header
+		key := strings.ToLower(opt.Key)
+		full := strings.ToLower(opt.FullText)
+		val := ""
+		if opt.AutoNum {
+			hdr = opt.Description
+			key = "0"
+			full = ""
+			val = strings.ToLower(opt.Value)
+		}
 		cm.options = append(cm.options, choiceOptionMeta{
-			headerStrID: c.internValueString(opt.Header),
-			keyStrID:    c.internValueString(strings.ToLower(opt.Key)),
-			fullStrID:   c.internValueString(strings.ToLower(opt.FullText)),
+			headerStrID: c.internValueString(hdr),
+			keyStrID:    c.internValueString(key),
+			fullStrID:   c.internValueString(full),
 			descStrID:   c.internValueString(strings.ToLower(opt.Description)),
+			valStrID:    c.internValueString(val),
 			condSym:     condSym,
 			bodySym:     optBodySym,
 		})
@@ -2333,6 +2348,10 @@ func (c *compiler) emitPushVarRef(rb *RoutineBuilder, roomID, objNameID uint16, 
 	if strings.HasPrefix(tok, "&") {
 		slot := c.internTempSlot(tok)
 		rb.CallN(SymPacked("rt_push"), Imm(tyTempVarRef), Imm(int(slot)))
+		return
+	}
+	if tok == "$_ai_mode" || tok == "$$_ai_mode" {
+		rb.CallN(SymPacked("rt_push"), Imm(tyStr), Imm(int(c.internValueString("off"))))
 		return
 	}
 	if tok == "$_mud" {
