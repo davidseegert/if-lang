@@ -109,8 +109,9 @@ func TestCompilerWordSwitchParity(t *testing.T) {
 		target langspec.Target
 		file   string
 	}{
-		{langspec.TargetCGen, filepath.Join("..", "cgen", "compiler.go")},
-		{langspec.TargetJSGen, filepath.Join("..", "jsgen", "compiler.go")},
+		{langspec.TargetCGen, filepath.Join("..", "bytecode", "compiler.go")},
+		{langspec.TargetJSGen, filepath.Join("..", "bytecode", "compiler.go")},
+		{langspec.TargetPHPGen, filepath.Join("..", "bytecode", "compiler.go")},
 		{langspec.TargetZCode, filepath.Join("..", "zcode", "compiler.go")},
 		{langspec.TargetGlulx, filepath.Join("..", "glulx", "compiler.go")},
 	}

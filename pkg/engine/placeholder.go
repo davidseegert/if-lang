@@ -172,10 +172,14 @@ func (e *Engine) assignPlaceholderValue(varRef string, value string) {
 		e.TempVariables[strings.TrimPrefix(varRef, "&")] = value
 		return
 	}
-	resolvedKey := e.ResolveVariableWritePath(varRef)
-	if strings.Contains(resolvedKey, "$_") {
-		e.printfOut("ERROR: System variable [%s] is read-only.\n", resolvedKey)
+	if strings.Contains(varRef, "$_") {
+		e.printfOut("ERROR: System variable [%s] is read-only.\n", varRef)
 		return
 	}
-	e.writeKeyValue(e.getCurrentFilePath(), resolvedKey, value)
+	resolvedKey, ok := e.ResolveVariableWritePath(varRef)
+	if !ok {
+		e.i18nError(ErrorVariableDoesNotExist, varRef)
+		return
+	}
+	e.writeStateKey(resolvedKey, value)
 }

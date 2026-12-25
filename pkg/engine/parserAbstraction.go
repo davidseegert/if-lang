@@ -804,11 +804,10 @@ func (e *Engine) parseInputAbstraction(input string, room room) {
 	}
 
 	// 1.5 Check for objects in inventory if no matches found
-	// Now using state.if check for items with $_location == _inventory
+	// Now using merged personal + shared state for items in inventory
 	if len(matches) == 0 {
-		statePath := e.getCurrentFilePath()
-		state, err := e.readKeyValueFile(statePath)
-		if err == nil {
+		state := e.loadLocationState()
+		if len(state) > 0 {
 			for key := range state {
 				if strings.HasSuffix(key, "$_location") {
 					if !e.objectInInventoryScope(strings.TrimSuffix(key, "$_location"), state) {
@@ -1192,9 +1191,8 @@ func (e *Engine) parseInputAbstraction(input string, room room) {
 
 	// If no object was found in the room, check player's inventory
 	if len(bareCands) == 0 {
-		statePath := e.getCurrentFilePath()
-		state, err := e.readKeyValueFile(statePath)
-		if err == nil {
+		state := e.loadLocationState()
+		if len(state) > 0 {
 			for _, key := range sortedStateKeys(state) {
 				if strings.HasSuffix(key, "$_location") {
 					if !e.objectInInventoryScope(strings.TrimSuffix(key, "$_location"), state) {
@@ -1564,7 +1562,7 @@ func (e *Engine) getAccessibleObjects() []object {
 				if !e.objectInScope(baseKey, state, "#_hidden") {
 					continue
 				}
-				if e.effectiveParent(baseKey, state) == "_inventory" {
+				if isAnyInventoryParent(e.effectiveParent(baseKey, state)) {
 					if amtStr, ok := state[baseKey+"$_amount"]; ok {
 						if amt, err := strconv.Atoi(amtStr); err == nil && amt <= 0 {
 							continue
@@ -1608,7 +1606,7 @@ func (e *Engine) getAccessibleObjects() []object {
 		if !e.objectInScope(baseKey, state, "#_hidden") {
 			continue
 		}
-		if e.effectiveParent(baseKey, state) == "_inventory" {
+		if isAnyInventoryParent(e.effectiveParent(baseKey, state)) {
 			if amtStr, ok := state[baseKey+"$_amount"]; ok {
 				if amt, err := strconv.Atoi(amtStr); err == nil && amt <= 0 {
 					continue

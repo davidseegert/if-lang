@@ -112,6 +112,7 @@ type SymbolDef struct {
 	EndLine       int            `json:"endLine"`
 	Scope         string         `json:"scope"` // "global" or room name
 	Parent        string         `json:"parent,omitempty"`
+	Shared        bool           `json:"shared,omitempty"`
 	Params        []ir.WordParam `json:"params,omitempty"`
 	Variadic      bool           `json:"variadic,omitempty"`
 	Children      []SymbolDef    `json:"children,omitempty"`
@@ -400,7 +401,7 @@ func ParseDocumentSymbols(filePath, content string, scope string) []SymbolDef {
 			continue
 		}
 
-		if currentObj != nil && indent <= currentObjIndent && tokens[0].Value != "@" {
+		if currentObj != nil && indent <= currentObjIndent && tokens[0].Value != "@" && tokens[0].Value != "@*" {
 			currentObj.EndLine = lineIdx - 1
 			symbols = append(symbols, *currentObj)
 			currentObj = nil
@@ -409,23 +410,24 @@ func ParseDocumentSymbols(filePath, content string, scope string) []SymbolDef {
 
 		prefix := tokens[0].Value
 		switch prefix {
-		case "@":
+		case "@", "@*":
 			if len(tokens) >= 2 {
 				if currentObj != nil && indent <= currentObjIndent {
 					currentObj.EndLine = lineIdx
 					symbols = append(symbols, *currentObj)
 				}
-				// Collect a stacked-@ group: consecutive @ lines at the same
+				// Collect a stacked-@ group: consecutive @ / @* lines at the same
 				// indent (blank lines and comments may intervene) are ONE
 				// object with alternative names. Canonical = always the
 				// first header line; the symbol anchors there too.
 				type objHeaderInfo struct {
 					name, parent string
+					shared       bool
 					tok          Token
 					line         int
 				}
 				firstName, firstParent := parseObjectHeader(tokens)
-				headers := []objHeaderInfo{{name: firstName, parent: firstParent, tok: tokens[1], line: lineIdx}}
+				headers := []objHeaderInfo{{name: firstName, parent: firstParent, shared: prefix == "@*", tok: tokens[1], line: lineIdx}}
 				for j := lineIdx + 1; j < len(lines); j++ {
 					t := strings.TrimSpace(lines[j])
 					if t == "" || strings.HasPrefix(t, "'") {
@@ -435,25 +437,29 @@ func ParseDocumentSymbols(filePath, content string, scope string) []SymbolDef {
 						break
 					}
 					toks := TokenizeLine(lines[j])
-					if len(toks) < 2 || toks[0].Value != "@" {
+					if len(toks) < 2 || (toks[0].Value != "@" && toks[0].Value != "@*") {
 						break
 					}
 					hn, hp := parseObjectHeader(toks)
-					headers = append(headers, objHeaderInfo{name: hn, parent: hp, tok: toks[1], line: j})
+					headers = append(headers, objHeaderInfo{name: hn, parent: hp, shared: toks[0].Value == "@*", tok: toks[1], line: j})
 					skipLines[j] = true
 				}
 				canon := headers[0]
 				objName := canon.name
 				parent := canon.parent
-				if parent == "" {
-					for _, h := range headers {
-						if h.parent != "" {
-							parent = h.parent
-							break
-						}
+				isShared := canon.shared
+				for _, h := range headers {
+					if parent == "" && h.parent != "" {
+						parent = h.parent
+					}
+					if h.shared {
+						isShared = true
 					}
 				}
 				detail := "Object (@" + objName + ")"
+				if isShared {
+					detail = "Shared Object (@*" + objName + ")"
+				}
 				var aliasNames []string
 				for _, h := range headers {
 					if !strings.EqualFold(h.name, objName) {
@@ -474,6 +480,7 @@ func ParseDocumentSymbols(filePath, content string, scope string) []SymbolDef {
 					EndLine:  lineIdx,
 					Scope:    scope,
 					Parent:   parent,
+					Shared:   isShared,
 				}
 				currentObjIndent = indent
 			}
@@ -553,20 +560,30 @@ func ParseDocumentSymbols(filePath, content string, scope string) []SymbolDef {
 				symbols = append(symbols, sym)
 			}
 
-		case "$":
+		case "$", "$*":
 			if len(tokens) >= 2 {
 				varName := tokens[1].Value
 				valPreview := ""
 				if len(tokens) >= 3 {
 					valPreview = tokens[2].Value
 				}
+				isShared := prefix == "$*" || (currentObj != nil && indent > currentObjIndent && currentObj.Shared)
+				detail := valPreview
+				if isShared {
+					if detail != "" {
+						detail += " (shared)"
+					} else {
+						detail = "(shared)"
+					}
+				}
 				sym := SymbolDef{
 					Name:     "$" + varName,
 					Kind:     SymbolVariable,
-					Detail:   valPreview,
+					Detail:   detail,
 					Location: Location{File: filePath, Line: lineIdx, StartCol: tokens[1].StartCol, EndCol: tokens[1].EndCol},
 					EndLine:  lineIdx,
 					Scope:    scope,
+					Shared:   isShared,
 				}
 				if currentObj != nil && indent > currentObjIndent {
 					currentObj.Children = append(currentObj.Children, sym)
@@ -590,6 +607,7 @@ func (idx *Index) indexFileSymbols(filePath, content, scope string) {
 	lines := strings.Split(content, "\n")
 	currentObjName := ""
 	currentObjIndent := -1
+	currentObjShared := false
 	for lineIdx, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "'") {
@@ -600,9 +618,10 @@ func (idx *Index) indexFileSymbols(filePath, content, scope string) {
 		if len(tokens) == 0 {
 			continue
 		}
-		if currentObjName != "" && indent <= currentObjIndent && tokens[0].Value != "@" {
+		if currentObjName != "" && indent <= currentObjIndent && tokens[0].Value != "@" && tokens[0].Value != "@*" {
 			currentObjName = ""
 			currentObjIndent = -1
+			currentObjShared = false
 		}
 
 		prefix := tokens[0].Value
@@ -665,17 +684,28 @@ func (idx *Index) indexFileSymbols(filePath, content, scope string) {
 			continue
 		}
 		switch prefix {
-		case "@":
+		case "@", "@*":
 			if len(tokens) >= 2 {
+				isShared := prefix == "@*"
 				objName, joinedName, parent := parseObjectHeaderNames(tokens)
 				if currentObjName == "" || indent != currentObjIndent {
 					currentObjName = objName
 					currentObjIndent = indent
+					currentObjShared = isShared
+				} else if isShared {
+					currentObjShared = true
 				}
 				norm := NormalizeKey(objName)
 				detail := "Object (@" + objName + ")"
+				if isShared {
+					detail = "Shared Object (@*" + objName + ")"
+				}
 				if scope != "global" {
-					detail = "Room Object (" + scope + "@" + objName + ")"
+					if isShared {
+						detail = "Shared Room Object (" + scope + "@*" + objName + ")"
+					} else {
+						detail = "Room Object (" + scope + "@" + objName + ")"
+					}
 				}
 				if parent != "" {
 					detail += " < " + parent
@@ -688,6 +718,7 @@ func (idx *Index) indexFileSymbols(filePath, content, scope string) {
 					Location:      Location{File: filePath, Line: lineIdx, StartCol: tokens[1].StartCol, EndCol: tokens[1].EndCol},
 					Scope:         scope,
 					Parent:        parent,
+					Shared:        isShared,
 				}
 				idx.Objects[norm] = append(idx.Objects[norm], sym)
 				if joinedNorm := NormalizeKey(joinedName); joinedNorm != "" && joinedNorm != norm {
@@ -733,36 +764,53 @@ func (idx *Index) indexFileSymbols(filePath, content, scope string) {
 				}
 			}
 
-		case "$":
+		case "$", "$*":
 			if len(tokens) >= 2 {
 				varName := strings.TrimPrefix(tokens[1].Value, "$")
 				valStr := ""
 				if len(tokens) >= 3 {
 					valStr = tokens[2].Value
 				}
+				isShared := prefix == "$*" || (currentObjName != "" && indent > currentObjIndent && currentObjShared)
+				detail := "Variable ($" + varName + ")"
+				if isShared {
+					detail = "Shared Variable ($*" + varName + ")"
+				}
+				varScope := scope
+				if currentObjName != "" && indent > currentObjIndent {
+					if scope != "global" {
+						varScope = scope + "@" + NormalizeKey(currentObjName)
+					} else {
+						varScope = "@" + NormalizeKey(currentObjName)
+					}
+				}
 				norm := NormalizeKey(varName)
 				idx.Variables[norm] = append(idx.Variables[norm], SymbolDef{
 					Name:          varName,
 					Kind:          SymbolVariable,
-					Detail:        "Variable ($" + varName + ")",
-					Documentation: "Initial value: `" + valStr + "` (" + scope + ")",
+					Detail:        detail,
+					Documentation: "Initial value: `" + valStr + "` (" + varScope + ")",
 					Location:      Location{File: filePath, Line: lineIdx, StartCol: tokens[1].StartCol, EndCol: tokens[1].EndCol},
-					Scope:         scope,
+					Scope:         varScope,
+					Shared:        isShared,
 				})
 			}
 
 		case ":", ";":
-			// Scan for `: set $var val` or `: set &temp val`
+			// Scan for `: set &temp val` (temp vars may be created via `set`; persistent `$` vars must be declared with `$`)
 			for i := 1; i < len(tokens); i++ {
 				if tokens[i].Value == "set" && i+1 < len(tokens) {
 					target := tokens[i+1]
+					if !isTempVarRef(target.Value) {
+						continue
+					}
 					clean := cleanVarToken(target.Value)
 					if clean != "" {
 						norm := NormalizeKey(clean)
 						idx.Variables[norm] = append(idx.Variables[norm], SymbolDef{
 							Name:          clean,
 							Kind:          SymbolVariable,
-							Detail:        "Variable (" + target.Value + ")",
+							Detail:        "Temp Variable (" + target.Value + ")",
 							Documentation: "Assigned via `set` in `" + filepath.Base(filePath) + "`",
 							Location:      Location{File: filePath, Line: lineIdx, StartCol: target.StartCol, EndCol: target.EndCol},
 							Scope:         scope,

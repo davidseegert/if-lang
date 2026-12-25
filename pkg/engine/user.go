@@ -411,6 +411,10 @@ func (e *Engine) RenameUser(oldUsername, newUsername string) error {
 				return fmt.Errorf("failed to rename save file: %w", err)
 			}
 		}
+		if store := e.sharedStore(); store != nil {
+			store.RewriteSharedValue(inventoryHolderPrefix+oldCanonical, inventoryHolderPrefix+newCanonical)
+			_ = store.FlushSharedState()
+		}
 	}
 	return nil
 }

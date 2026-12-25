@@ -16,6 +16,7 @@ import (
 	"github.com/davidseegert/if-lang/pkg/glulx"
 	"github.com/davidseegert/if-lang/pkg/jsgen"
 	"github.com/davidseegert/if-lang/pkg/lint"
+	"github.com/davidseegert/if-lang/pkg/phpgen"
 	"github.com/davidseegert/if-lang/pkg/zcode"
 )
 
@@ -157,6 +158,7 @@ func TestConformanceSuite(t *testing.T) {
 
 	ccPath := findCCompiler()
 	nodePath, _ := exec.LookPath("node")
+	phpPath, _ := exec.LookPath("php")
 
 	for _, caseName := range cases {
 		caseDir := filepath.Join(rootDir, caseName)
@@ -418,6 +420,70 @@ for (let i = 0; i < inputs.length && game.isRunning(); i++) {
 						t.Fatalf("JS runner failed: %v\nstderr:\n%s\nstdout:\n%s", err, stderr.String(), stdout.String())
 					}
 					checkOutput(t, "jsgen", stdout.String())
+				})
+			}
+
+			// 7. PHP Bytecode VM Compiler (runs via php CLI if present)
+			if !isSkipped("phpgen") {
+				t.Run("phpgen", func(t *testing.T) {
+					if phpPath == "" {
+						t.Skip("php not found in PATH")
+					}
+					var warnBuf bytes.Buffer
+					res, err := phpgen.Compile(phpgen.CompileOptions{
+						GameDir:    caseDir,
+						WarnWriter: &warnBuf,
+					})
+					if err != nil {
+						t.Fatalf("phpgen.Compile: %v", err)
+					}
+					checkCompileWarnings(t, "phpgen", meta.ExpectCompileWarnings["phpgen"], warnBuf.String())
+					workDir := t.TempDir()
+					phpFile := filepath.Join(workDir, "game.php")
+					saveDir := filepath.Join(workDir, "save")
+					if err := os.WriteFile(phpFile, []byte(res.PHPSource), 0644); err != nil {
+						t.Fatal(err)
+					}
+					sid := "0123456789abcdef"
+					var stdin bytes.Buffer
+					req0, _ := json.Marshal(map[string]interface{}{
+						"action": "start", "sid": sid, "save_dir": saveDir,
+					})
+					stdin.Write(req0)
+					stdin.WriteByte('\n')
+					for _, ln := range inputLines {
+						req, _ := json.Marshal(map[string]interface{}{
+							"action": "input", "sid": sid, "save_dir": saveDir, "input": ln,
+						})
+						stdin.Write(req)
+						stdin.WriteByte('\n')
+					}
+					runCmd := exec.Command(phpPath, phpFile)
+					runCmd.Dir = workDir
+					runCmd.Stdin = &stdin
+					var stdout, stderr bytes.Buffer
+					runCmd.Stdout = &stdout
+					runCmd.Stderr = &stderr
+					if err := runCmd.Run(); err != nil {
+						t.Fatalf("PHP runner failed: %v\nstderr:\n%s\nstdout:\n%s", err, stderr.String(), stdout.String())
+					}
+					if stderr.Len() > 0 {
+						t.Fatalf("PHP runner emitted stderr:\n%s", stderr.String())
+					}
+					var combined strings.Builder
+					for _, line := range strings.Split(strings.TrimSpace(stdout.String()), "\n") {
+						if strings.TrimSpace(line) == "" {
+							continue
+						}
+						var r struct {
+							Output string `json:"output"`
+						}
+						if err := json.Unmarshal([]byte(line), &r); err != nil {
+							t.Fatalf("PHP invalid JSON %q: %v", line, err)
+						}
+						combined.WriteString(r.Output)
+					}
+					checkOutput(t, "phpgen", combined.String())
 				})
 			}
 		})

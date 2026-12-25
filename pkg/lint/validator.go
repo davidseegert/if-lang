@@ -144,7 +144,7 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 			continue
 		}
 		switch tokens[0].Value {
-		case "@":
+		case "@", "@*":
 			if len(tokens) >= 2 {
 				name, joined, _ := parseObjectHeaderNames(tokens)
 				if name != "" {
@@ -154,7 +154,7 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 					localObjects[NormalizeKey(joined)] = true
 				}
 			}
-		case "$", "&":
+		case "$", "$*", "&":
 			if len(tokens) >= 2 {
 				clean := strings.TrimPrefix(strings.TrimPrefix(tokens[1].Value, "$"), "&")
 				localVars[NormalizeKey(clean)] = true
@@ -173,8 +173,10 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 		case ":", ";":
 			for i := 1; i < len(tokens); i++ {
 				if tokens[i].Value == "set" && i+1 < len(tokens) {
-					if clean := cleanVarToken(tokens[i+1].Value); clean != "" {
-						localVars[NormalizeKey(clean)] = true
+					if isTempVarRef(tokens[i+1].Value) {
+						if clean := cleanVarToken(tokens[i+1].Value); clean != "" {
+							localVars[NormalizeKey(clean)] = true
+						}
 					}
 				}
 			}
@@ -190,8 +192,11 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 	// Track active `?` conditional indentations for `~` validation
 	activeIfIndents := make(map[int]bool)
 	seenWordsInScope := make(map[string]bool)
+	seenVarsInScope := make(map[string]bool) // "<scope>::<var>" -> isShared
 	currentObjScope := ""
 	currentObjIndent := -1
+	currentObjShared := false
+	currentCmdIndent := -1
 	currentWordIndent := -1
 	var currentWordParams map[string]bool
 	effectiveLocalVars := func() map[string]bool {
@@ -237,9 +242,13 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 
 		prefix := tokens[0].Value
 
-		if currentObjScope != "" && indent <= currentObjIndent && prefix != "@" {
+		if currentObjScope != "" && indent <= currentObjIndent && prefix != "@" && prefix != "@*" {
 			currentObjScope = ""
 			currentObjIndent = -1
+			currentObjShared = false
+		}
+		if currentCmdIndent >= 0 && indent <= currentCmdIndent && prefix != "!" {
+			currentCmdIndent = -1
 		}
 		if currentWordIndent >= 0 && indent <= currentWordIndent {
 			currentWordIndent = -1
@@ -449,7 +458,7 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 		}
 
 		switch prefix {
-		case "@":
+		case "@", "@*":
 			if len(tokens) < 2 {
 				diags = append(diags, Diagnostic{
 					File:     filePath,
@@ -458,7 +467,7 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 					EndCol:   tokens[0].EndCol,
 					Severity: SeverityError,
 					Code:     "empty-object-def",
-					Message:  "Object definition '@' is missing an object name.",
+					Message:  "Object definition '" + prefix + "' is missing an object name.",
 				})
 				continue
 			}
@@ -466,6 +475,9 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 			if currentObjScope == "" || indent != currentObjIndent {
 				currentObjScope = NormalizeKey(objN)
 				currentObjIndent = indent
+				currentObjShared = prefix == "@*"
+			} else if prefix == "@*" {
+				currentObjShared = true
 			}
 			// Check inheritance `< Parent`
 			for i := 2; i < len(tokens); i++ {
@@ -498,6 +510,7 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 			}
 
 		case "!":
+			currentCmdIndent = indent
 			if len(tokens) < 2 {
 				diags = append(diags, Diagnostic{
 					File:     filePath,
@@ -562,7 +575,8 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 				}
 			}
 
-		case "$":
+		case "$", "$*":
+			isSharedDecl := prefix == "$*"
 			if len(tokens) < 3 {
 				diags = append(diags, Diagnostic{
 					File:     filePath,
@@ -571,9 +585,85 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 					EndCol:   tokens[len(tokens)-1].EndCol,
 					Severity: SeverityError,
 					Code:     "invalid-variable-decl",
-					Message:  "Variable declaration requires a name and an initial value (e.g. '$ score 0').",
+					Message:  "Variable declaration requires a name and an initial value (e.g. '" + prefix + " score 0').",
 				})
 				continue
+			}
+			varName := strings.TrimPrefix(tokens[1].Value, "$")
+			varNorm := NormalizeKey(varName)
+			declScope := currentObjScope
+			if declScope == "" {
+				declScope = "__file__"
+			}
+			scopeVarKey := declScope + "::" + varNorm
+			if isSharedDecl {
+				if isReservedSharedSysVar(varNorm) {
+					diags = append(diags, Diagnostic{
+						File:     filePath,
+						Line:     lineIdx,
+						StartCol: tokens[1].StartCol,
+						EndCol:   tokens[1].EndCol,
+						Severity: SeverityError,
+						Code:     "reserved-shared-variable",
+						Message:  fmt.Sprintf("System variable '$%s' cannot be declared shared with '$*'.", varName),
+					})
+				}
+				if currentCmdIndent >= 0 && indent > currentCmdIndent {
+					diags = append(diags, Diagnostic{
+						File:     filePath,
+						Line:     lineIdx,
+						StartCol: tokens[0].StartCol,
+						EndCol:   tokens[0].EndCol,
+						Severity: SeverityError,
+						Code:     "shared-var-in-command",
+						Message:  "Shared variable declarations ('$*') must appear at top level of variables.if, a room, or an object — not inside a '!' command.",
+					})
+				}
+				if currentObjScope != "" && indent > currentObjIndent && currentObjShared {
+					diags = append(diags, Diagnostic{
+						File:     filePath,
+						Line:     lineIdx,
+						StartCol: tokens[0].StartCol,
+						EndCol:   tokens[0].EndCol,
+						Severity: SeverityWarning,
+						Code:     "redundant-shared-in-shared-object",
+						Message:  fmt.Sprintf("Variables inside shared object '@* %s' are already shared; plain '$' suffices.", currentObjScope),
+					})
+				}
+			}
+			if prevShared, exists := seenVarsInScope[scopeVarKey]; exists && prevShared != isSharedDecl {
+				diags = append(diags, Diagnostic{
+					File:     filePath,
+					Line:     lineIdx,
+					StartCol: tokens[1].StartCol,
+					EndCol:   tokens[1].EndCol,
+					Severity: SeverityError,
+					Code:     "duplicate-shared-personal-var",
+					Message:  fmt.Sprintf("Variable '$%s' cannot be declared both personal ('$') and shared ('$*') in the same scope.", varName),
+				})
+			} else {
+				seenVarsInScope[scopeVarKey] = isSharedDecl
+			}
+			// Warn if this declaration shadows a variable of opposite sharing mode in an outer scope
+			effectiveShared := isSharedDecl || (currentObjScope != "" && indent > currentObjIndent && currentObjShared)
+			if defs := idx.Variables[varNorm]; len(defs) > 0 && currentCmdIndent == -1 {
+				for _, d := range defs {
+					if d.Location.File == filePath && d.Location.Line == lineIdx {
+						continue
+					}
+					if d.Scope == "global" && d.Shared != effectiveShared {
+						diags = append(diags, Diagnostic{
+							File:     filePath,
+							Line:     lineIdx,
+							StartCol: tokens[1].StartCol,
+							EndCol:   tokens[1].EndCol,
+							Severity: SeverityWarning,
+							Code:     "shared-shadowing",
+							Message:  fmt.Sprintf("Variable '$%s' shadows a %s global variable of the same name.", varName, sharedLabel(d.Shared)),
+						})
+						break
+					}
+				}
 			}
 			// If value is a room reference `#room`, object reference `@obj`/`#room@obj`, or word ref `~word`, validate it exists
 			valTok := tokens[2]
@@ -836,21 +926,29 @@ func (idx *Index) validateScriptTokens(filePath string, lineIdx int, prefix stri
 				}
 			}
 
-			// Check for undefined variable reads (unless this token is the target of `set`)
+			// Check for undefined variables:
+			// - Temporary variables (&temp) may be created on the fly via `set`.
+			// - Persistent variables ($var, $$var, #room$var, @obj$var, ...) must be declared with `$` before reading or writing.
 			isSetTarget := i > 0 && exprTokens[i-1].Value == "set"
-			if !isSetTarget && (isVarRef(word) || isTempVarRef(word)) {
+			if isVarRef(word) || (!isSetTarget && isTempVarRef(word)) {
 				cleanVar := cleanVarToken(word)
 				if cleanVar != "" && !strings.HasPrefix(cleanVar, "_") {
 					normVar := NormalizeKey(cleanVar)
 					if !localVars[normVar] && len(idx.Variables[normVar]) == 0 {
+						sev := SeverityWarning
+						msg := fmt.Sprintf("Variable '%s' is read here, but never defined in the project.", word)
+						if isSetTarget {
+							sev = SeverityError
+							msg = fmt.Sprintf("Persistent variable '%s' must be declared with '$' before assigning via 'set'.", word)
+						}
 						diags = append(diags, Diagnostic{
 							File:     filePath,
 							Line:     lineIdx,
 							StartCol: tok.StartCol,
 							EndCol:   tok.EndCol,
-							Severity: SeverityWarning,
+							Severity: sev,
 							Code:     "undefined-variable",
-							Message:  fmt.Sprintf("Variable '%s' is read here, but never defined or assigned via 'set' in the project.", word),
+							Message:  msg,
 						})
 					}
 				}
@@ -1245,4 +1343,49 @@ func isLiteralOrVarRef(val string) bool {
 		return true
 	}
 	return false
+}
+
+var reservedSharedSysVars = map[string]bool{
+	"_room":                     true,
+	"_focus":                    true,
+	"_input":                    true,
+	"_object":                   true,
+	"_player":                   true,
+	"_player_name":              true,
+	"_mud":                      true,
+	"_go":                       true,
+	"_js":                       true,
+	"_c":                        true,
+	"_z":                        true,
+	"_glulx":                    true,
+	"_php":                      true,
+	"_ai_mode":                  true,
+	"_name":                     true,
+	"_room_name":                true,
+	"_object_name":              true,
+	"_location":                 true,
+	"_amount":                   true,
+	"_id":                       true,
+	"_language":                 true,
+	"_start_room":               true,
+	"_prompt":                   true,
+	"_tags":                     true,
+	"_debug":                    true,
+	"_describe_room_objects":    true,
+	"_describe_dropped_objects": true,
+	"_shared_drop_on_logout":    true,
+}
+
+func isReservedSharedSysVar(normName string) bool {
+	if reservedSharedSysVars[normName] {
+		return true
+	}
+	return strings.HasPrefix(normName, "_message_")
+}
+
+func sharedLabel(shared bool) string {
+	if shared {
+		return "shared"
+	}
+	return "personal"
 }

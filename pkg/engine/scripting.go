@@ -368,17 +368,13 @@ func (e *Engine) playerHas(itemName string) bool {
 	// Optimization: we could use getObjectStateKey if we knew the room,
 	// but for "has", we check if we have it ANYWHERE (from any room).
 
-	statePath := e.getCurrentFilePath()
-	state, err := e.readKeyValueFile(statePath)
-	if err != nil {
-		return false
-	}
+	state := e.loadLocationState()
 
 	// Transitive possession: inside a carried container counts as
 	// having the item, regardless of its (zeroed) amount. This also
 	// covers items that exist only as authored $ _location defaults.
 	resolvedKey := e.getObjectStateKey(itemName)
-	if e.objectInInventoryChain(resolvedKey, state) && e.effectiveParent(resolvedKey, state) != "_inventory" {
+	if e.objectInInventoryChain(resolvedKey, state) && !e.isCurrentPlayerInventoryParent(e.effectiveParent(resolvedKey, state)) {
 		return true
 	}
 
@@ -432,7 +428,7 @@ func (e *Engine) playerHas(itemName string) bool {
 			}
 			baseKey := k[:idx]
 			if e.objectInInventoryChain(baseKey, state) {
-				if e.effectiveParent(baseKey, state) != "_inventory" {
+				if !e.isCurrentPlayerInventoryParent(e.effectiveParent(baseKey, state)) {
 					return true
 				}
 				amtKey := baseKey + "$_amount"
@@ -460,16 +456,12 @@ func (e *Engine) playerHasAmount(itemName string, requiredAmount int) bool {
 	suffixAmount := itemName + "$_amount"
 	suffixLocation := itemName + "$_location"
 
-	statePath := e.getCurrentFilePath()
-	state, err := e.readKeyValueFile(statePath)
-	if err != nil {
-		return false
-	}
+	state := e.loadLocationState()
 
 	// Nested possession: a preserved amount counts; a zeroed amount
 	// (placed into a carried container) still counts as one.
 	resolvedKey := e.getObjectStateKey(itemName)
-	if e.objectInInventoryChain(resolvedKey, state) && e.effectiveParent(resolvedKey, state) != "_inventory" {
+	if e.objectInInventoryChain(resolvedKey, state) && !e.isCurrentPlayerInventoryParent(e.effectiveParent(resolvedKey, state)) {
 		amount := 0
 		if amtVal, ok := baseSuffixLookup(state, resolvedKey, "$_amount"); ok {
 			amount, _ = strconv.Atoi(amtVal)
@@ -516,11 +508,7 @@ func (e *Engine) getInventoryObjectCanonicalName(itemName string) string {
 	suffixAmount := itemName + "$_amount"
 	suffixLocation := itemName + "$_location"
 
-	statePath := e.getCurrentFilePath()
-	state, err := e.readKeyValueFile(statePath)
-	if err != nil {
-		return itemName
-	}
+	state := e.loadLocationState()
 
 	for k, v := range state {
 		kLower := strings.ToLower(k)
@@ -608,15 +596,12 @@ func (e *Engine) getObjectStateKey(itemName string) string {
 	// Actually, `itemName` might be `@box`.
 	// Suffix to search: `itemName` + "$_location"
 	suffix := itemName + "$_location"
-	statePath := e.getCurrentFilePath()
-	state, err := e.readKeyValueFile(statePath)
-	if err == nil {
-		for k := range state {
-			if strings.HasSuffix(k, suffix) {
-				// k is #room@box$_location
-				// Remove suffix to get #room@box
-				return strings.TrimSuffix(k, "$_location")
-			}
+	state := e.loadLocationState()
+	for k := range state {
+		if strings.HasSuffix(k, suffix) {
+			// k is #room@box$_location
+			// Remove suffix to get #room@box
+			return strings.TrimSuffix(k, "$_location")
 		}
 	}
 
@@ -657,8 +642,6 @@ func (e *Engine) objectStateVarDefault(baseKey, varName string) (string, bool) {
 	switch strings.ToLower(varName) {
 	case "_amount":
 		return "0", true
-	case "_taken":
-		return "false", true
 	case "_location":
 		baseKey = normalizeObjectBaseKey(baseKey)
 		if strings.HasPrefix(baseKey, "#") && strings.Contains(baseKey, "@") {
@@ -674,7 +657,32 @@ func (e *Engine) updateInventory(itemName string, change int) {
 	baseKey := e.getObjectStateKey(itemName)
 	amountKey := baseKey + "$_amount"
 	locationKey := baseKey + "$_location"
-	takenKey := baseKey + "$_taken"
+
+	// Shared @* unique object in MUD mode: stored exclusively in WorldStore
+	// with qualified _inventory:<user> holder pointer and max amount 1.
+	if store := e.sharedStore(); store != nil && e.isSharedObjectBase(baseKey) {
+		if e.CurrentUser() == "" {
+			e.i18nError(ErrorNotLoggedIn)
+			return
+		}
+		state := e.loadLocationState()
+		holder := e.objectHolderUser(baseKey, state)
+		if change > 0 {
+			if holder != "" && !strings.EqualFold(holder, e.CurrentUser()) {
+				return
+			}
+			store.WriteSharedKeyValue(amountKey, "1")
+			store.WriteSharedKeyValue(locationKey, inventoryHolderPrefix+e.CurrentUser())
+			return
+		}
+		if change < 0 {
+			if holder == "" || !strings.EqualFold(holder, e.CurrentUser()) {
+				return
+			}
+			store.WriteSharedKeyValue(amountKey, "0")
+		}
+		return
+	}
 
 	statePath := e.getCurrentFilePath()
 
@@ -696,20 +704,12 @@ func (e *Engine) updateInventory(itemName string, change int) {
 
 	// Write new amount
 	e.writeKeyValue(statePath, amountKey, strconv.Itoa(newVal))
-	e.writeKeyValue(statePath, takenKey, "true")
 
 	// Manage location
 	if change > 0 {
 		// Taking item: Set location to _inventory
 		// Implicitly, if we take it, it's now in inventory.
 		e.writeKeyValue(statePath, locationKey, "_inventory")
-	} else if change < 0 {
-		// Dropping/Using:
-		// If dropping, we expect `drop` command to set the location to room.
-		// If using, it just disappears from inventory (location stays _inventory but amount decreases).
-		// We don't change location here for decrement, unless amount becomes 0?
-		// If amount is 0, does it matter where it is?
-		// Existing logic did nothing for drop here, relied on `drop` command.
 	}
 }
 
@@ -720,7 +720,7 @@ func (e *Engine) updateObjectLocation(itemName string, location string) {
 	if strings.HasPrefix(location, "@") {
 		location = e.canonicalParentValue(location, baseKey)
 	}
-	e.writeKeyValue(e.getCurrentFilePath(), locationKey, location)
+	e.writeStateKey(locationKey, location)
 }
 
 func (e *Engine) executeScriptWord(token Token) {
@@ -1059,10 +1059,10 @@ func (e *Engine) readGlobalObjectState(statePath, objName, varName string) (stri
 	if clean == "" {
 		return "", false
 	}
-	if val, ok := e.readKeyValue(statePath, "@"+clean+"$"+varName); ok {
+	if val, ok := e.readStateKey("@" + clean + "$" + varName); ok {
 		return val, true
 	}
-	if val, ok := e.readKeyValue(statePath, "@@"+clean+"$"+varName); ok {
+	if val, ok := e.readStateKey("@@" + clean + "$" + varName); ok {
 		return val, true
 	}
 	return "", false
@@ -1112,52 +1112,185 @@ func (e *Engine) hasInheritedObjectVariableFrom(obj object, varName, statePath s
 	return ok
 }
 
-func (e *Engine) ResolveVariableWritePath(name string) string {
+func (e *Engine) ResolveVariableWritePath(name string) (string, bool) {
 	if strings.HasPrefix(name, "$_") || strings.Contains(name, "$_") {
-		return name
+		return name, true
 	}
+	if strings.HasPrefix(name, "&") {
+		return name, true
+	}
+
+	statePath := e.getCurrentFilePath()
+
+	// Explicit Global ($$var)
+	if strings.HasPrefix(name, "$$") {
+		varName := name[2:]
+		if _, ok := e.readStateKey("$$" + varName); ok {
+			return "$$" + varName, true
+		}
+		if _, ok := e.readStateKey("$" + varName); ok {
+			return "$$" + varName, true
+		}
+		if _, ok := e.GetConfigOk(varName); ok {
+			return "$$" + varName, true
+		}
+		if e.hasGlobalVariableDef(varName) {
+			return "$$" + varName, true
+		}
+		return "", false
+	}
+
+	// Explicit Global Object (@@obj$var)
 	if strings.HasPrefix(name, "@@") && strings.Contains(name, "$") {
 		parts := strings.SplitN(name[2:], "$", 2)
-		objName := parts[0]
-		if obj, _, ok := e.loadGlobalObjectDef(objName); ok {
-			if canon := strings.TrimPrefix(obj.Name, "@"); canon != "" {
+		objName, varName := parts[0], parts[1]
+		if globalObj, _, ok := e.loadGlobalObjectDef(objName); ok {
+			if canon := strings.TrimPrefix(globalObj.Name, "@"); canon != "" {
 				objName = canon
 			}
+			key := "@" + objName + "$" + varName
+			if _, ok := e.readGlobalObjectState(statePath, objName, varName); ok {
+				return key, true
+			}
+			if _, exists := globalObj.Variables[varName]; exists {
+				return key, true
+			}
+			if e.hasInheritedObjectVariableFrom(globalObj, varName, statePath) {
+				return key, true
+			}
+		} else if _, ok := e.readGlobalObjectState(statePath, objName, varName); ok {
+			return "@" + objName + "$" + varName, true
 		}
-		return "@" + objName + "$" + parts[1]
+		return "", false
 	}
-	if strings.HasPrefix(name, "&") || strings.HasPrefix(name, "$$") || strings.HasPrefix(name, "#") || strings.HasPrefix(name, "@") {
-		return e.resolveVariablePath(name)
+
+	// Explicit Room or Room Object (#room$var or #room@obj$var)
+	if strings.HasPrefix(name, "#") && strings.Contains(name, "$") {
+		parts := strings.SplitN(name, "$", 2)
+		path, varName := parts[0], parts[1]
+		if strings.Contains(path, "@") {
+			subParts := strings.SplitN(path, "@", 2)
+			roomRef := "#" + subParts[0][1:]
+			cleanRoom := extractRoomName(roomRef)
+			objName := subParts[1]
+			if localObj, ok := e.getLocalObjectInRoom(roomRef, objName); ok {
+				canonObj := strings.TrimPrefix(localObj.Name, "@")
+				if canonObj == "" {
+					canonObj = objName
+				}
+				localObjKey := "#" + cleanRoom + "@" + canonObj + "$" + varName
+				if _, ok := e.readStateKey(localObjKey); ok {
+					return localObjKey, true
+				}
+				if _, exists := localObj.Variables[varName]; exists {
+					return localObjKey, true
+				}
+				if e.hasInheritedObjectVariableFrom(localObj, varName, statePath) {
+					return localObjKey, true
+				}
+				return "", false
+			}
+			if _, ok := e.readStateKey(name); ok {
+				return name, true
+			}
+			return "", false
+		}
+		cleanRoom := extractRoomName(path)
+		roomKey := "#" + cleanRoom + "$" + varName
+		if _, ok := e.readStateKey(roomKey); ok {
+			return roomKey, true
+		}
+		if room, ok := e.loadRoomAbstraction(path, false); ok {
+			if _, exists := room.Variables[varName]; exists {
+				return roomKey, true
+			}
+		}
+		return "", false
 	}
+
+	// Object Reference (@obj$var)
+	if strings.HasPrefix(name, "@") && strings.Contains(name, "$") {
+		parts := strings.SplitN(name[1:], "$", 2)
+		objName, varName := parts[0], parts[1]
+		roomName := e.CurrentRoomName()
+		if roomName != "" {
+			if localObj, ok := e.getLocalObjectInRoom(roomName, objName); ok {
+				cleanRoom := extractRoomName(roomName)
+				canonObj := strings.TrimPrefix(localObj.Name, "@")
+				if canonObj == "" {
+					canonObj = objName
+				}
+				localObjKey := "#" + cleanRoom + "@" + canonObj + "$" + varName
+				if _, ok := e.readStateKey(localObjKey); ok {
+					return localObjKey, true
+				}
+				if _, exists := localObj.Variables[varName]; exists {
+					return localObjKey, true
+				}
+				if e.hasInheritedObjectVariableFrom(localObj, varName, statePath) {
+					return localObjKey, true
+				}
+				return "", false
+			}
+		}
+		if globalObj, _, ok := e.loadGlobalObjectDef(objName); ok {
+			canonObj := strings.TrimPrefix(globalObj.Name, "@")
+			if canonObj == "" {
+				canonObj = objName
+			}
+			globalObjKey := "@" + canonObj + "$" + varName
+			if _, ok := e.readGlobalObjectState(statePath, canonObj, varName); ok {
+				return globalObjKey, true
+			}
+			if _, exists := globalObj.Variables[varName]; exists {
+				return globalObjKey, true
+			}
+			if e.hasInheritedObjectVariableFrom(globalObj, varName, statePath) {
+				return globalObjKey, true
+			}
+			return "", false
+		}
+		if _, ok := e.readGlobalObjectState(statePath, objName, varName); ok {
+			return "@" + objName + "$" + varName, true
+		}
+		return "", false
+	}
+
 	if !strings.HasPrefix(name, "$") {
-		return name
+		return "", false
 	}
 
 	varName := name[1:]
 	roomName := e.CurrentRoomName()
 	objectName := e.CurrentObjectName
-	statePath := e.getCurrentFilePath()
 
 	// 1. Local Object Scope (#room@obj$var)
 	if roomName != "" && objectName != "" {
 		cleanRoomName := extractRoomName(roomName)
 		cleanObjName := strings.TrimPrefix(objectName, "@")
 		localObjKey := "#" + cleanRoomName + "@" + cleanObjName + "$" + varName
-		if _, ok := e.readKeyValue(statePath, localObjKey); ok {
-			return localObjKey
+		if _, ok := e.readStateKey(localObjKey); ok {
+			return localObjKey, true
 		}
 		if cleanObjName != objectName {
 			altKey := "#" + cleanRoomName + "@" + objectName + "$" + varName
-			if _, ok := e.readKeyValue(statePath, altKey); ok {
-				return altKey
+			if _, ok := e.readStateKey(altKey); ok {
+				return altKey, true
 			}
 		}
 		if localObj, ok := e.getLocalObjectInRoom(roomName, cleanObjName); ok {
+			canonObj := strings.TrimPrefix(localObj.Name, "@")
+			if canonObj != "" {
+				localObjKey = "#" + cleanRoomName + "@" + canonObj + "$" + varName
+				if _, ok := e.readStateKey(localObjKey); ok {
+					return localObjKey, true
+				}
+			}
 			if _, exists := localObj.Variables[varName]; exists {
-				return localObjKey
+				return localObjKey, true
 			}
 			if e.hasInheritedObjectVariableFrom(localObj, varName, statePath) {
-				return localObjKey
+				return localObjKey, true
 			}
 		}
 	}
@@ -1166,12 +1299,12 @@ func (e *Engine) ResolveVariableWritePath(name string) string {
 	if roomName != "" {
 		cleanRoomName := extractRoomName(roomName)
 		roomKey := "#" + cleanRoomName + "$" + varName
-		if _, ok := e.readKeyValue(statePath, roomKey); ok {
-			return roomKey
+		if _, ok := e.readStateKey(roomKey); ok {
+			return roomKey, true
 		}
 		if room, ok := e.loadRoomAbstraction(roomName, false); ok {
 			if _, exists := room.Variables[varName]; exists {
-				return roomKey
+				return roomKey, true
 			}
 		}
 	}
@@ -1181,34 +1314,41 @@ func (e *Engine) ResolveVariableWritePath(name string) string {
 		objName := strings.TrimPrefix(objectName, "@")
 		globalObjKey := "@" + objName + "$" + varName
 		if _, ok := e.readGlobalObjectState(statePath, objName, varName); ok {
-			return globalObjKey
+			return globalObjKey, true
 		}
 		if globalObj, _, ok := e.loadGlobalObjectDef(objName); ok {
+			if canon := strings.TrimPrefix(globalObj.Name, "@"); canon != "" {
+				objName = canon
+				globalObjKey = "@" + objName + "$" + varName
+			}
+			if _, ok := e.readGlobalObjectState(statePath, objName, varName); ok {
+				return globalObjKey, true
+			}
 			if _, exists := globalObj.Variables[varName]; exists {
-				return globalObjKey
+				return globalObjKey, true
 			}
 			if e.hasInheritedObjectVariableFrom(globalObj, varName, statePath) {
-				return globalObjKey
+				return globalObjKey, true
 			}
 		}
 	}
 
 	// 4. Global Scope ($$var / variables.if / config.if)
-	if _, ok := e.readKeyValue(statePath, "$$"+varName); ok {
-		return "$$" + varName
+	if _, ok := e.readStateKey("$$" + varName); ok {
+		return "$$" + varName, true
 	}
-	if _, ok := e.readKeyValue(statePath, "$"+varName); ok {
-		return "$$" + varName
+	if _, ok := e.readStateKey("$" + varName); ok {
+		return "$$" + varName, true
 	}
 	if _, ok := e.GetConfigOk(varName); ok {
-		return "$$" + varName
+		return "$$" + varName, true
 	}
 	if e.hasGlobalVariableDef(varName) {
-		return "$$" + varName
+		return "$$" + varName, true
 	}
 
-	// 5. Fallback for dynamically created variables
-	return e.resolveVariablePath(name)
+	// Persistent variables must be declared before they can be written.
+	return "", false
 }
 
 func (e *Engine) resolveVariablePath(name string) string {
@@ -1241,13 +1381,25 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 		}
 		return "false", true
 	}
+	if variableName == "$_player" || variableName == "$$_player" {
+		if e.MudMode {
+			return strconv.Quote(e.CurrentUser()), true
+		}
+		return `""`, true
+	}
+	if variableName == "$_player_name" || variableName == "$$_player_name" {
+		if e.MudMode {
+			return strconv.Quote(e.CurrentDisplayName()), true
+		}
+		return `""`, true
+	}
 	if variableName == "$_go" {
 		if e.MudMode {
 			return "false", true
 		}
 		return "true", true
 	}
-	if variableName == "$_js" || variableName == "$_c" || variableName == "$_z" || variableName == "$_glulx" {
+	if variableName == "$_js" || variableName == "$_c" || variableName == "$_z" || variableName == "$_glulx" || variableName == "$_php" {
 		return "false", true
 	}
 	if variableName == "$_input" {
@@ -1319,10 +1471,10 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 	// Explicit Global variable ($$var) -> saved state ($$var / $var), then config & variables.if
 	if strings.HasPrefix(variableName, "$$") {
 		varName := variableName[2:]
-		if value, ok := e.readKeyValue(statePath, variableName); ok {
+		if value, ok := e.readStateKey(variableName); ok {
 			return value, true
 		}
-		if value, ok := e.readKeyValue(statePath, "$"+varName); ok {
+		if value, ok := e.readStateKey("$" + varName); ok {
 			return value, true
 		}
 		if val, ok := e.GetConfigOk(varName); ok {
@@ -1349,12 +1501,12 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 		if roomName != "" && objNameCtx != "" {
 			cleanRoomName := extractRoomName(roomName)
 			localObjKey := "#" + cleanRoomName + "@" + objNameCtx + "$" + varName
-			if val, ok := e.readKeyValue(statePath, localObjKey); ok {
+			if val, ok := e.readStateKey(localObjKey); ok {
 				return val, true
 			}
 			if cleanObjName != objNameCtx {
 				altKey := "#" + cleanRoomName + "@" + cleanObjName + "$" + varName
-				if val, ok := e.readKeyValue(statePath, altKey); ok {
+				if val, ok := e.readStateKey(altKey); ok {
 					return val, true
 				}
 			}
@@ -1362,7 +1514,7 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 				canonObjName := strings.TrimPrefix(localObj.Name, "@")
 				if canonObjName != "" && canonObjName != objNameCtx && canonObjName != cleanObjName {
 					canonKey := "#" + cleanRoomName + "@" + canonObjName + "$" + varName
-					if val, ok := e.readKeyValue(statePath, canonKey); ok {
+					if val, ok := e.readStateKey(canonKey); ok {
 						return val, true
 					}
 				}
@@ -1383,7 +1535,7 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 		if roomName != "" {
 			cleanRoomName := extractRoomName(roomName)
 			roomKey := "#" + cleanRoomName + "$" + varName
-			if val, ok := e.readKeyValue(statePath, roomKey); ok {
+			if val, ok := e.readStateKey(roomKey); ok {
 				return val, true
 			}
 			if room, ok := e.loadRoomAbstraction(roomName, false); ok {
@@ -1421,10 +1573,10 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 		}
 
 		// 2.3 Check Global Scope (saved $$var / $var, then config & variables.if)
-		if val, ok := e.readKeyValue(statePath, "$$"+varName); ok {
+		if val, ok := e.readStateKey("$$" + varName); ok {
 			return val, true
 		}
-		if val, ok := e.readKeyValue(statePath, variableName); ok {
+		if val, ok := e.readStateKey(variableName); ok {
 			return val, true
 		}
 		if val, ok := e.GetConfigOk(varName); ok {
@@ -1442,7 +1594,7 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 
 	// Case 3: Room variable (#room$var or #room@obj$var)
 	if strings.HasPrefix(variableName, "#") {
-		if value, ok := e.readKeyValue(statePath, variableName); ok {
+		if value, ok := e.readStateKey(variableName); ok {
 			return value, true
 		}
 		parts := strings.Split(variableName, "$")
@@ -1464,7 +1616,7 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 			if localObj, ok := e.getLocalObjectInRoom(roomRef, objName); ok {
 				canonObjName := strings.TrimPrefix(localObj.Name, "@")
 				if canonObjName != "" && canonObjName != objName {
-					if val, ok := e.readKeyValue(statePath, "#"+cleanRoom+"@"+canonObjName+"$"+varName); ok {
+					if val, ok := e.readStateKey("#" + cleanRoom + "@" + canonObjName + "$" + varName); ok {
 						return val, true
 					}
 				}
@@ -1536,12 +1688,12 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 		if curRoom := e.CurrentRoomName(); curRoom != "" {
 			cleanRoom := extractRoomName(curRoom)
 			if localObj, ok := e.getLocalObjectInRoom(curRoom, objName); ok {
-				if val, ok := e.readKeyValue(statePath, "#"+cleanRoom+"@"+objName+"$"+varName); ok {
+				if val, ok := e.readStateKey("#" + cleanRoom + "@" + objName + "$" + varName); ok {
 					return val, true
 				}
 				canonObjName := strings.TrimPrefix(localObj.Name, "@")
 				if canonObjName != "" && canonObjName != objName {
-					if val, ok := e.readKeyValue(statePath, "#"+cleanRoom+"@"+canonObjName+"$"+varName); ok {
+					if val, ok := e.readStateKey("#" + cleanRoom + "@" + canonObjName + "$" + varName); ok {
 						return val, true
 					}
 				}

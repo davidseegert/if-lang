@@ -6,29 +6,22 @@ import (
 	"strings"
 
 	"github.com/davidseegert/if-lang/pkg/ir"
+	"github.com/davidseegert/if-lang/pkg/lex"
 )
 
 const (
-	waitKeyKind           = "$_wait"
-	waitKeyFile           = "$_wait_file"
-	waitKeyLine           = "$_wait_line"
-	waitKeyEnd            = "$_wait_end"
-	waitKeyIndent         = "$_wait_indent"
-	waitKeyObject         = "$_wait_object"
-	waitKeyVar            = "$_wait_var"
-	waitKeyMin            = "$_wait_min"
-	waitKeyMax            = "$_wait_max"
-	waitKeyResume         = "$_wait_resume"
-	waitKeyLoopFile       = "$_wait_loop_file"
-	waitKeyLoopLine       = "$_wait_loop_line"
-	waitKeyLoopEnd        = "$_wait_loop_end"
-	waitKeyLoopIndent     = "$_wait_loop_indent"
-	waitKeyLoopType       = "$_wait_loop_type"
-	waitKeyLoopVar        = "$_wait_loop_var"
-	waitKeyLoopRem        = "$_wait_loop_rem"
-	waitKeyLoopAfterStart = "$_wait_loop_after_start"
-	waitKeyLoopAfterEnd   = "$_wait_loop_after_end"
-	waitTempPrefix        = "$_temp_"
+	waitKeyKind       = "$_wait"
+	waitKeyFile       = "$_wait_file"
+	waitKeyLine       = "$_wait_line"
+	waitKeyEnd        = "$_wait_end"
+	waitKeyIndent     = "$_wait_indent"
+	waitKeyObject     = "$_wait_object"
+	waitKeyVar        = "$_wait_var"
+	waitKeyMin        = "$_wait_min"
+	waitKeyMax        = "$_wait_max"
+	waitKeyResume     = "$_wait_resume"
+	waitKeyLoopPrefix = "$_wait_loop_"
+	waitTempPrefix    = "$_temp_"
 )
 
 type resumeRange struct {
@@ -45,7 +38,7 @@ type waitLoopState struct {
 	Indent     int
 	Type       LoopType
 	VarName    string
-	Remaining  []string
+	Remaining  []string // for iter loops: Remaining[0] is current item, Remaining[1:] are unvisited items
 	AfterStart int
 	AfterEnd   int
 }
@@ -63,7 +56,7 @@ type waitState struct {
 	HasMax   bool
 	MaxStr   string
 	Resume   []resumeRange
-	Loop     *waitLoopState
+	Loops    []waitLoopState // active enclosing loops, ordered outer -> inner
 	TempVars map[string]string
 }
 
@@ -159,27 +152,14 @@ func (e *Engine) saveWaitState(ws *waitState) {
 	if s := formatResumeList(ws.Resume); s != "" {
 		e.writeKeyValue(path, waitKeyResume, s)
 	}
-	if ws.Loop != nil {
-		if ws.Loop.File != "" {
-			e.writeKeyValue(path, waitKeyLoopFile, ws.Loop.File)
+	for i, wl := range ws.Loops {
+		pfx := waitKeyLoopPrefix + strconv.Itoa(i) + "_"
+		if wl.File != "" && wl.File != ws.File {
+			e.writeKeyValue(path, pfx+"file", wl.File)
 		}
-		e.writeKeyValue(path, waitKeyLoopLine, strconv.Itoa(ws.Loop.Line))
-		e.writeKeyValue(path, waitKeyLoopEnd, strconv.Itoa(ws.Loop.End))
-		if ws.Loop.Indent > 0 {
-			e.writeKeyValue(path, waitKeyLoopIndent, strconv.Itoa(ws.Loop.Indent))
-		}
-		if ws.Loop.Type == LoopTypeIterator {
-			e.writeKeyValue(path, waitKeyLoopType, "iter")
-			e.writeKeyValue(path, waitKeyLoopVar, ws.Loop.VarName)
-			if len(ws.Loop.Remaining) > 0 {
-				e.writeKeyValue(path, waitKeyLoopRem, strings.Join(ws.Loop.Remaining, ","))
-			}
-		} else {
-			e.writeKeyValue(path, waitKeyLoopType, "cond")
-		}
-		if ws.Loop.AfterStart > 0 && ws.Loop.AfterEnd >= ws.Loop.AfterStart {
-			e.writeKeyValue(path, waitKeyLoopAfterStart, strconv.Itoa(ws.Loop.AfterStart))
-			e.writeKeyValue(path, waitKeyLoopAfterEnd, strconv.Itoa(ws.Loop.AfterEnd))
+		e.writeKeyValue(path, pfx+"line", strconv.Itoa(wl.Line))
+		if wl.Type == LoopTypeIterator && len(wl.Remaining) > 0 {
+			e.writeKeyValue(path, pfx+"rem", formatWaitLoopTokens(wl.Remaining))
 		}
 	}
 	for k, v := range ws.TempVars {
@@ -187,6 +167,26 @@ func (e *Engine) saveWaitState(ws *waitState) {
 			e.writeKeyValue(path, waitTempPrefix+k, v)
 		}
 	}
+}
+
+func formatWaitLoopTokens(items []string) string {
+	parts := make([]string, len(items))
+	for i, item := range items {
+		if item == "" || (!isString(item) && strings.ContainsAny(item, " \t\r\n")) {
+			parts[i] = strconv.Quote(item)
+		} else {
+			parts[i] = item
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func parseWaitLoopTokens(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	return lex.Split(raw, lex.Options{})
 }
 
 func (e *Engine) loadWaitState() (*waitState, bool) {
@@ -219,26 +219,28 @@ func (e *Engine) loadWaitState() (*waitState, bool) {
 		ws.HasMax = true
 		ws.MaxStr = strings.TrimSpace(v)
 	}
-	if lt := strings.TrimSpace(state[waitKeyLoopType]); lt != "" {
-		wl := &waitLoopState{
-			File:    strings.TrimSpace(state[waitKeyLoopFile]),
-			VarName: strings.TrimSpace(state[waitKeyLoopVar]),
+	for i := 0; ; i++ {
+		pfx := waitKeyLoopPrefix + strconv.Itoa(i) + "_"
+		lineStr, ok := state[pfx+"line"]
+		if !ok || strings.TrimSpace(lineStr) == "" {
+			break
 		}
-		wl.Line, _ = strconv.Atoi(strings.TrimSpace(state[waitKeyLoopLine]))
-		wl.End, _ = strconv.Atoi(strings.TrimSpace(state[waitKeyLoopEnd]))
-		wl.Indent, _ = strconv.Atoi(strings.TrimSpace(state[waitKeyLoopIndent]))
-		wl.AfterStart, _ = strconv.Atoi(strings.TrimSpace(state[waitKeyLoopAfterStart]))
-		wl.AfterEnd, _ = strconv.Atoi(strings.TrimSpace(state[waitKeyLoopAfterEnd]))
-		if lt == "iter" {
-			wl.Type = LoopTypeIterator
-			if rem := strings.TrimSpace(state[waitKeyLoopRem]); rem != "" {
-				wl.Remaining = strings.Split(rem, ",")
-			}
-		} else {
-			wl.Type = LoopTypeConditional
+		lineNum, err := strconv.Atoi(strings.TrimSpace(lineStr))
+		if err != nil || lineNum <= 0 {
+			break
 		}
-		ws.Loop = wl
+		file := strings.TrimSpace(state[pfx+"file"])
+		if file == "" {
+			file = ws.File
+		}
+		wl := waitLoopState{
+			File:      file,
+			Line:      lineNum,
+			Remaining: parseWaitLoopTokens(state[pfx+"rem"]),
+		}
+		ws.Loops = append(ws.Loops, wl)
 	}
+	e.hydrateWaitLoops(ws)
 	for k, v := range state {
 		if strings.HasPrefix(k, waitTempPrefix) {
 			name := strings.TrimPrefix(k, waitTempPrefix)
@@ -248,6 +250,74 @@ func (e *Engine) loadWaitState() (*waitState, bool) {
 		}
 	}
 	return ws, true
+}
+
+// hydrateWaitLoops derives End, Indent, Type, VarName, and AfterStart..AfterEnd
+// for each saved loop frame directly from its source file and indentation.
+func (e *Engine) hydrateWaitLoops(ws *waitState) {
+	if ws == nil || len(ws.Loops) == 0 {
+		return
+	}
+	for i := range ws.Loops {
+		wl := &ws.Loops[i]
+		fileLines, _, loaded := e.loadSourceLines(wl.File)
+		if !loaded || wl.Line < 1 || wl.Line > len(fileLines) {
+			continue
+		}
+		hdrIdx := wl.Line - 1
+		wl.Indent = leadingWhitespaceCount(fileLines[hdrIdx])
+		hdrToks := splitQuotedString(fileLines[hdrIdx])
+		if len(hdrToks) > 0 && strings.HasPrefix(hdrToks[0].Value, "%") && len(hdrToks[0].Value) > 1 {
+			wl.Type = LoopTypeIterator
+			wl.VarName = hdrToks[0].Value[1:]
+		} else {
+			wl.Type = LoopTypeConditional
+			wl.VarName = ""
+		}
+
+		loopEndIdx := len(fileLines)
+		for k := hdrIdx + 1; k < len(fileLines); k++ {
+			tr := strings.TrimSpace(fileLines[k])
+			if tr == "' __if_eof_sentinel" {
+				loopEndIdx = k
+				break
+			}
+			if tr != "" && leadingWhitespaceCount(fileLines[k]) <= wl.Indent {
+				loopEndIdx = k
+				break
+			}
+		}
+		wl.End = loopEndIdx
+
+		boundEnd := len(fileLines)
+		if i > 0 && ws.Loops[i-1].File == wl.File && ws.Loops[i-1].End > 0 && ws.Loops[i-1].End < boundEnd {
+			boundEnd = ws.Loops[i-1].End
+		}
+		afterEndIdx := boundEnd
+		for m := loopEndIdx; m < boundEnd; m++ {
+			tr := strings.TrimSpace(fileLines[m])
+			if tr == "' __if_eof_sentinel" {
+				afterEndIdx = m
+				break
+			}
+			if tr == "" {
+				continue
+			}
+			ind := leadingWhitespaceCount(fileLines[m])
+			if ind < wl.Indent {
+				afterEndIdx = m
+				break
+			}
+			if wl.Indent == 0 && (strings.HasPrefix(tr, "@") || strings.HasPrefix(tr, "!") || strings.HasPrefix(tr, "^")) {
+				afterEndIdx = m
+				break
+			}
+		}
+		if loopEndIdx < afterEndIdx {
+			wl.AfterStart = loopEndIdx + 1
+			wl.AfterEnd = afterEndIdx
+		}
+	}
 }
 
 func (e *Engine) loadSourceLines(relFile string) ([]string, string, bool) {
@@ -326,39 +396,54 @@ func (e *Engine) resolveSourceSpan(lines []string, startLine int, targetIdx int)
 	return key, targetIdx + 1, realLen, 1
 }
 
-func (e *Engine) buildWaitLoopState(lines []string, relFile string, baseOffset int, loop loopInfo, endLine int) *waitLoopState {
+func (e *Engine) buildWaitLoops(lines []string, relFile string, baseOffset int, loopStack []loopInfo, endLine int) []waitLoopState {
+	if len(loopStack) == 0 {
+		return nil
+	}
 	realLen := len(lines)
 	if realLen > 0 && strings.TrimSpace(lines[realLen-1]) == "' __if_eof_sentinel" {
 		realLen--
 	}
-	loopEndIdx := realLen
-	for k := loop.lineIndex + 1; k < realLen; k++ {
-		tr := strings.TrimSpace(lines[k])
-		if tr != "" && leadingWhitespaceCount(lines[k]) <= loop.indentation {
-			loopEndIdx = k
-			break
+
+	iterCount := 0
+	for _, l := range loopStack {
+		if l.loopType == LoopTypeIterator {
+			iterCount++
 		}
+	}
+	iterIdx := len(e.LoopStateStack) - iterCount
+	if iterIdx < 0 {
+		iterIdx = 0
 	}
 
-	wl := &waitLoopState{
-		File:   relFile,
-		Line:   baseOffset + loop.lineIndex,
-		End:    baseOffset + loopEndIdx - 1,
-		Indent: loop.indentation,
-		Type:   loop.loopType,
-	}
-	if loop.loopType == LoopTypeIterator && len(e.LoopStateStack) > 0 {
-		st := e.LoopStateStack[len(e.LoopStateStack)-1]
-		wl.VarName = st.VariableName
-		if st.Index+1 < len(st.Values) {
-			wl.Remaining = append([]string(nil), st.Values[st.Index+1:]...)
+	out := make([]waitLoopState, 0, len(loopStack))
+	for _, loop := range loopStack {
+		loopEndIdx := realLen
+		for k := loop.lineIndex + 1; k < realLen; k++ {
+			tr := strings.TrimSpace(lines[k])
+			if tr != "" && leadingWhitespaceCount(lines[k]) <= loop.indentation {
+				loopEndIdx = k
+				break
+			}
 		}
+		wl := waitLoopState{
+			File:   relFile,
+			Line:   baseOffset + loop.lineIndex,
+			End:    baseOffset + loopEndIdx - 1,
+			Indent: loop.indentation,
+			Type:   loop.loopType,
+		}
+		if loop.loopType == LoopTypeIterator && iterIdx < len(e.LoopStateStack) {
+			st := e.LoopStateStack[iterIdx]
+			iterIdx++
+			wl.VarName = st.VariableName
+			if st.Index >= 0 && st.Index < len(st.Values) {
+				wl.Remaining = append([]string(nil), st.Values[st.Index:]...)
+			}
+		}
+		out = append(out, wl)
 	}
-	if baseOffset+loopEndIdx <= endLine {
-		wl.AfterStart = baseOffset + loopEndIdx
-		wl.AfterEnd = endLine
-	}
-	return wl
+	return out
 }
 
 func (e *Engine) snapshotTempVars() map[string]string {
@@ -672,7 +757,7 @@ func (e *Engine) handleTypedInputLine(lines []string, startLine int, lineIdx int
 	}
 
 	if len(loopStack) > 0 {
-		ws.Loop = e.buildWaitLoopState(lines, relFile, baseOffset, loopStack[len(loopStack)-1], waitEnd)
+		ws.Loops = e.buildWaitLoops(lines, relFile, baseOffset, loopStack, waitEnd)
 	}
 
 	e.saveWaitState(ws)
@@ -751,8 +836,8 @@ func collectContinuationRange(lines []string, startIdx int, stopIdx int, choiceI
 	return text, lineNums[trimStart]
 }
 
-func (e *Engine) attachOuterContinuations(extraResume []resumeRange, outerLoop *waitLoopState) {
-	if len(extraResume) == 0 && outerLoop == nil {
+func (e *Engine) attachOuterContinuations(extraResume []resumeRange, outerLoops []waitLoopState) {
+	if len(extraResume) == 0 && len(outerLoops) == 0 {
 		return
 	}
 	nextWS, ok := e.loadWaitState()
@@ -762,13 +847,27 @@ func (e *Engine) attachOuterContinuations(extraResume []resumeRange, outerLoop *
 	if len(extraResume) > 0 {
 		nextWS.Resume = append(nextWS.Resume, extraResume...)
 	}
-	if outerLoop != nil && nextWS.Loop == nil {
-		nextWS.Loop = outerLoop
+	if len(outerLoops) > 0 {
+		combined := make([]waitLoopState, 0, len(outerLoops)+len(nextWS.Loops))
+		combined = append(combined, outerLoops...)
+		for _, inner := range nextWS.Loops {
+			dup := false
+			for _, outer := range outerLoops {
+				if outer.File == inner.File && outer.Line == inner.Line {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				combined = append(combined, inner)
+			}
+		}
+		nextWS.Loops = combined
 	}
 	e.saveWaitState(nextWS)
 }
 
-func (e *Engine) runResumeRange(r resumeRange, restResume []resumeRange, outerLoop *waitLoopState) (completed bool, broke bool, contLoop bool, ret bool) {
+func (e *Engine) runResumeRange(r resumeRange, restResume []resumeRange, outerLoops []waitLoopState) (completed bool, broke bool, contLoop bool, ret bool) {
 	fileLines, fullPath, loaded := e.loadSourceLines(r.File)
 	if !loaded || r.Start < 1 || r.Start > len(fileLines) {
 		return true, false, false, false
@@ -798,7 +897,7 @@ func (e *Engine) runResumeRange(r resumeRange, restResume []resumeRange, outerLo
 		return true, false, true, false
 	case flowYield:
 		e.flowSignal = flowNone
-		e.attachOuterContinuations(restResume, outerLoop)
+		e.attachOuterContinuations(restResume, outerLoops)
 		return false, false, false, false
 	default:
 		e.flowSignal = flowNone
@@ -806,28 +905,64 @@ func (e *Engine) runResumeRange(r resumeRange, restResume []resumeRange, outerLo
 	}
 }
 
-func (e *Engine) resumeWaitLoop(wl *waitLoopState, broke bool, extraResume []resumeRange) bool {
-	if wl == nil {
+// pushWaitLoopBindings pushes the active current-iteration values of iterator
+// loops onto e.LoopStateStack and returns the previous depth to restore.
+func (e *Engine) pushWaitLoopBindings(loops []waitLoopState) int {
+	base := len(e.LoopStateStack)
+	for _, wl := range loops {
+		if wl.Type == LoopTypeIterator && wl.VarName != "" && len(wl.Remaining) > 0 {
+			e.LoopStateStack = append(e.LoopStateStack, LoopState{
+				VariableName: wl.VarName,
+				Values:       wl.Remaining,
+				Index:        0,
+			})
+		}
+	}
+	return base
+}
+
+func (e *Engine) popWaitLoopBindings(base int) {
+	if base >= 0 && base <= len(e.LoopStateStack) {
+		e.LoopStateStack = e.LoopStateStack[:base]
+	}
+}
+
+func (e *Engine) resumeWaitLoops(loops []waitLoopState, broke bool, extraResume []resumeRange) bool {
+	if len(loops) == 0 {
+		for idx, r := range extraResume {
+			completed, _, _, ret := e.runResumeRange(r, extraResume[idx+1:], nil)
+			if !completed {
+				return false
+			}
+			if ret {
+				return true
+			}
+		}
 		return true
 	}
+
+	wl := loops[len(loops)-1]
+	outers := loops[:len(loops)-1]
+
 	fileLines, fullPath, loaded := e.loadSourceLines(wl.File)
 	if !loaded {
-		return true
+		return e.resumeWaitLoops(outers, false, extraResume)
 	}
+
+	outerDepth := e.pushWaitLoopBindings(outers)
 
 	if !broke {
 		if wl.Type == LoopTypeIterator {
 			bodyStart := wl.Line // 0-based index of line after '%var ...'
 			bodyEnd := wl.End    // 1-based inclusive == 0-based exclusive
-			if bodyStart < len(fileLines) && bodyEnd <= len(fileLines) && bodyStart < bodyEnd {
+			if bodyStart < len(fileLines) && bodyEnd <= len(fileLines) && bodyStart < bodyEnd && len(wl.Remaining) > 1 {
 				bodyText, trimOff := trimBlankEdgeLines(fileLines[bodyStart:bodyEnd])
-				for idx, val := range wl.Remaining {
+				for idx := 1; idx < len(wl.Remaining); idx++ {
 					e.LoopStateStack = append(e.LoopStateStack, LoopState{
 						VariableName: wl.VarName,
 						Values:       wl.Remaining,
 						Index:        idx,
 					})
-					e.writeKeyValue(e.getCurrentFilePath(), "$"+wl.VarName, val)
 					if fullPath != "" {
 						e.pushParseFile(fullPath, bodyStart+trimOff+1)
 					}
@@ -847,21 +982,17 @@ func (e *Engine) resumeWaitLoop(wl *waitLoopState, broke bool, extraResume []res
 						continue
 					case flowReturn:
 						e.flowSignal = flowNone
+						e.popWaitLoopBindings(outerDepth)
 						return true
 					case flowYield:
 						e.flowSignal = flowNone
-						nextLoop := &waitLoopState{
-							File:       wl.File,
-							Line:       wl.Line,
-							End:        wl.End,
-							Indent:     wl.Indent,
-							Type:       LoopTypeIterator,
-							VarName:    wl.VarName,
-							Remaining:  append([]string(nil), wl.Remaining[idx+1:]...),
-							AfterStart: wl.AfterStart,
-							AfterEnd:   wl.AfterEnd,
-						}
-						e.attachOuterContinuations(extraResume, nextLoop)
+						nextLoop := wl
+						nextLoop.Remaining = append([]string(nil), wl.Remaining[idx:]...)
+						nextLoops := make([]waitLoopState, 0, len(outers)+1)
+						nextLoops = append(nextLoops, outers...)
+						nextLoops = append(nextLoops, nextLoop)
+						e.popWaitLoopBindings(outerDepth)
+						e.attachOuterContinuations(extraResume, nextLoops)
 						return false
 					default:
 						e.flowSignal = flowNone
@@ -883,15 +1014,15 @@ func (e *Engine) resumeWaitLoop(wl *waitLoopState, broke bool, extraResume []res
 				switch e.flowSignal {
 				case flowReturn:
 					e.flowSignal = flowNone
+					e.popWaitLoopBindings(outerDepth)
 					return true
 				case flowYield:
 					e.flowSignal = flowNone
-					var tail []resumeRange
-					if wl.AfterStart > 0 && wl.AfterEnd >= wl.AfterStart {
-						tail = append(tail, resumeRange{File: wl.File, Start: wl.AfterStart, End: wl.AfterEnd, Indent: wl.Indent})
-					}
-					tail = append(tail, extraResume...)
-					e.attachOuterContinuations(tail, nil)
+					e.popWaitLoopBindings(outerDepth)
+					// interpret(blockText) already recorded wl itself in nextWS.Loops
+					// (which will run wl's trailing lines once wl completes);
+					// attach only outers and any outer extraResume ranges.
+					e.attachOuterContinuations(extraResume, outers)
 					return false
 				default:
 					e.flowSignal = flowNone
@@ -902,16 +1033,28 @@ func (e *Engine) resumeWaitLoop(wl *waitLoopState, broke bool, extraResume []res
 
 afterLoop:
 	if wl.AfterStart > 0 && wl.AfterEnd >= wl.AfterStart {
-		ok, _, _, _ := e.runResumeRange(
+		ok, outerBroke, outerCont, ret := e.runResumeRange(
 			resumeRange{File: wl.File, Start: wl.AfterStart, End: wl.AfterEnd, Indent: wl.Indent},
 			extraResume,
-			nil,
+			outers,
 		)
+		e.popWaitLoopBindings(outerDepth)
 		if !ok {
 			return false
 		}
+		if ret {
+			return true
+		}
+		if outerBroke {
+			return e.resumeWaitLoops(outers, true, extraResume)
+		}
+		if outerCont {
+			return e.resumeWaitLoops(outers, false, extraResume)
+		}
+		return e.resumeWaitLoops(outers, false, extraResume)
 	}
-	return true
+	e.popWaitLoopBindings(outerDepth)
+	return e.resumeWaitLoops(outers, false, extraResume)
 }
 
 func (e *Engine) validateTypedInput(ws *waitState, rawInput string) (string, bool) {
@@ -1062,8 +1205,11 @@ func (e *Engine) resolvePendingWait(rawInput string) bool {
 
 		afterStart := ws.Line + relEndIdx + 1
 		afterEnd := sectionEnd
-		if ws.Loop != nil && ws.Loop.End < afterEnd {
-			afterEnd = ws.Loop.End
+		if len(ws.Loops) > 0 {
+			inner := ws.Loops[len(ws.Loops)-1]
+			if inner.File == ws.File && inner.End > 0 && inner.End < afterEnd {
+				afterEnd = inner.End
+			}
 		}
 		if afterStart <= afterEnd {
 			nextResume = append(nextResume, resumeRange{File: ws.File, Start: afterStart, End: afterEnd, Indent: ws.Indent})
@@ -1080,14 +1226,20 @@ func (e *Engine) resolvePendingWait(rawInput string) bool {
 
 		afterStart := ws.Line + 1
 		afterEnd := sectionEnd
-		if ws.Loop != nil && ws.Loop.End < afterEnd {
-			afterEnd = ws.Loop.End
+		if len(ws.Loops) > 0 {
+			inner := ws.Loops[len(ws.Loops)-1]
+			if inner.File == ws.File && inner.End > 0 && inner.End < afterEnd {
+				afterEnd = inner.End
+			}
 		}
 		if afterStart <= afterEnd {
 			nextResume = append(nextResume, resumeRange{File: ws.File, Start: afterStart, End: afterEnd, Indent: ws.Indent})
 		}
 		nextResume = append(nextResume, ws.Resume...)
 	}
+
+	// Bind active loop iterator variables while choice body & post-prompt lines run.
+	loopDepth := e.pushWaitLoopBindings(ws.Loops)
 
 	// 1. Run selected choice body (if any)
 	if strings.TrimSpace(bodyText) != "" {
@@ -1101,22 +1253,26 @@ func (e *Engine) resolvePendingWait(rawInput string) bool {
 		switch e.flowSignal {
 		case flowReturn:
 			e.flowSignal = flowNone
+			e.popWaitLoopBindings(loopDepth)
 			return true
 		case flowBreak:
 			e.flowSignal = flowNone
-			if ws.Loop != nil {
-				return e.resumeWaitLoop(ws.Loop, true, ws.Resume)
+			e.popWaitLoopBindings(loopDepth)
+			if len(ws.Loops) > 0 {
+				return e.resumeWaitLoops(ws.Loops, true, ws.Resume)
 			}
 			return true
 		case flowContinue:
 			e.flowSignal = flowNone
-			if ws.Loop != nil {
-				return e.resumeWaitLoop(ws.Loop, false, ws.Resume)
+			e.popWaitLoopBindings(loopDepth)
+			if len(ws.Loops) > 0 {
+				return e.resumeWaitLoops(ws.Loops, false, ws.Resume)
 			}
 			return true
 		case flowYield:
 			e.flowSignal = flowNone
-			e.attachOuterContinuations(nextResume, ws.Loop)
+			e.popWaitLoopBindings(loopDepth)
+			e.attachOuterContinuations(nextResume, ws.Loops)
 			return false
 		default:
 			e.flowSignal = flowNone
@@ -1125,30 +1281,35 @@ func (e *Engine) resolvePendingWait(rawInput string) bool {
 
 	// 2. Run continuation ranges after the '>' line/block
 	for idx, r := range nextResume {
-		completed, broke, contLoop, ret := e.runResumeRange(r, nextResume[idx+1:], ws.Loop)
+		completed, broke, contLoop, ret := e.runResumeRange(r, nextResume[idx+1:], ws.Loops)
 		if !completed {
+			e.popWaitLoopBindings(loopDepth)
 			return false
 		}
 		if ret {
+			e.popWaitLoopBindings(loopDepth)
 			return true
 		}
 		if broke {
-			if ws.Loop != nil {
-				return e.resumeWaitLoop(ws.Loop, true, nextResume[idx+1:])
+			e.popWaitLoopBindings(loopDepth)
+			if len(ws.Loops) > 0 {
+				return e.resumeWaitLoops(ws.Loops, true, nextResume[idx+1:])
 			}
 			return true
 		}
 		if contLoop {
-			if ws.Loop != nil {
-				return e.resumeWaitLoop(ws.Loop, false, nextResume[idx+1:])
+			e.popWaitLoopBindings(loopDepth)
+			if len(ws.Loops) > 0 {
+				return e.resumeWaitLoops(ws.Loops, false, nextResume[idx+1:])
 			}
 			return true
 		}
 	}
 
-	// 3. Resume enclosing loop if any
-	if ws.Loop != nil {
-		return e.resumeWaitLoop(ws.Loop, false, nil)
+	// 3. Resume enclosing loops (inner -> outer) if any
+	e.popWaitLoopBindings(loopDepth)
+	if len(ws.Loops) > 0 {
+		return e.resumeWaitLoops(ws.Loops, false, nil)
 	}
 
 	return true

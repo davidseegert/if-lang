@@ -169,41 +169,44 @@ type CommandDef struct {
 
 // ObjectDef represents an '@' object definition inside a room or global objects file.
 type ObjectDef struct {
-	Name          string // primary identifier (no leading @)
-	Names         []string
-	OptionalNames []string
-	Alts          [][]string // stacked @ headers: mandatory names per alternative (canonical included)
-	AltOptionals  [][]string // optional names per alternative, parallel to Alts
-	AltPrimaries  []string   // primary identifier per alternative, parallel to Alts
-	CanonAlt      int        // index of canonical alternative in Alts (always 0: the first stacked header)
-	Parent        string
-	Guards        []GuardBranch
-	Body          []Node // top-level description body (when object name typed alone)
-	Variables     map[string]string
-	TempVariables map[string]string
-	Commands      []CommandDef
-	Words         map[string][]Node      // lowercase word name -> body
-	WordParams    map[string][]WordParam // lowercase word name -> declared input params
-	WordVariadic  map[string]bool        // lowercase word name -> trailing '...' variadic flag
-	WordOrder     []string
-	IsGlobal      bool
-	RoomName      string // empty for global objects in objects/*.if
+	Name            string // primary identifier (no leading @)
+	Names           []string
+	OptionalNames   []string
+	Alts            [][]string // stacked @ headers: mandatory names per alternative (canonical included)
+	AltOptionals    [][]string // optional names per alternative, parallel to Alts
+	AltPrimaries    []string   // primary identifier per alternative, parallel to Alts
+	CanonAlt        int        // index of canonical alternative in Alts (always 0: the first stacked header)
+	Parent          string
+	Guards          []GuardBranch
+	Body            []Node // top-level description body (when object name typed alone)
+	Variables       map[string]string
+	SharedVariables map[string]bool
+	TempVariables   map[string]string
+	Commands        []CommandDef
+	Words           map[string][]Node      // lowercase word name -> body
+	WordParams      map[string][]WordParam // lowercase word name -> declared input params
+	WordVariadic    map[string]bool        // lowercase word name -> trailing '...' variadic flag
+	WordOrder       []string
+	IsGlobal        bool
+	Shared          bool
+	RoomName        string // empty for global objects in objects/*.if
 }
 
 // RoomDef represents a parsed .if room file.
 type RoomDef struct {
-	Name          string // relative room name without '#' or '.if'
-	Body          []Node
-	OnEnter       []Node
-	OnExit        []Node
-	Variables     map[string]string
-	TempVariables map[string]string
-	Commands      []CommandDef
-	Words         map[string][]Node      // lowercase word name -> body (excluding _enter/_exit)
-	WordParams    map[string][]WordParam // lowercase word name -> declared input params
-	WordVariadic  map[string]bool        // lowercase word name -> trailing '...' variadic flag
-	WordOrder     []string
-	Objects       []ObjectDef
+	Name            string // relative room name without '#' or '.if'
+	Body            []Node
+	OnEnter         []Node
+	OnExit          []Node
+	Variables       map[string]string
+	SharedVariables map[string]bool
+	TempVariables   map[string]string
+	Commands        []CommandDef
+	Words           map[string][]Node      // lowercase word name -> body (excluding _enter/_exit)
+	WordParams      map[string][]WordParam // lowercase word name -> declared input params
+	WordVariadic    map[string]bool        // lowercase word name -> trailing '...' variadic flag
+	WordOrder       []string
+	Objects         []ObjectDef
 }
 
 // PhraseAlias maps a contiguous sequence of surface words to canonical word(s).
@@ -225,6 +228,7 @@ type GameProject struct {
 	GameDir            string
 	Config             map[string]string
 	GlobalVars         map[string]string
+	SharedGlobalVars   map[string]bool
 	Aliases            map[string]string // normalized lowercase word -> canonical lowercase word
 	AliasGroups        [][]string        // each group: [canonical, alias1, alias2, ...]
 	PhraseAliases      []PhraseAlias     // sorted by descending len(Pattern)

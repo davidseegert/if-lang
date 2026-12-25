@@ -37,7 +37,7 @@ func TestStackSize(t *testing.T) {
 func TestTypedInputText(t *testing.T) {
 	e := NewTestEngine("")
 	e.BasePath = t.TempDir()
-	e.interpret("> <text$name> Enter name:\nGOT: $name")
+	e.interpret("$ name \"\"\n> <text$name> Enter name:\nGOT: $name")
 	e.flowSignal = flowNone
 	if !e.hasPendingWait() {
 		t.Fatalf("expected pending wait for > <text$name>")
@@ -53,6 +53,7 @@ func TestTypedInputText(t *testing.T) {
 func TestTypedInputWord(t *testing.T) {
 	e := NewTestEngine("")
 	e.BasePath = t.TempDir()
+	e.writeKeyValue(e.getCurrentFilePath(), "$$got", "")
 	e.interpret("> <word&w> Enter word:\n: set $$got &w")
 	e.flowSignal = flowNone
 
@@ -75,6 +76,7 @@ func TestTypedInputWord(t *testing.T) {
 func TestTypedInputNumber(t *testing.T) {
 	e := NewTestEngine("")
 	e.BasePath = t.TempDir()
+	e.writeKeyValue(e.getCurrentFilePath(), "$$got", "")
 	e.interpret("> <number&n:10..20> Pick:\n: set $$got &n")
 	e.flowSignal = flowNone
 
@@ -94,6 +96,7 @@ func TestTypedInputNumber(t *testing.T) {
 func TestTypedInputNumberSwappedRangeAndUnbounded(t *testing.T) {
 	e := NewTestEngine("")
 	e.BasePath = t.TempDir()
+	e.writeKeyValue(e.getCurrentFilePath(), "$$got", "")
 	e.interpret("> <number&n:20..10>\n: set $$got &n")
 	e.flowSignal = flowNone
 	e.RunTurn("15")
@@ -104,7 +107,7 @@ func TestTypedInputNumberSwappedRangeAndUnbounded(t *testing.T) {
 	// Unbounded number
 	e2 := NewTestEngine("")
 	e2.BasePath = t.TempDir()
-	e2.interpret("> <number$big>\n")
+	e2.interpret("$ big 0\n> <number$big>\n")
 	e2.flowSignal = flowNone
 	e2.RunTurn("-9999")
 	if val, _ := e2.getVariable("$big"); val != "-9999" {
@@ -115,6 +118,7 @@ func TestTypedInputNumberSwappedRangeAndUnbounded(t *testing.T) {
 func TestTypedInputFloat(t *testing.T) {
 	e := NewTestEngine("")
 	e.BasePath = t.TempDir()
+	e.writeKeyValue(e.getCurrentFilePath(), "$$got", "")
 	e.interpret("> <float&f:1.5..2.5>\n: set $$got &f")
 	e.flowSignal = flowNone
 
@@ -133,6 +137,7 @@ func TestTypedInputFloat(t *testing.T) {
 func TestTypedInputFloatSwappedRange(t *testing.T) {
 	e := NewTestEngine("")
 	e.BasePath = t.TempDir()
+	e.writeKeyValue(e.getCurrentFilePath(), "$$got", "")
 	e.interpret("> <float&f:2.5..1.5>\n: set $$got &f")
 	e.flowSignal = flowNone
 	e.RunTurn("2.25")

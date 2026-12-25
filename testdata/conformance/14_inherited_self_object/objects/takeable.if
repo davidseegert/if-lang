@@ -2,7 +2,7 @@
     ! take
         ? not player_has $_object
             : player_take $_object
-            TOOK $_object amt $_amount taken $_taken loc $_location
+            TOOK $_object amt $_amount loc $_location
         ~
             ALREADY $_object amt $_amount
     ! drop
@@ -16,7 +16,7 @@
             : player_use $_object
             USED $_object amt $_amount
     ! check_self
-        SELF $_object amt $_amount taken $_taken
+        SELF $_object amt $_amount
         ? = $_object @cup
             IS_CUP
         ~

@@ -1,0 +1,40 @@
+Main.
+@ a < _test
+    ! run
+        A before $var
+        : set $var 1
+        A after $var
+    ! clear
+        : unset $var
+        A cleared $var
+@ b < _test
+    ! run
+        B before $var
+        : set $var 2
+        B after $var
+    ! check
+        B is $var
+! test_undef
+    : set $nope 1
+    : set $$nope_g 1
+    : set #_main$nope_r 1
+    : set @a$nope_o 1
+    : set @@_test$nope_go 1
+    : set #_main@a$nope_ro 1
+    ? exists $nope
+        BAD_BARE
+    ? exists $$nope_g
+        BAD_GLOB
+    ? exists #_main$nope_r
+        BAD_ROOM
+    ? exists @a$nope_o
+        BAD_OBJ
+    ? exists @@_test$nope_go
+        BAD_GOBJ
+    ? exists #_main@a$nope_ro
+        BAD_ROBJ
+    : set &dyn_tmp 42
+    DYN &dyn_tmp
+    UNDEF_OK
+! quit
+    : quit

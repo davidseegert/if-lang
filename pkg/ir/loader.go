@@ -255,6 +255,7 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 		GameDir:            gameDir,
 		Config:             make(map[string]string),
 		GlobalVars:         make(map[string]string),
+		SharedGlobalVars:   make(map[string]bool),
 		Aliases:            make(map[string]string),
 		IgnoreSet:          make(map[string]bool),
 		Rooms:              make(map[string]*RoomDef),
@@ -308,9 +309,12 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 				continue
 			}
 			tokens := SplitQuotedString(line)
-			if len(tokens) >= 3 && tokens[0] == "$" {
+			if len(tokens) >= 3 && (tokens[0] == "$" || tokens[0] == "$*") {
 				key := strings.TrimPrefix(tokens[1], "$")
 				proj.GlobalVars[key] = tokens[2]
+				if tokens[0] == "$*" {
+					proj.SharedGlobalVars[key] = true
+				}
 			}
 		}
 	}
@@ -485,7 +489,7 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 			relSource = filepath.ToSlash(r)
 		}
 		p := newFileParser(content, relSource, opts.KeepProtocol)
-		body, vars, tempVars, cmds, objs, words := p.parseSection(0, true, true, true, nil)
+		body, vars, sharedVars, tempVars, cmds, objs, words := p.parseSection(0, true, true, true, nil)
 		if p.err != nil {
 			return p.err
 		}
@@ -507,17 +511,18 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 				return err
 			}
 			obj := ObjectDef{
-				Name:          fallbackName,
-				Names:         parseObjectWords(fallbackName),
-				Body:          body,
-				Variables:     vars,
-				TempVariables: tempVars,
-				Commands:      cmds,
-				Words:         wMap,
-				WordParams:    wParams,
-				WordVariadic:  wVariadic,
-				WordOrder:     wOrder,
-				IsGlobal:      true,
+				Name:            fallbackName,
+				Names:           parseObjectWords(fallbackName),
+				Body:            body,
+				Variables:       vars,
+				SharedVariables: sharedVars,
+				TempVariables:   tempVars,
+				Commands:        cmds,
+				Words:           wMap,
+				WordParams:      wParams,
+				WordVariadic:    wVariadic,
+				WordOrder:       wOrder,
+				IsGlobal:        true,
 			}
 			key := strings.ToLower(fallbackName)
 			if _, exists := proj.GlobalObjects[key]; !exists {
@@ -554,7 +559,7 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 	}
 	if content, err := readNormalizedFile(filepath.Join(gameDir, "commands.if")); err == nil {
 		p := newFileParser(content, "commands.if", opts.KeepProtocol)
-		_, _, _, cmds, _, _ := p.parseSection(0, false, true, false, nil)
+		_, _, _, _, cmds, _, _ := p.parseSection(0, false, true, false, nil)
 		if p.err != nil {
 			return nil, p.err
 		}
@@ -583,7 +588,7 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 		for _, name := range cmdFiles {
 			if content, err := readNormalizedFile(filepath.Join(gameDir, "commands", name)); err == nil {
 				p := newFileParser(content, "commands/"+name, opts.KeepProtocol)
-				_, _, _, cmds, _, _ := p.parseSection(0, false, true, false, nil)
+				_, _, _, _, cmds, _, _ := p.parseSection(0, false, true, false, nil)
 				if p.err != nil {
 					return nil, p.err
 				}
@@ -602,7 +607,7 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 			return nil
 		}
 		p := newFileParser(content, relSource, opts.KeepProtocol)
-		_, _, _, _, _, words := p.parseSection(0, false, false, true, nil)
+		_, _, _, _, _, _, words := p.parseSection(0, false, false, true, nil)
 		if p.err != nil {
 			return p.err
 		}
@@ -788,7 +793,7 @@ func validateObjectWords(obj *ObjectDef, scopeDesc string) error {
 
 func parseRoomContent(roomName, content string, keepProtocol bool) (*RoomDef, error) {
 	p := newFileParser(content, "rooms/"+roomName+".if", keepProtocol)
-	body, vars, tempVars, cmds, objs, words := p.parseSection(0, true, true, true, nil)
+	body, vars, sharedVars, tempVars, cmds, objs, words := p.parseSection(0, true, true, true, nil)
 	if p.err != nil {
 		return nil, p.err
 	}
@@ -829,18 +834,19 @@ func parseRoomContent(roomName, content string, keepProtocol bool) (*RoomDef, er
 		}
 	}
 	return &RoomDef{
-		Name:          roomName,
-		Body:          body,
-		OnEnter:       onEnter,
-		OnExit:        onExit,
-		Variables:     vars,
-		TempVariables: tempVars,
-		Commands:      playerCmds,
-		Words:         wMap,
-		WordParams:    wParams,
-		WordVariadic:  wVariadic,
-		WordOrder:     wOrder,
-		Objects:       objs,
+		Name:            roomName,
+		Body:            body,
+		OnEnter:         onEnter,
+		OnExit:          onExit,
+		Variables:       vars,
+		SharedVariables: sharedVars,
+		TempVariables:   tempVars,
+		Commands:        playerCmds,
+		Words:           wMap,
+		WordParams:      wParams,
+		WordVariadic:    wVariadic,
+		WordOrder:       wOrder,
+		Objects:         objs,
 	}, nil
 }
 
@@ -900,15 +906,16 @@ func (p *fileParser) lineSpan(lineIdx int) diag.Span {
 func (p *fileParser) parseSection(startIdx int, parseObjects bool, parseCommands bool, parseWords bool, guards []GuardBranch) (
 	nodes []Node,
 	vars map[string]string,
+	sharedVars map[string]bool,
 	tempVars map[string]string,
 	cmds []CommandDef,
 	objs []ObjectDef,
 	words []WordDef,
 ) {
-	parsedNodes, _, extractedCmds, extractedObjs, extractedVars, extractedTemp, extractedWords := p.parseBlock(
+	parsedNodes, _, extractedCmds, extractedObjs, extractedVars, extractedShared, extractedTemp, extractedWords := p.parseBlock(
 		startIdx, 0, false, parseObjects, parseCommands, parseWords, guards,
 	)
-	return parsedNodes, extractedVars, extractedTemp, extractedCmds, extractedObjs, extractedWords
+	return parsedNodes, extractedVars, extractedShared, extractedTemp, extractedCmds, extractedObjs, extractedWords
 }
 
 func (p *fileParser) collectIndentedRange(start int, parentIndent int) (int, int) {
@@ -944,6 +951,7 @@ func (p *fileParser) parseBlock(
 	cmds []CommandDef,
 	objs []ObjectDef,
 	vars map[string]string,
+	sharedVars map[string]bool,
 	tempVars map[string]string,
 	words []WordDef,
 ) {
@@ -951,6 +959,7 @@ func (p *fileParser) parseBlock(
 		end = len(p.lines)
 	}
 	vars = make(map[string]string)
+	sharedVars = make(map[string]bool)
 	tempVars = make(map[string]string)
 
 	i := start
@@ -1099,7 +1108,7 @@ func (p *fileParser) parseBlock(
 			if bodyEnd > end {
 				bodyEnd = end
 			}
-			bodyNodes, _, subCmds, subObjs, _, _, subWords := p.parseBlock(bodyStart, bodyEnd, true, parseObjects, parseCommands, parseWords, guards)
+			bodyNodes, _, subCmds, subObjs, _, _, _, subWords := p.parseBlock(bodyStart, bodyEnd, true, parseObjects, parseCommands, parseWords, guards)
 			cmds = append(cmds, subCmds...)
 			objs = append(objs, subObjs...)
 			words = append(words, subWords...)
@@ -1136,11 +1145,13 @@ func (p *fileParser) parseBlock(
 			i += 1 + linesToSkip
 
 		case '$':
-			if tok0 == "$" && len(tokens) >= 3 {
+			if (tok0 == "$" || tok0 == "$*") && len(tokens) >= 3 {
 				name := tokens[1]
 				val := tokens[2]
 				vars[name] = val
-				if !strings.EqualFold(name, "_location") && !strings.EqualFold(name, "_name") {
+				if tok0 == "$*" {
+					sharedVars[name] = true
+				} else if !strings.EqualFold(name, "_location") && !strings.EqualFold(name, "_name") {
 					nodes = append(nodes, VarDefNode{Name: name, Value: val, Span: p.lineSpan(i)})
 				}
 			} else {
@@ -1160,7 +1171,7 @@ func (p *fileParser) parseBlock(
 		}
 	}
 
-	return nodes, i, cmds, objs, vars, tempVars, words
+	return nodes, i, cmds, objs, vars, sharedVars, tempVars, words
 }
 
 func (p *fileParser) parseIfChain(
@@ -1191,7 +1202,7 @@ func (p *fileParser) parseIfChain(
 	copy(curGuard, outerGuards)
 	curGuard = append(curGuard, GuardBranch{Cond: curCond})
 
-	bodyNodes, _, subCmds, subObjs, _, _, subWords := p.parseBlock(bodyStart, bodyEnd, true, parseObjects, parseCommands, parseWords, curGuard)
+	bodyNodes, _, subCmds, subObjs, _, _, _, subWords := p.parseBlock(bodyStart, bodyEnd, true, parseObjects, parseCommands, parseWords, curGuard)
 	allCmds = append(allCmds, subCmds...)
 	allObjs = append(allObjs, subObjs...)
 	allWords = append(allWords, subWords...)
@@ -1245,7 +1256,7 @@ func (p *fileParser) parseIfChain(
 		copy(branchGuard, outerGuards)
 		branchGuard = append(branchGuard, GuardBranch{PriorFalse: pfCopy, Cond: elseCond})
 
-		bNodes, _, sCmds, sObjs, _, _, sWords := p.parseBlock(bStart, bEnd, true, parseObjects, parseCommands, parseWords, branchGuard)
+		bNodes, _, sCmds, sObjs, _, _, _, sWords := p.parseBlock(bStart, bEnd, true, parseObjects, parseCommands, parseWords, branchGuard)
 		allCmds = append(allCmds, sCmds...)
 		allObjs = append(allObjs, sObjs...)
 		allWords = append(allWords, sWords...)
@@ -1267,6 +1278,7 @@ type objectHeader struct {
 	names   []string
 	opts    []string
 	parent  string
+	shared  bool
 }
 
 func parseObjectHeader(headerLine string) objectHeader {
@@ -1275,7 +1287,14 @@ func parseObjectHeader(headerLine string) objectHeader {
 	if len(rawTokens) == 0 {
 		return objectHeader{}
 	}
-	if rawTokens[0] == "@" {
+	shared := false
+	if rawTokens[0] == "@*" {
+		shared = true
+		tokens = append([]string{"@"}, rawTokens[1:]...)
+	} else if strings.HasPrefix(rawTokens[0], "@*") {
+		shared = true
+		tokens = append([]string{"@", rawTokens[0][2:]}, rawTokens[1:]...)
+	} else if rawTokens[0] == "@" {
 		tokens = rawTokens
 	} else {
 		tokens = append(tokens, "@", rawTokens[0][1:])
@@ -1317,7 +1336,7 @@ func parseObjectHeader(headerLine string) objectHeader {
 	if primaryName == "" && len(names) > 0 {
 		primaryName = names[0]
 	}
-	return objectHeader{primary: primaryName, names: names, opts: optNames, parent: parent}
+	return objectHeader{primary: primaryName, names: names, opts: optNames, parent: parent, shared: shared}
 }
 
 func (p *fileParser) parseObjectBlock(headerIdx int, end int, headerLine string, objIndent int, guards []GuardBranch) (ObjectDef, int) {
@@ -1351,6 +1370,7 @@ func (p *fileParser) parseObjectBlock(headerIdx int, end int, headerLine string,
 	// put < parent on the first line).
 	canonIdx := 0
 	canon := headers[0]
+	shared := canon.shared
 	if canon.parent == "" {
 		for idx := range headers {
 			if headers[idx].parent != "" {
@@ -1359,13 +1379,31 @@ func (p *fileParser) parseObjectBlock(headerIdx int, end int, headerLine string,
 			}
 		}
 	}
+	for idx := range headers {
+		if headers[idx].shared {
+			shared = true
+			break
+		}
+	}
 
 	_, bodyEnd := p.collectIndentedRange(bodyStart, objIndent)
 	if bodyEnd > end {
 		bodyEnd = end
 	}
 
-	bodyNodes, _, cmds, _, vars, tempVars, words := p.parseBlock(bodyStart, bodyEnd, true, false, true, true, nil)
+	bodyNodes, _, cmds, _, vars, sharedVars, tempVars, words := p.parseBlock(bodyStart, bodyEnd, true, false, true, true, nil)
+	if shared {
+		// On a @* shared object, top-level $ defaults are initialized from
+		// Variables at startup and must not overwrite world state on examine.
+		filtered := bodyNodes[:0]
+		for _, n := range bodyNodes {
+			if _, isVarDef := n.(VarDefNode); isVarDef {
+				continue
+			}
+			filtered = append(filtered, n)
+		}
+		bodyNodes = filtered
+	}
 
 	alts := make([][]string, len(headers))
 	altOpts := make([][]string, len(headers))
@@ -1398,23 +1436,25 @@ func (p *fileParser) parseObjectBlock(headerIdx int, end int, headerLine string,
 	}
 
 	return ObjectDef{
-		Name:          canon.primary,
-		Names:         canon.names,
-		OptionalNames: canon.opts,
-		Alts:          alts,
-		AltOptionals:  altOpts,
-		AltPrimaries:  altPrimaries,
-		CanonAlt:      canonIdx,
-		Parent:        canon.parent,
-		Guards:        guards,
-		Body:          bodyNodes,
-		Variables:     vars,
-		TempVariables: tempVars,
-		Commands:      cmds,
-		Words:         wMap,
-		WordParams:    wParams,
-		WordVariadic:  wVariadic,
-		WordOrder:     wOrder,
+		Name:            canon.primary,
+		Names:           canon.names,
+		OptionalNames:   canon.opts,
+		Alts:            alts,
+		AltOptionals:    altOpts,
+		AltPrimaries:    altPrimaries,
+		CanonAlt:        canonIdx,
+		Parent:          canon.parent,
+		Guards:          guards,
+		Body:            bodyNodes,
+		Variables:       vars,
+		SharedVariables: sharedVars,
+		TempVariables:   tempVars,
+		Commands:        cmds,
+		Words:           wMap,
+		WordParams:      wParams,
+		WordVariadic:    wVariadic,
+		WordOrder:       wOrder,
+		Shared:          shared,
 	}, bodyEnd
 }
 
@@ -1429,7 +1469,7 @@ func (p *fileParser) parseWordBlock(headerIdx int, end int, wordIndent int, toke
 	if bodyEnd > end {
 		bodyEnd = end
 	}
-	bodyNodes, _, _, _, _, _, _ := p.parseBlock(bodyStart, bodyEnd, true, false, false, false, nil)
+	bodyNodes, _, _, _, _, _, _, _ := p.parseBlock(bodyStart, bodyEnd, true, false, false, false, nil)
 	return WordDef{
 		Name:     strings.ToLower(wordName),
 		Params:   params,
@@ -1478,7 +1518,7 @@ func (p *fileParser) parseCommandBlock(start int, end int, cmdIndent int, guards
 		bodyEnd = end
 	}
 
-	bodyNodes, _, _, _, _, _, _ := p.parseBlock(bodyStart, bodyEnd, true, false, false, false, nil)
+	bodyNodes, _, _, _, _, _, _, _ := p.parseBlock(bodyStart, bodyEnd, true, false, false, false, nil)
 
 	var primary []string
 	if len(aliases) > 0 {
@@ -1614,7 +1654,7 @@ func (p *fileParser) parseChoiceBlock(
 	for _, ro := range rawOpts {
 		var bodyNodes []Node
 		if ro.bodyEnd > ro.bodyStart {
-			bodyNodes, _, _, _, _, _, _ = p.parseBlock(ro.bodyStart, ro.bodyEnd, true, parseObjects, parseCommands, false, guards)
+			bodyNodes, _, _, _, _, _, _, _ = p.parseBlock(ro.bodyStart, ro.bodyEnd, true, parseObjects, parseCommands, false, guards)
 		}
 		autoNum, val := ParseChoiceKey(ro.key)
 		opts = append(opts, ChoiceOption{

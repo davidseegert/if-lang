@@ -30,7 +30,8 @@ $myvar
 	}
 
 	// The previous test part
-	script2 := `: set $abc 999
+	script2 := `$ abc 0
+: set $abc 999
 -- $abc --
 $abc
 End

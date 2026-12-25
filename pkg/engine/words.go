@@ -53,9 +53,10 @@ func (e *Engine) executeRoomLifecycle(roomRef, hookName string) {
 
 func (e *Engine) moveObjectTo(itemName, targetRoom string) {
 	baseKey := e.getObjectStateKey(itemName)
-	statePath := e.getCurrentFilePath()
-	e.writeKeyValue(statePath, baseKey+"$_location", targetRoom)
-	e.writeKeyValue(statePath, baseKey+"$_amount", "0")
+	if !e.writeStateKey(baseKey+"$_location", targetRoom) {
+		return
+	}
+	e.writeStateKey(baseKey+"$_amount", "0")
 }
 
 // registerWord registers a script word handler
@@ -623,6 +624,10 @@ func (e *Engine) RegisterWords() {
 	e.registerWord("player_inventory_print", func(e *Engine) {
 		state := e.loadLocationState()
 		children := e.objectChildBases("_inventory", state)
+		if e.MudMode && e.sharedStore() != nil && e.CurrentUser() != "" {
+			sharedChildren := e.objectChildBases(inventoryHolderPrefix+e.CurrentUser(), state)
+			children = mergeSortedObjectBases(e, children, sharedChildren)
+		}
 		foundItems := make([]string, 0, len(children))
 		for _, baseKey := range children {
 			amtStr, ok := baseSuffixLookup(state, baseKey, "$_amount")
@@ -657,6 +662,14 @@ func (e *Engine) RegisterWords() {
 
 	e.registerWord("player_drop", func(e *Engine) {
 		item := e.stackPopObject()
+		baseKey := e.getObjectStateKey(item)
+		if e.MudMode && e.sharedStore() != nil && e.isSharedObjectBase(baseKey) {
+			state := e.loadLocationState()
+			holder := e.objectHolderUser(baseKey, state)
+			if holder == "" || !strings.EqualFold(holder, e.CurrentUser()) {
+				return
+			}
+		}
 		// Remove from inventory
 		e.updateInventory(item, -1)
 
@@ -670,7 +683,19 @@ func (e *Engine) RegisterWords() {
 	})
 
 	e.registerWord("player_use", func(e *Engine) {
-		e.updateInventory(e.stackPopObject(), -1)
+		item := e.stackPopObject()
+		baseKey := e.getObjectStateKey(item)
+		if store := e.sharedStore(); store != nil && e.isSharedObjectBase(baseKey) {
+			state := e.loadLocationState()
+			holder := e.objectHolderUser(baseKey, state)
+			if holder == "" || !strings.EqualFold(holder, e.CurrentUser()) {
+				return
+			}
+			store.WriteSharedKeyValue(baseKey+"$_amount", "0")
+			store.WriteSharedKeyValue(baseKey+"$_location", "#_hidden")
+			return
+		}
+		e.updateInventory(item, -1)
 	})
 
 	e.registerWord("player_has", func(e *Engine) {
@@ -747,9 +772,14 @@ func (e *Engine) RegisterWords() {
 				e.i18nError(ErrorObjectDoesNotExist, target)
 				return
 			}
-			parent := e.canonicalParentValue(target, e.getObjectStateKey(item))
+			itemBase := e.getObjectStateKey(item)
+			parent := e.canonicalParentValue(target, itemBase)
+			if e.MudMode && e.sharedStore() != nil && e.isSharedObjectBase(itemBase) && !e.isSharedObjectBase(parent) {
+				e.printfOut("ERROR: Cannot move shared object [%s] inside personal object [%s].\n", item, target)
+				return
+			}
 			state := e.loadLocationState()
-			if e.wouldCreateLocationCycle(e.getObjectStateKey(item), parent, state) {
+			if e.wouldCreateLocationCycle(itemBase, parent, state) {
 				e.printfOut("ERROR: Cannot move [%s] into its own descendant [%s].\n", item, target)
 				return
 			}
@@ -795,6 +825,9 @@ func (e *Engine) RegisterWords() {
 		}
 		base := e.getObjectStateKey(item)
 		parent := e.effectiveParent(base, e.loadLocationState())
+		if e.isCurrentPlayerInventoryParent(parent) {
+			parent = "_inventory"
+		}
 		if strings.Contains(parent, "@") && strings.HasPrefix(parent, "#") {
 			parent = "@" + parent[strings.LastIndex(parent, "@")+1:]
 		}
@@ -802,6 +835,18 @@ func (e *Engine) RegisterWords() {
 			parent = "#_hidden"
 		}
 		e.stackPush(parent)
+	})
+
+	// object_holder: <@obj> → <string>. Returns the canonical lowercase
+	// username holding a shared @* object in MUD mode, or "" otherwise.
+	e.registerWord("object_holder", func(e *Engine) {
+		item := e.stackPopObject()
+		if item == "" {
+			e.stackPushString("")
+			return
+		}
+		base := e.getObjectStateKey(item)
+		e.stackPushString(e.objectHolderUser(base, e.loadLocationState()))
 	})
 
 	// object_inside: <@obj> <@ancestorOrRoom> → <bool>. True when the
@@ -925,6 +970,10 @@ func (e *Engine) RegisterWords() {
 	e.registerWord("player_inventory", func(e *Engine) {
 		state := e.loadLocationState()
 		children := e.objectChildBases("_inventory", state)
+		if e.MudMode && e.sharedStore() != nil && e.CurrentUser() != "" {
+			sharedChildren := e.objectChildBases(inventoryHolderPrefix+e.CurrentUser(), state)
+			children = mergeSortedObjectBases(e, children, sharedChildren)
+		}
 		for i := len(children) - 1; i >= 0; i-- {
 			child := children[i]
 			amtStr, ok := baseSuffixLookup(state, child, "$_amount")
@@ -992,25 +1041,33 @@ func (e *Engine) RegisterWords() {
 
 	// Variable words
 	e.registerWord("set", func(e *Engine) {
-		key := e.stackPopVariable() // Validates it's a variable reference ($ or &)
+		rawKey := e.stackPopVariable() // Validates it's a variable reference ($ or &)
 
 		// Handle temp variables (&var) - store in memory, no disk persistence
-		if strings.HasPrefix(key, "&") {
+		if strings.HasPrefix(rawKey, "&") {
 			value := e.stackPopVariableResolved()
-			e.TempVariables[key[1:]] = value // Strip & prefix for storage
+			e.TempVariables[rawKey[1:]] = value // Strip & prefix for storage
 			return
 		}
 
-		key = e.ResolveVariableWritePath(key) // Bubble-up resolve write target
+		if rawKey == "" {
+			e.stackPopVariableResolved() // Pop and discard value
+			return
+		}
 
-		if strings.Contains(key, "$_") {
-			e.printfOut("ERROR: System variable [%s] is read-only.\n", key)
+		if strings.Contains(rawKey, "$_") {
+			e.printfOut("ERROR: System variable [%s] is read-only.\n", rawKey)
 			e.stackPopVariableResolved() // Pop and discard value
 			return
 		}
 
 		value := e.stackPopVariableResolved() // Use raw to preserve quotes
-		e.writeKeyValue(e.getCurrentFilePath(), key, value)
+		key, ok := e.ResolveVariableWritePath(rawKey)
+		if !ok {
+			e.i18nError(ErrorVariableDoesNotExist, rawKey)
+			return
+		}
+		e.writeStateKey(key, value)
 	})
 
 	e.registerWord("get", func(e *Engine) {
@@ -1019,9 +1076,8 @@ func (e *Engine) RegisterWords() {
 		e.stackPush(value)
 	})
 
-	// unset: removes a stored variable value so authored defaults apply
-	// again (and runtime-created variables cease to exist). Temp vars
-	// are deleted from the current interaction's temp map.
+	// unset: removes a stored variable value so authored/inherited defaults
+	// apply again. Temp vars are deleted from the current interaction's temp map.
 	e.registerWord("unset", func(e *Engine) {
 		key := e.stackPopVariable()
 		if key == "" {
@@ -1035,12 +1091,14 @@ func (e *Engine) RegisterWords() {
 			e.printfOut("ERROR: System variable [%s] is read-only.\n", key)
 			return
 		}
-		statePath := e.getCurrentFilePath()
-		resolved := e.ResolveVariableWritePath(key)
-		e.deleteKeyValue(statePath, resolved)
+		resolved, ok := e.ResolveVariableWritePath(key)
+		if !ok {
+			return
+		}
+		e.deleteStateKey(resolved)
 		if strings.HasPrefix(resolved, "$$") {
 			// Legacy state files may store globals with a single '$'.
-			e.deleteKeyValue(statePath, "$"+resolved[2:])
+			e.deleteStateKey("$" + resolved[2:])
 		}
 	})
 

@@ -111,6 +111,7 @@ type Engine struct {
 	globalWordsCache    map[string]wordEntry
 	callbacksCache      map[string]wordEntry
 	reportedWordErrors  map[string]bool
+	sharedIndexCache    *sharedIndex
 
 	// Static Game Data Caches (used when StaticGameData is true)
 	rawFileCache         map[string][]byte
@@ -489,6 +490,12 @@ func (e *Engine) gameLoop() {
 }
 
 func (e *Engine) processTurnInput(input string) {
+	if e.MudMode && e.Mud != nil {
+		if ts, ok := e.Mud.(TurnSerializer); ok {
+			unlock := ts.LockTurn()
+			defer unlock()
+		}
+	}
 	trimmed := strings.TrimSpace(input)
 
 	// If a multiple-choice dialog or typed '>' input is pending, validate/resolve it
@@ -522,6 +529,11 @@ func (e *Engine) processTurnInput(input string) {
 		e.logEndTurn(e.CurrentRoomName())
 		if err := e.FlushState(); err != nil {
 			log.Println("Warning: Could not flush state cache to disk:", err)
+		}
+		if store := e.sharedStore(); store != nil {
+			if err := store.FlushSharedState(); err != nil {
+				log.Println("Warning: Could not flush shared world state to disk:", err)
+			}
 		}
 		return
 	}
@@ -567,9 +579,14 @@ func (e *Engine) processTurnInput(input string) {
 	e.flushPreBlock()
 	e.logEndTurn(e.CurrentRoomName())
 
-	// Flush in-memory state cache to disk
+	// Flush in-memory state cache (and any dirty shared world shards) to disk
 	if err := e.FlushState(); err != nil {
 		log.Println("Warning: Could not flush state cache to disk:", err)
+	}
+	if store := e.sharedStore(); store != nil {
+		if err := store.FlushSharedState(); err != nil {
+			log.Println("Warning: Could not flush shared world state to disk:", err)
+		}
 	}
 }
 
@@ -798,6 +815,7 @@ func (e *Engine) clearStaticCaches() {
 		return
 	}
 	e.aliasesCache = nil
+	e.sharedIndexCache = nil
 	e.phraseAliasesCache = nil
 	e.splitAliasesCache = nil
 	e.ignoreLoaded = false

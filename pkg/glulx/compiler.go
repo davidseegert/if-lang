@@ -59,26 +59,24 @@ type objVarRefSpec struct {
 const (
 	sysAmount     = 1
 	sysLocation   = 2
-	sysTaken      = 3
-	sysMud        = 4
-	sysRoom       = 5
-	sysInput      = 6
-	sysObject     = 7
-	sysFocus      = 8
-	sysName       = 9
-	sysRoomName   = 10
-	sysObjectName = 11
-	sysGo         = 12
-	sysJS         = 13
-	sysC          = 14
-	sysZ          = 15
-	sysGlulx      = 16
+	sysMud        = 3
+	sysRoom       = 4
+	sysInput      = 5
+	sysObject     = 6
+	sysFocus      = 7
+	sysName       = 8
+	sysRoomName   = 9
+	sysObjectName = 10
+	sysGo         = 11
+	sysJS         = 12
+	sysC          = 13
+	sysZ          = 14
+	sysGlulx      = 15
 )
 
 // Memory pool capacities for BSS arrays.
 const (
 	stackCap     = 256
-	ovfCap       = 128
 	loopDepthCap = 8
 	loopPoolCap  = 256
 	inpWordsCap  = 64
@@ -401,6 +399,18 @@ func (c *compiler) internPersistSlot(roomID, objNameID int, varName string) int 
 		varNameID: vid,
 	})
 	return slot
+}
+
+func (c *compiler) lookupPersistSlot(roomID, objNameID int, varName string) int {
+	vid, ok := c.varNameMap[varName]
+	if !ok {
+		return -1
+	}
+	key := fmt.Sprintf("%d:%d:%d", roomID, objNameID, vid)
+	if slot, ok := c.persistMap[key]; ok {
+		return slot
+	}
+	return -1
 }
 
 func (c *compiler) internObjVarRef(objName, varName string) int {
@@ -837,6 +847,9 @@ func (c *compiler) scanObjectVars(roomID, objNameID int, obj *ir.ObjectDef) {
 		c.persistSpecs[slot].hasInit = true
 		c.persistSpecs[slot].init = c.parseLiteral(obj.Variables[k])
 	}
+	for _, k := range c.proj.InheritedVariableNames(obj) {
+		c.internPersistSlot(roomID, objNameID, k)
+	}
 	tvnames := make([]string, 0, len(obj.TempVariables))
 	for k := range obj.TempVariables {
 		tvnames = append(tvnames, k)
@@ -942,53 +955,43 @@ func (c *compiler) scanVarToken(roomID, objNameID int, tok string) {
 		c.internTempSlot(tok)
 		return
 	}
-	if tok == "$_mud" || tok == "$_go" || tok == "$_js" || tok == "$_c" || tok == "$_z" || tok == "$_glulx" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" || tok == "$_ai_mode" || tok == "$$_ai_mode" {
+	if tok == "$_mud" || tok == "$_go" || tok == "$_js" || tok == "$_c" || tok == "$_z" || tok == "$_glulx" || tok == "$_php" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" || tok == "$_ai_mode" || tok == "$$_ai_mode" || tok == "$_player" || tok == "$$_player" || tok == "$_player_name" || tok == "$$_player_name" {
 		return
 	}
 	if strings.HasSuffix(tok, "$_name") {
 		return
 	}
-	if strings.HasSuffix(tok, "$_amount") || strings.HasSuffix(tok, "$_location") || strings.HasSuffix(tok, "$_taken") {
+	if strings.HasSuffix(tok, "$_amount") || strings.HasSuffix(tok, "$_location") {
 		return
 	}
 	if strings.HasPrefix(tok, "$$") {
-		c.internPersistSlot(0, 0, tok[2:])
+		c.internVarName(tok[2:])
 		return
 	}
 	if strings.HasPrefix(tok, "@@") && strings.Contains(tok, "$") {
 		parts := strings.SplitN(tok[2:], "$", 2)
-		c.internPersistSlot(0, c.internObjName(parts[0]), parts[1])
+		c.internObjName(parts[0])
+		c.internVarName(parts[1])
 		return
 	}
 	if strings.HasPrefix(tok, "#") && strings.Contains(tok, "$") {
 		parts := strings.SplitN(tok, "$", 2)
 		path, vname := parts[0], parts[1]
+		c.internVarName(vname)
 		if strings.Contains(path, "@") {
 			sp := strings.SplitN(path, "@", 2)
-			rid := c.roomIDMap[ir.NormalizeNFC(sp[0][1:])]
-			c.internPersistSlot(rid, c.internObjName(sp[1]), vname)
-		} else {
-			rid := c.roomIDMap[ir.NormalizeNFC(path[1:])]
-			c.internPersistSlot(rid, 0, vname)
+			c.internObjName(sp[1])
 		}
 		return
 	}
 	if strings.HasPrefix(tok, "@") && strings.Contains(tok, "$") {
 		parts := strings.SplitN(tok[1:], "$", 2)
-		oid := c.internObjName(parts[0])
-		c.internPersistSlot(roomID, oid, parts[1])
-		c.internPersistSlot(0, oid, parts[1])
+		c.internObjName(parts[0])
+		c.internVarName(parts[1])
 		return
 	}
 	if strings.HasPrefix(tok, "$") {
-		vname := tok[1:]
-		c.internVarName(vname)
-		_, isGlob := c.proj.GlobalVars[vname]
-		_, isCfg := c.proj.Config[vname]
-		if !isGlob && !isCfg {
-			c.internPersistSlot(roomID, objNameID, vname)
-			c.internPersistSlot(0, 0, vname)
-		}
+		c.internVarName(tok[1:])
 	}
 }
 
@@ -1662,9 +1665,9 @@ func (c *compiler) emitNodes(fb *FuncBuilder, roomID, objNameID int, nodes []ir.
 			if strings.EqualFold(x.Name, "_location") {
 				continue
 			}
-			c.internPersistSlot(roomID, objNameID, x.Name)
+			slot := c.internPersistSlot(roomID, objNameID, x.Name)
 			c.emitPushToken(fb, roomID, objNameID, x.Value, false)
-			c.emitPushVarRef(fb, roomID, objNameID, "$"+x.Name)
+			fb.CallFII("rt_push", Imm(tyVarRef), Imm(int32(slot)), Discard())
 			fb.CallF("rt_word_set", Discard())
 
 		case ir.TempVarDefNode:
@@ -1949,7 +1952,10 @@ func (c *compiler) emitWord(fb *FuncBuilder, roomID, objNameID int, word string,
 		fb.CallF("rt_word_unset", Discard())
 	case "exists":
 		fb.CallF("rt_word_exists", Discard())
-	case "mud_say", "mud_emote", "mud_whisper", "mud_give", "mud_online", "mud_login", "mud_logout", "mud_create_user", "mud_delete_user", "mud_change_username", "mud_change_password":
+	case "object_holder":
+		fb.CallF("rt_word_stack_drop", Discard())
+		fb.CallFII("rt_push", Imm(tyStr), ImmU32(uint32(c.internStr(""))), Discard())
+	case "mud_say", "mud_emote", "mud_broadcast", "mud_whisper", "mud_give", "mud_online", "mud_login", "mud_logout", "mud_create_user", "mud_delete_user", "mud_change_username", "mud_change_password":
 		c.warnOnce("mud_word_"+word, fmt.Sprintf("MUD word %q is not supported in Glulx CLI mode", word))
 		fb.CallF("rt_word_unsupported_mud", Discard())
 	default:
@@ -2035,6 +2041,10 @@ func (c *compiler) emitPushVarRef(fb *FuncBuilder, roomID, objNameID int, tok st
 		fb.CallFII("rt_push", Imm(tyStr), ImmU32(uint32(c.internStr("off"))), Discard())
 		return
 	}
+	if tok == "$_player" || tok == "$$_player" || tok == "$_player_name" || tok == "$$_player_name" {
+		fb.CallFII("rt_push", Imm(tyStr), ImmU32(uint32(c.internStr(""))), Discard())
+		return
+	}
 	if tok == "$_mud" {
 		fb.CallFII("rt_push", Imm(tySysVar), ImmU32(sysMud<<16), Discard())
 		return
@@ -2057,6 +2067,10 @@ func (c *compiler) emitPushVarRef(fb *FuncBuilder, roomID, objNameID int, tok st
 	}
 	if tok == "$_glulx" {
 		fb.CallFII("rt_push", Imm(tySysVar), ImmU32(sysGlulx<<16), Discard())
+		return
+	}
+	if tok == "$_php" {
+		fb.CallFII("rt_push", Imm(tySysVar), ImmU32(sysZ<<16), Discard())
 		return
 	}
 	if tok == "$_room" {
@@ -2110,19 +2124,15 @@ func (c *compiler) emitPushVarRef(fb *FuncBuilder, roomID, objNameID int, tok st
 		fb.CallFII("rt_push", Imm(tyStr), ImmU32(uint32(c.internStr(name))), Discard())
 		return
 	}
-	if strings.HasSuffix(tok, "$_amount") || strings.HasSuffix(tok, "$_location") || strings.HasSuffix(tok, "$_taken") {
+	if strings.HasSuffix(tok, "$_amount") || strings.HasSuffix(tok, "$_location") {
 		var sysKind int
 		var suffix string
-		switch {
-		case strings.HasSuffix(tok, "$_amount"):
+		if strings.HasSuffix(tok, "$_amount") {
 			sysKind = sysAmount
 			suffix = "$_amount"
-		case strings.HasSuffix(tok, "$_location"):
+		} else {
 			sysKind = sysLocation
 			suffix = "$_location"
-		default:
-			sysKind = sysTaken
-			suffix = "$_taken"
 		}
 		prefix := strings.TrimSuffix(tok, suffix)
 		var stateID int
@@ -2141,13 +2151,13 @@ func (c *compiler) emitPushVarRef(fb *FuncBuilder, roomID, objNameID int, tok st
 		return
 	}
 	if strings.HasPrefix(tok, "$$") {
-		slot := c.internPersistSlot(0, 0, tok[2:])
+		slot := c.lookupPersistSlot(0, 0, tok[2:])
 		fb.CallFII("rt_push", Imm(tyVarRef), Imm(int32(slot)), Discard())
 		return
 	}
 	if strings.HasPrefix(tok, "@@") && strings.Contains(tok, "$") {
 		parts := strings.SplitN(tok[2:], "$", 2)
-		slot := c.internPersistSlot(0, c.internObjName(parts[0]), parts[1])
+		slot := c.lookupPersistSlot(0, c.internObjName(parts[0]), parts[1])
 		fb.CallFII("rt_push", Imm(tyVarRef), Imm(int32(slot)), Discard())
 		return
 	}
@@ -2158,10 +2168,10 @@ func (c *compiler) emitPushVarRef(fb *FuncBuilder, roomID, objNameID int, tok st
 		if strings.Contains(path, "@") {
 			sp := strings.SplitN(path, "@", 2)
 			rid := c.roomIDMap[ir.NormalizeNFC(sp[0][1:])]
-			slot = c.internPersistSlot(rid, c.internObjName(sp[1]), vname)
+			slot = c.lookupPersistSlot(rid, c.internObjName(sp[1]), vname)
 		} else {
 			rid := c.roomIDMap[ir.NormalizeNFC(path[1:])]
-			slot = c.internPersistSlot(rid, 0, vname)
+			slot = c.lookupPersistSlot(rid, 0, vname)
 		}
 		fb.CallFII("rt_push", Imm(tyVarRef), Imm(int32(slot)), Discard())
 		return
@@ -2631,7 +2641,7 @@ func (c *compiler) emitDataTables() {
 	// 9. Mutable BSS state (zeroed on load and @restart, snapshot by @save)
 	scalars := []string{
 		"g_sp", "g_stack_base", "g_param_sp", "g_cur_room", "g_ctx_room", "g_ctx_obj", "g_focus_obj", "g_flow_sig",
-		"g_ovf_count", "g_loop_depth", "g_loop_pool_top", "g_frame_depth",
+		"g_loop_depth", "g_loop_pool_top", "g_frame_depth",
 		"g_need_space", "g_has_choice", "g_choice_start", "g_choice_count",
 		"g_quit", "g_main_win", "g_status_win", "g_inp_count", "g_inp_raw_str",
 		"g_ret_ty", "g_ret_val", "g_dyn_str_next",
@@ -2665,15 +2675,8 @@ func (c *compiler) emitDataTables() {
 	c.asm.AddBSSWords("cmd_var_ty", maxInt(1, len(c.varNames)))
 	c.asm.AddBSSWords("cmd_var_val", maxInt(1, len(c.varNames)))
 
-	c.asm.AddBSSWords("ovf_room", ovfCap)
-	c.asm.AddBSSWords("ovf_obj", ovfCap)
-	c.asm.AddBSSWords("ovf_name", ovfCap)
-	c.asm.AddBSSWords("ovf_ty", ovfCap)
-	c.asm.AddBSSWords("ovf_val", ovfCap)
-
 	c.asm.AddBSSWords("obj_amount", maxInt(1, len(c.objStates)))
 	c.asm.AddBSSWords("obj_loc", maxInt(1, len(c.objStates)))
-	c.asm.AddBSSWords("obj_taken", maxInt(1, len(c.objStates)))
 
 	c.asm.AddBSSWords("loop_var_name", loopDepthCap)
 	c.asm.AddBSSWords("loop_val_base", loopDepthCap)

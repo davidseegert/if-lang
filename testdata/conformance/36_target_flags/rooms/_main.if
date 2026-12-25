@@ -11,6 +11,8 @@ Target flags room.
         : set &n + &n 1
     ? $_glulx
         : set &n + &n 1
+    ? $_php
+        : set &n + &n 1
     ? $_mud
         : set &n + &n 1
     ? = &n 1

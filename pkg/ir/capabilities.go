@@ -50,6 +50,20 @@ var (
 		MUD:           false,
 		PasswordInput: true,
 	}
+	CapsPHPGen = TargetCaps{
+		Target:        langspec.TargetPHPGen,
+		Name:          "PHP mode",
+		Floats:        true,
+		MUD:           false,
+		PasswordInput: true,
+	}
+	CapsPHPMud = TargetCaps{
+		Target:        langspec.TargetPHPGen,
+		Name:          "PHP MUD mode",
+		Floats:        true,
+		MUD:           true,
+		PasswordInput: true,
+	}
 )
 
 // TargetWarning describes a compile-time portability or unsupported-feature warning.

@@ -211,7 +211,7 @@ func TestInheritedSelfObjectTakeDrop(t *testing.T) {
 	! take
 		? not player_has $_object
 			: player_take $_object
-			TOOK $_object amt $_amount taken $_taken loc $_location
+			TOOK $_object amt $_amount loc $_location
 		~
 			ALREADY $_object amt $_amount
 	! drop
@@ -225,7 +225,7 @@ func TestInheritedSelfObjectTakeDrop(t *testing.T) {
 			: player_use $_object
 			USED $_object amt $_amount
 	! check_self
-		SELF $_object amt $_amount taken $_taken
+		SELF $_object amt $_amount
 `,
 		"objects/gem.if": `@ gem < takeable
 	A sparkling gem.
@@ -270,20 +270,20 @@ In Other.
 		return strings.Join(mockIO.Output, "")
 	}
 
-	// Before taking: bare $_amount=0, $_taken=false, no phantom @takeable
-	if out := run("check_self cup"); !strings.Contains(out, "SELF @cup amt 0 taken false") {
+	// Before taking: bare $_amount=0, no phantom @takeable
+	if out := run("check_self cup"); !strings.Contains(out, "SELF @cup amt 0") {
 		t.Fatalf("check_self cup before take unexpected: %q", out)
 	}
 
 	// Take cup & gem via inherited takeable handler (not mug)
-	if out := run("take cup"); !strings.Contains(out, "TOOK @cup amt 1 taken true loc _inventory") {
+	if out := run("take cup"); !strings.Contains(out, "TOOK @cup amt 1 loc _inventory") {
 		t.Fatalf("take cup unexpected: %q", out)
 	}
 	if out := run("take cup"); !strings.Contains(out, "ALREADY @cup amt 1") {
 		t.Fatalf("second take cup unexpected: %q", out)
 	}
 	run("show_gem")
-	if out := run("take gem"); !strings.Contains(out, "TOOK @gem amt 1 taken true loc _inventory") {
+	if out := run("take gem"); !strings.Contains(out, "TOOK @gem amt 1 loc _inventory") {
 		t.Fatalf("take gem unexpected: %q", out)
 	}
 

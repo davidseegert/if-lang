@@ -46,7 +46,8 @@ func TestSysInputBehavior(t *testing.T) {
 	gameDir := t.TempDir()
 	for rel, content := range map[string]string{
 		"config.if": "$ _prompt \"> \"\n$ _start_room \"#_main\"\n$ _language \"EN\"\n",
-		"rooms/_main.if": `Start: $_input
+		"rooms/_main.if": `$ name ""
+Start: $_input
 ! Go <word$dir>
     Mixed: $_input
     > <text$name>

@@ -13,6 +13,7 @@ const (
 	TargetJSGen  Target = "jsgen"
 	TargetZCode  Target = "zcode"
 	TargetGlulx  Target = "glulx"
+	TargetPHPGen Target = "phpgen"
 )
 
 // AllTargets lists every supported target in canonical order.
@@ -20,6 +21,7 @@ var AllTargets = []Target{
 	TargetEngine,
 	TargetCGen,
 	TargetJSGen,
+	TargetPHPGen,
 	TargetZCode,
 	TargetGlulx,
 }
@@ -85,10 +87,11 @@ func mudUnsupported() map[Target]string {
 
 func aiUnsupported() map[Target]string {
 	return map[Target]string{
-		TargetCGen:  "AI resolution is not supported in C CLI mode",
-		TargetJSGen: "AI resolution is not supported in JS mode",
-		TargetZCode: "AI resolution is not supported in Z-machine CLI mode",
-		TargetGlulx: "AI resolution is not supported in Glulx CLI mode",
+		TargetCGen:   "AI resolution is not supported in C CLI mode",
+		TargetJSGen:  "AI resolution is not supported in JS mode",
+		TargetPHPGen: "AI resolution is not supported in PHP mode",
+		TargetZCode:  "AI resolution is not supported in Z-machine CLI mode",
+		TargetGlulx:  "AI resolution is not supported in Glulx CLI mode",
 	}
 }
 
@@ -653,7 +656,7 @@ var Words = []WordSpec{
 	{
 		Name:         "set",
 		Signature:    "<key> <value> → (void)",
-		Description:  "Sets variable ($var or &temp) to the given value. Remember: tokens evaluate right-to-left.",
+		Description:  "Sets a declared persistent variable ($var) or temporary variable (&temp, created if needed) to the given value. Remember: tokens evaluate right-to-left.",
 		Category:     "Variables & Inventory",
 		PopCount:     2,
 		PushCount:    0,
@@ -723,7 +726,7 @@ var Words = []WordSpec{
 	{
 		Name:         "unset",
 		Signature:    "<variable> → (void)",
-		Description:  "Removes a stored variable value so authored defaults apply again; runtime-created variables cease to exist. Clears temp variables immediately.",
+		Description:  "Removes a stored variable override so authored or inherited defaults apply again. Clears temp variables immediately.",
 		Category:     "Variables & Inventory",
 		PopCount:     1,
 		PushCount:    0,
@@ -778,6 +781,16 @@ var Words = []WordSpec{
 		PopCount:     1,
 		PushCount:    1,
 		Example:      "? = @drawer object_parent @silver_key",
+		GrammarGroup: GroupInventory,
+	},
+	{
+		Name:         "object_holder",
+		Signature:    "<@object> → <string>",
+		Description:  "In MUD mode, pushes the canonical lowercase username holding a shared @* object (matching $_player), or \"\" if unheld or in single-player mode.",
+		Category:     "Variables & Inventory",
+		PopCount:     1,
+		PushCount:    1,
+		Example:      "? = $_player object_holder @crown",
 		GrammarGroup: GroupInventory,
 	},
 	{
@@ -935,6 +948,17 @@ var Words = []WordSpec{
 		Unsupported:  mudUnsupported(),
 	},
 	{
+		Name:         "mud_broadcast",
+		Signature:    "<message> → (void)",
+		Description:  "Broadcasts a room-wide narrative message without a player prefix to all players in the current room (MUD mode).",
+		Category:     "Multiplayer MUD",
+		PopCount:     1,
+		PushCount:    0,
+		Example:      ": mud_broadcast \"The iron gate groans open.\"",
+		GrammarGroup: GroupMUD,
+		Unsupported:  mudUnsupported(),
+	},
+	{
 		Name:         "mud_give",
 		Signature:    "<user> <@object> <amount> → (void)",
 		Description:  "Transfers an amount of an inventory item to another player in the room (MUD mode).",
@@ -1062,15 +1086,21 @@ var SystemVars = []SystemVarSpec{
 		ReadOnly:    true,
 	},
 	{
-		Name:        "$_taken",
-		Description: "Evaluates to `\"true\"` if the object was ever picked up.",
+		Name:        "$_mud",
+		Description: "Target flag: `\"true\"` in multiplayer MUD mode, `\"false\"` otherwise. Exactly one of `$_go`, `$_js`, `$_c`, `$_z`, `$_glulx`, `$_php`, `$_mud` is true.",
 		DefaultVal:  "\"false\"",
 		ReadOnly:    true,
 	},
 	{
-		Name:        "$_mud",
-		Description: "Target flag: `\"true\"` in multiplayer MUD mode, `\"false\"` otherwise. Exactly one of `$_go`, `$_js`, `$_c`, `$_z`, `$_glulx`, `$_mud` is true.",
-		DefaultVal:  "\"false\"",
+		Name:        "$_player",
+		Description: "Canonical lowercase username of the logged-in player in MUD mode (e.g. `\"alice\"`), or `\"\"` when logged out or outside MUD mode.",
+		DefaultVal:  "\"\"",
+		ReadOnly:    true,
+	},
+	{
+		Name:        "$_player_name",
+		Description: "Original-cased display name of the logged-in player in MUD mode (e.g. `\"Alice\"`), or `\"\"` when logged out or outside MUD mode.",
+		DefaultVal:  "\"\"",
 		ReadOnly:    true,
 	},
 	{
@@ -1100,6 +1130,12 @@ var SystemVars = []SystemVarSpec{
 	{
 		Name:        "$_glulx",
 		Description: "Target flag: `\"true\"` when compiled to Glulx, `\"false\"` otherwise.",
+		DefaultVal:  "\"false\"",
+		ReadOnly:    true,
+	},
+	{
+		Name:        "$_php",
+		Description: "Target flag: `\"true\"` when compiled to PHP in single-player mode, `\"false\"` otherwise. In PHP MUD mode `$_mud` is true instead.",
 		DefaultVal:  "\"false\"",
 		ReadOnly:    true,
 	},

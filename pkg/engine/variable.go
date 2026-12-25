@@ -56,7 +56,7 @@ func (e *Engine) hasGlobalVariableDef(variableName string) bool {
 			continue
 		}
 		tokens := splitQuotedString(line)
-		if len(tokens) == 3 && tokens[0].Value == "$" && tokens[1].Value == variableName {
+		if len(tokens) == 3 && (tokens[0].Value == "$" || tokens[0].Value == "$*") && tokens[1].Value == variableName {
 			return true
 		}
 	}
@@ -87,7 +87,7 @@ func (e *Engine) readVariableFromFile(filePath string, variableName string) (str
 
 			continue
 		}
-		if tokens[0].Value != "$" {
+		if tokens[0].Value != "$" && tokens[0].Value != "$*" {
 			continue
 		}
 		key := tokens[1].Value

@@ -143,6 +143,10 @@ type GameServer struct {
 	fileLocks map[string]*sync.Mutex
 	locksMu   sync.Mutex
 
+	turnMu     sync.Mutex
+	worldMu    sync.Mutex
+	worldStore *engine.WorldStore
+
 	gameDir      string
 	lang         string
 	debug        bool
@@ -239,6 +243,9 @@ func (s *GameServer) GetOrCreateSession(w http.ResponseWriter, r *http.Request) 
 	e, err := engine.NewEngine(webIO, s.gameDir, false, true, s)
 	if err != nil {
 		return nil, err
+	}
+	if err := s.ensureWorldStore(e); err != nil {
+		log.Printf("Warning: failed to initialize shared world store: %v", err)
 	}
 	e.SessionID = sessionID
 	e.SetLoginThrottle(s.loginThrottle)
@@ -406,6 +413,100 @@ func (s *GameServer) DeleteUserKeyValue(username, filePath, key string) error {
 	return nil
 }
 
+// ensureWorldStore initializes the shared WorldStore once using the resolved
+// game save layout from e.
+func (s *GameServer) ensureWorldStore(e *engine.Engine) error {
+	s.worldMu.Lock()
+	defer s.worldMu.Unlock()
+	if s.worldStore != nil {
+		return nil
+	}
+	ws, err := engine.NewWorldStore(e.Storage, e.GetWorldDirPath())
+	if err != nil {
+		return err
+	}
+	s.worldStore = ws
+	return nil
+}
+
+func (s *GameServer) getWorldStore() *engine.WorldStore {
+	s.worldMu.Lock()
+	defer s.worldMu.Unlock()
+	return s.worldStore
+}
+
+// SetWorldStore allows tests or callers to supply a pre-initialized WorldStore.
+func (s *GameServer) SetWorldStore(ws *engine.WorldStore) {
+	s.worldMu.Lock()
+	s.worldStore = ws
+	s.worldMu.Unlock()
+}
+
+// LockTurn implements engine.TurnSerializer so multi-step scripts touching
+// shared world state execute atomically across concurrent player sessions.
+func (s *GameServer) LockTurn() func() {
+	s.turnMu.Lock()
+	return func() {
+		s.turnMu.Unlock()
+	}
+}
+
+func (s *GameServer) ReadSharedKeyValue(key string) (string, bool) {
+	ws := s.getWorldStore()
+	if ws == nil {
+		return "", false
+	}
+	return ws.ReadSharedKeyValue(key)
+}
+
+func (s *GameServer) WriteSharedKeyValue(key, value string) {
+	ws := s.getWorldStore()
+	if ws == nil {
+		return
+	}
+	ws.WriteSharedKeyValue(key, value)
+}
+
+func (s *GameServer) DeleteSharedKeyValue(key string) {
+	ws := s.getWorldStore()
+	if ws == nil {
+		return
+	}
+	ws.DeleteSharedKeyValue(key)
+}
+
+func (s *GameServer) SnapshotSharedState() map[string]string {
+	ws := s.getWorldStore()
+	if ws == nil {
+		return map[string]string{}
+	}
+	return ws.SnapshotSharedState()
+}
+
+func (s *GameServer) RewriteSharedValue(oldValue, newValue string) {
+	ws := s.getWorldStore()
+	if ws == nil {
+		return
+	}
+	ws.RewriteSharedValue(oldValue, newValue)
+}
+
+func (s *GameServer) UnsetSharedByValue(value string) {
+	ws := s.getWorldStore()
+	if ws == nil {
+		return
+	}
+	ws.UnsetSharedByValue(value)
+}
+
+func (s *GameServer) FlushSharedState() error {
+	ws := s.getWorldStore()
+	if ws == nil {
+		return nil
+	}
+	return ws.FlushSharedState()
+}
+
 func (s *GameServer) CleanupLoop() {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
@@ -436,10 +537,16 @@ func (s *GameServer) cleanupExpiredSessions(now time.Time) {
 
 	for _, sess := range expired {
 		log.Printf("Session %s timeout", sess.ID)
+		sess.Engine.ReleaseSharedOnDisconnect()
 		sess.IO.Close()
 		sess.Engine.CloseLogger()
 		if err := sess.Engine.FlushState(); err != nil {
 			log.Printf("Error flushing state for user %s: %v", sess.Engine.CurrentUser(), err)
+		}
+	}
+	if len(expired) > 0 {
+		if err := s.FlushSharedState(); err != nil {
+			log.Printf("Error flushing shared world state: %v", err)
 		}
 	}
 }
@@ -482,6 +589,7 @@ func Run(args []string) {
 	sessionTimeout := flags.Duration("session-timeout", 30*time.Minute, "Disconnect idle MUD sessions after this duration")
 	setPassword := flags.Bool("set-password", false, "Reset an existing user's password and exit: -set-password <username> <new-password>")
 	setName := flags.Bool("set-name", false, "Rename an existing user and exit: -set-name <username> <new-name>")
+	resetWorld := flags.Bool("reset-world", false, "Reset shared world state (_world/) and exit")
 	tagsFlag := flags.String("tags", "", "Enable/disable <#...#> output tags (true/false; default from config)")
 	var debug bool
 	var logModeStr, logName, logDir string
@@ -493,6 +601,21 @@ func Run(args []string) {
 		flags.StringVar(&logDir, "log-dir", "", "Optional directory for session logs (dev build only)")
 	}
 	flags.Parse(args)
+	if *resetWorld {
+		adminEngine, err := engine.NewEngine(nil, *gameDir, false, true, nil)
+		if err != nil {
+			log.Fatalf("Failed to initialize engine: %v", err)
+		}
+		ws, err := engine.NewWorldStore(adminEngine.Storage, adminEngine.GetWorldDirPath())
+		if err != nil {
+			log.Fatalf("Failed to open world store: %v", err)
+		}
+		if err := ws.Reset(); err != nil {
+			log.Fatalf("Failed to reset shared world state: %v", err)
+		}
+		fmt.Printf("Shared world state reset: %s\n", adminEngine.GetWorldDirPath())
+		return
+	}
 	if *setPassword || *setName {
 		if *setPassword && *setName {
 			log.Fatalf("Use only one of -set-password or -set-name")
@@ -714,6 +837,9 @@ func Run(args []string) {
 		}
 	}
 	gameServer.Mu.Unlock()
+	if err := gameServer.FlushSharedState(); err != nil {
+		log.Printf("Error flushing shared world state: %v", err)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

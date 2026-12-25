@@ -8,13 +8,14 @@ import (
 )
 
 type room struct {
-	Name          string
-	Commands      []command
-	Words         []wordDef
-	Objects       []object
-	Variables     map[string]string
-	TempVariables map[string]string
-	Path          string
+	Name            string
+	Commands        []command
+	Words           []wordDef
+	Objects         []object
+	Variables       map[string]string
+	SharedVariables map[string]bool
+	TempVariables   map[string]string
+	Path            string
 }
 
 type nameAlt struct {
@@ -22,22 +23,25 @@ type nameAlt struct {
 	OptionalNames []string
 	Primary       string
 	Parent        string
+	Shared        bool
 	Line          int
 }
 
 type object struct {
-	Name          string
-	Names         []string
-	OptionalNames []string
-	Alts          []nameAlt // stacked @ lines: one alternative per header line, canonical (last) included
-	Commands      []command
-	Words         []wordDef
-	Line          int
-	Indentation   int
-	Parent        string
-	Variables     map[string]string
-	TempVariables map[string]string
-	Path          string
+	Name            string
+	Names           []string
+	OptionalNames   []string
+	Alts            []nameAlt // stacked @ lines: one alternative per header line, canonical (last) included
+	Commands        []command
+	Words           []wordDef
+	Line            int
+	Indentation     int
+	Parent          string
+	Shared          bool
+	Variables       map[string]string
+	SharedVariables map[string]bool
+	TempVariables   map[string]string
+	Path            string
 }
 
 // finalizeCanonical picks the canonical header of a stacked-@ group:
@@ -61,6 +65,12 @@ func finalizeCanonical(obj *object, basePath string) {
 				obj.Parent = alt.Parent
 				break
 			}
+		}
+	}
+	for _, alt := range obj.Alts {
+		if alt.Shared {
+			obj.Shared = true
+			break
 		}
 	}
 	obj.Path = basePath + "@" + chosen.Primary
@@ -202,7 +212,7 @@ func analyzeConditionalAffects(lines []templateLine) bool {
 			condIndents = append(condIndents, l.indentation)
 			continue
 		}
-		structural := first == "@" || first == "!" || first == "^" || first == "$" || first == "&"
+		structural := first == "@" || first == "@*" || strings.HasPrefix(first, "@") || first == "!" || first == "^" || first == "$" || first == "$*" || first == "&"
 		if len(condIndents) > 0 && structural {
 			return true
 		}
@@ -264,13 +274,14 @@ func (e *Engine) loadFileAbstractionInternal(fileContent string, roomName string
 	var prevAtLine bool // previous processed line was an @ header (stacked-alias merging)
 
 	room := room{
-		Name:          roomName,
-		Commands:      []command{},
-		Words:         []wordDef{},
-		Objects:       []object{},
-		Variables:     map[string]string{},
-		TempVariables: map[string]string{},
-		Path:          basePath,
+		Name:            roomName,
+		Commands:        []command{},
+		Words:           []wordDef{},
+		Objects:         []object{},
+		Variables:       map[string]string{},
+		SharedVariables: map[string]bool{},
+		TempVariables:   map[string]string{},
+		Path:            basePath,
 	}
 
 	tpl := e.getFileTemplate(fileContent)
@@ -422,10 +433,23 @@ func (e *Engine) loadFileAbstractionInternal(fileContent string, roomName string
 		}
 		if strings.HasPrefix(words[0].Value, "@") {
 
-			// Normalize tokens to separate @ if it's attached
+			// Normalize tokens to separate @ (or @*) if it's attached
 			// We work with a slice of string values for easier manipulation
 			var tokens []string
-			if words[0].Value == "@" {
+			isSharedObj := false
+			if words[0].Value == "@*" {
+				isSharedObj = true
+				tokens = append(tokens, "@")
+				for i := 1; i < len(words); i++ {
+					tokens = append(tokens, words[i].Value)
+				}
+			} else if strings.HasPrefix(words[0].Value, "@*") {
+				isSharedObj = true
+				tokens = append(tokens, "@", words[0].Value[2:])
+				for i := 1; i < len(words); i++ {
+					tokens = append(tokens, words[i].Value)
+				}
+			} else if words[0].Value == "@" {
 				// Format: @ name ...
 				for _, w := range words {
 					tokens = append(tokens, w.Value)
@@ -517,24 +541,29 @@ func (e *Engine) loadFileAbstractionInternal(fileContent string, roomName string
 					// Stacked @ line: another name for the SAME object. Record it
 					// as an alternative match set; canonical fields are chosen at
 					// group finalize time (always the first header).
-					selectedObject.Alts = append(selectedObject.Alts, nameAlt{Names: names, OptionalNames: optionalNames, Primary: primaryName, Parent: parent, Line: i})
+					selectedObject.Alts = append(selectedObject.Alts, nameAlt{Names: names, OptionalNames: optionalNames, Primary: primaryName, Parent: parent, Shared: isSharedObj, Line: i})
+					if isSharedObj {
+						selectedObject.Shared = true
+					}
 				} else {
 					if prevAtLine && selectedObject != nil {
 						finalizeCanonical(selectedObject, basePath)
 					}
 					object := object{
-						Name:          primaryName,
-						Names:         names,
-						OptionalNames: optionalNames,
-						Alts:          []nameAlt{{Names: names, OptionalNames: optionalNames, Primary: primaryName, Parent: parent, Line: i}},
-						Commands:      []command{},
-						Words:         []wordDef{},
-						Line:          i,
-						Indentation:   indentation,
-						Parent:        parent,
-						Variables:     map[string]string{},
-						TempVariables: map[string]string{},
-						Path:          basePath + "@" + primaryName,
+						Name:            primaryName,
+						Names:           names,
+						OptionalNames:   optionalNames,
+						Alts:            []nameAlt{{Names: names, OptionalNames: optionalNames, Primary: primaryName, Parent: parent, Shared: isSharedObj, Line: i}},
+						Commands:        []command{},
+						Words:           []wordDef{},
+						Line:            i,
+						Indentation:     indentation,
+						Parent:          parent,
+						Shared:          isSharedObj,
+						Variables:       map[string]string{},
+						SharedVariables: map[string]bool{},
+						TempVariables:   map[string]string{},
+						Path:            basePath + "@" + primaryName,
 					}
 					room.Objects = append(room.Objects, object)
 					selectedObject = &room.Objects[len(room.Objects)-1]
@@ -624,7 +653,8 @@ func (e *Engine) loadFileAbstractionInternal(fileContent string, roomName string
 			inCommandIndent = indentation
 		}
 
-		if words[0].Value == "$" {
+		if words[0].Value == "$" || words[0].Value == "$*" {
+			isSharedVar := words[0].Value == "$*"
 			// TODO: Check for variables in states file and use these if set instead of file value?
 			// right now this is handled by the variable lookup itself
 			// IDEA: There could be two stages of room abstraction:
@@ -635,8 +665,14 @@ func (e *Engine) loadFileAbstractionInternal(fileContent string, roomName string
 			} else {
 				if selectedObject != nil {
 					selectedObject.Variables[words[1].Value] = words[2].Value
+					if isSharedVar {
+						selectedObject.SharedVariables[words[1].Value] = true
+					}
 				} else {
 					room.Variables[words[1].Value] = words[2].Value
+					if isSharedVar {
+						room.SharedVariables[words[1].Value] = true
+					}
 				}
 			}
 		}

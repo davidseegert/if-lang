@@ -298,9 +298,13 @@ func (e *Engine) handleDevInput(input string) bool {
 			return true
 		}
 		if isVariableReference(targetVar) {
-			resolvedKey := e.ResolveVariableWritePath(targetVar)
-			if strings.Contains(resolvedKey, "$_") {
-				e.printfOut("ERROR: System variable [%s] is read-only.\n", resolvedKey)
+			if strings.Contains(targetVar, "$_") {
+				e.printfOut("ERROR: System variable [%s] is read-only.\n", targetVar)
+				return true
+			}
+			resolvedKey, ok := e.ResolveVariableWritePath(targetVar)
+			if !ok {
+				e.i18nError(ErrorVariableDoesNotExist, targetVar)
 				return true
 			}
 			e.writeKeyValue(e.getCurrentFilePath(), resolvedKey, val)

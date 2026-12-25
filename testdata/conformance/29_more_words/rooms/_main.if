@@ -15,13 +15,12 @@ $ lamp_on false
 ! testit
     : set $runtime_var 11
     ? exists $runtime_var
-        RUNTIME_BEFORE
-    : unset $runtime_var
-    ? exists $runtime_var
-        RUNTIME_STILL
+        RUNTIME_CREATED
     ~
-        RUNTIME_GONE
+        RUNTIME_NOT_CREATED
     : set &tmp 9
+    ? = &tmp 9
+        TMP_CREATED
     : unset &tmp
     ? not exists &tmp
         TMP_GONE

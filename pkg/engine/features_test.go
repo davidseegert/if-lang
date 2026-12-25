@@ -120,6 +120,7 @@ func TestLogicMathStackStrings(t *testing.T) {
 
 	mockIO.Output = nil
 	e.interpret(`
+$ p ""
 : set $p pick 3 "alpha" "beta" "gamma"
 Result: $p
 `)
@@ -131,6 +132,7 @@ Result: $p
 	// strings: str_concat, str_contains, str_len, str_lower, str_upper
 	mockIO.Output = nil
 	e.interpret(`
+$ s ""
 : set $s str_concat "Hello " "Welt"
 S: $s
 L: str_len_is ..
@@ -237,6 +239,7 @@ DoneChoice
 
 func TestConditionalChoicesAndAutoNumbering(t *testing.T) {
 	e, mockIO := setupTempGame(t, map[string]string{
+		"variables.if":   "$ has_pass false\n$ can_bribe false\n",
 		"rooms/_main.if": "Start",
 	})
 	e.writeKeyValue(e.getCurrentFilePath(), "$_room", "#_main")

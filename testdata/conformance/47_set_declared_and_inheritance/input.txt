@@ -1,0 +1,6 @@
+run a
+run b
+clear a
+check b
+test_undef
+quit

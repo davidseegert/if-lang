@@ -99,6 +99,7 @@ func (e *Engine) RegisterUserCommands() {
 		}
 
 		// State is auto-saved to <username>.if, so no explicit save needed.
+		e.onPlayerReleaseShared(e.CurrentUser())
 
 		displayName := e.CurrentDisplayName()
 		e.SetCurrentUser("")
@@ -169,6 +170,12 @@ func (e *Engine) RegisterUserCommands() {
 		// Delete save file
 		savePath := filepath.Join(e.getGameSaveFolderPath(), targetCanonical+".if")
 		e.Storage.Delete(savePath) // Ignore error if not exists
+
+		// Return any unique @* objects held by the deleted user to their authored defaults
+		if store := e.sharedStore(); store != nil {
+			store.UnsetSharedByValue(inventoryHolderPrefix + targetCanonical)
+			_ = store.FlushSharedState()
+		}
 
 		e.printfOut("User %s deleted.\n", targetUser)
 		e.SetCurrentUser("") // Logout

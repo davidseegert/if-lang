@@ -420,6 +420,7 @@ func TestUserAuth(t *testing.T) {
 		e.RegisterWords()
 		inputPass := "secretInput"
 		e.IO = NewTestMockIO("")
+		e.writeKeyValue(e.getCurrentFilePath(), "$$pw_hash", "")
 		e.interpret("> <password&pw> Password:\n: set $$pw_hash &pw")
 		e.flowSignal = flowNone
 		if !e.isPendingPassword() {

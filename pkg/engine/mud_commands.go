@@ -42,6 +42,21 @@ func (e *Engine) RegisterMudCommands() {
 		e.printfOut("You %s\n", message)
 	})
 
+	e.registerWord("mud_broadcast", func(e *Engine) {
+		message := e.stackPopString()
+		if !e.MudMode || e.Mud == nil {
+			e.i18nError(ErrorMudModeRequired)
+			return
+		}
+
+		if e.CurrentUser() == "" {
+			e.i18nError(ErrorNotLoggedIn)
+			return
+		}
+
+		e.Mud.Broadcast(e.CurrentRoomName(), message)
+	})
+
 	e.registerWord("mud_give", func(e *Engine) {
 		targetUser := e.stackPopString()
 		item := e.stackPopObject()
@@ -93,16 +108,26 @@ func (e *Engine) RegisterMudCommands() {
 		}
 
 		// 3. Transfer the item
-		e.updateInventory(item, -amount)
+		baseKey := e.getObjectStateKey(item)
+		if store := e.sharedStore(); store != nil && e.isSharedObjectBase(baseKey) {
+			if amount != 1 {
+				e.printfOut("You can only give 1 of a unique shared object.\n")
+				return
+			}
+			store.WriteSharedKeyValue(baseKey+"$_location", inventoryHolderPrefix+targetCanonical)
+			store.WriteSharedKeyValue(baseKey+"$_amount", "1")
+		} else {
+			e.updateInventory(item, -amount)
 
-		// Determine target file path
-		targetPath := filepath.Join(e.getGameSaveFolderPath(), targetCanonical+".if")
+			// Determine target file path
+			targetPath := filepath.Join(e.getGameSaveFolderPath(), targetCanonical+".if")
 
-		if err := e.updateFileInventory(targetPath, item, amount); err != nil {
-			e.printfOut("Error giving item: %v\n", err)
-			// Rollback
-			e.updateInventory(item, amount)
-			return
+			if err := e.updateFileInventory(targetPath, item, amount); err != nil {
+				e.printfOut("Error giving item: %v\n", err)
+				// Rollback
+				e.updateInventory(item, amount)
+				return
+			}
 		}
 
 		if amount == 1 {

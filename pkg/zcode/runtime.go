@@ -90,7 +90,6 @@ func (c *compiler) emitDynamicAndStaticTables() {
 	for i, os := range c.objStates {
 		sa.WriteDynamicU16(c.addrObjLoc+i*2, uint16(os.initLoc))
 	}
-	c.addrObjTaken = sa.AllocDynamic("OBJ_TAKEN", numObjStates, 1)
 
 	c.addrReadTextBuf = sa.AllocDynamic("READ_TEXT_BUF", 258, 2)
 	c.addrReadParseBuf = sa.AllocDynamic("READ_PARSE_BUF", 130, 2)
@@ -123,12 +122,6 @@ func (c *compiler) emitDynamicAndStaticTables() {
 	sa.AllocDynamic("VALID_SIDS", 32*2, 2)
 	sa.AllocDynamic("LOOK_ROOM", lookMaxDepth*2, 2)
 	sa.AllocDynamic("LOOK_DONE", lookMaxDepth, 1)
-
-	c.addrOvfRoom = sa.AllocDynamic("OVF_ROOM", ovfCap*2, 2)
-	c.addrOvfObj = sa.AllocDynamic("OVF_OBJ", ovfCap*2, 2)
-	c.addrOvfName = sa.AllocDynamic("OVF_NAME", ovfCap*2, 2)
-	c.addrOvfType = sa.AllocDynamic("OVF_TYPE", ovfCap, 1)
-	c.addrOvfData = sa.AllocDynamic("OVF_DATA", ovfCap*2, 2)
 
 	// 2. Static RAM Tables
 	c.offStrPAddr = sa.AllocStaticZero("STR_PADDR", len(c.strings)*2, 2)
@@ -677,44 +670,14 @@ func (c *compiler) emitRtStackAndResolve() {
 		rb.Jump(top)
 	})
 
-	// rt_find_ovf(roomID, objNameID, varNameID) -> ovfIdx or -1
-	c.addRt("rt_find_ovf", 5, func(rb *RoutineBuilder) {
-		top := rb.NewLabel("otop")
-		next := rb.NewLabel("onext")
-		miss := rb.NewLabel("omiss")
-		rb.Store(LocalVar(3), Imm(0))
-		rb.Label(top)
-		rb.Jl(Var(LocalVar(3)), Var(GlobalVar(gOvfCount)), true, next)
-		rb.Ret(Imm(-1))
-		rb.Label(next)
-		rb.LoadW(SymAddr("OVF_ROOM"), Var(LocalVar(3)), LocalVar(4))
-		rb.Je(Var(LocalVar(4)), Var(LocalVar(0)), false, miss)
-		rb.LoadW(SymAddr("OVF_OBJ"), Var(LocalVar(3)), LocalVar(4))
-		rb.Je(Var(LocalVar(4)), Var(LocalVar(1)), false, miss)
-		rb.LoadW(SymAddr("OVF_NAME"), Var(LocalVar(3)), LocalVar(4))
-		rb.Je(Var(LocalVar(4)), Var(LocalVar(2)), false, miss)
-		rb.Ret(Var(LocalVar(3)))
-		rb.Label(miss)
-		rb.Add(Var(LocalVar(3)), Imm(1), LocalVar(3))
-		rb.Jump(top)
-	})
-
 	// rt_read_scoped(roomID, objNameID, varNameID) -> sets G_TMP_TYPE, G_TMP_VAL; returns 1 if found & != UNSET
 	c.addRt("rt_read_scoped", 4, func(rb *RoutineBuilder) {
-		notPersist := rb.NewLabel("np")
 		notFound := rb.NewLabel("nf")
 		rb.CallS(SymPacked("rt_lookup_persist"), LocalVar(3), Var(LocalVar(0)), Var(LocalVar(1)), Var(LocalVar(2)))
-		rb.Je(Var(LocalVar(3)), Imm(-1), true, notPersist)
-		rb.LoadB(SymAddr("PERSIST_TYPE"), Var(LocalVar(3)), GlobalVar(gTmpType))
-		rb.Je(Var(GlobalVar(gTmpType)), Imm(tyUnset), true, notPersist)
-		rb.LoadW(SymAddr("PERSIST_DATA"), Var(LocalVar(3)), GlobalVar(gTmpVal))
-		rb.RTrue()
-		rb.Label(notPersist)
-		rb.CallS(SymPacked("rt_find_ovf"), LocalVar(3), Var(LocalVar(0)), Var(LocalVar(1)), Var(LocalVar(2)))
 		rb.Je(Var(LocalVar(3)), Imm(-1), true, notFound)
-		rb.LoadB(SymAddr("OVF_TYPE"), Var(LocalVar(3)), GlobalVar(gTmpType))
+		rb.LoadB(SymAddr("PERSIST_TYPE"), Var(LocalVar(3)), GlobalVar(gTmpType))
 		rb.Je(Var(GlobalVar(gTmpType)), Imm(tyUnset), true, notFound)
-		rb.LoadW(SymAddr("OVF_DATA"), Var(LocalVar(3)), GlobalVar(gTmpVal))
+		rb.LoadW(SymAddr("PERSIST_DATA"), Var(LocalVar(3)), GlobalVar(gTmpVal))
 		rb.RTrue()
 		rb.Label(notFound)
 		rb.RFalse()
@@ -1145,6 +1108,9 @@ func (c *compiler) emitRtStackAndResolve() {
 		done := rb.NewLabel("done")
 
 		rb.Je(Var(GlobalVar(gTmpType)), Imm(tyVarRef), false, chkTemp)
+		vrErr := rb.NewLabel("vrerr")
+		rb.Jl(Var(GlobalVar(gTmpVal)), Imm(0), true, vrErr)
+		rb.Jl(Var(GlobalVar(gTmpVal)), Imm(len(c.persistSpecs)), false, vrErr)
 		rb.LoadB(SymAddr("PERSIST_TYPE"), Var(GlobalVar(gTmpVal)), LocalVar(0))
 		vrUnset := rb.NewLabel("vrun")
 		rb.Je(Var(LocalVar(0)), Imm(tyUnset), true, vrUnset)
@@ -1159,7 +1125,6 @@ func (c *compiler) emitRtStackAndResolve() {
 		rb.LoadW(SymAddr("VAR_SCOPE_TABLE"), Var(LocalVar(5)), LocalVar(2))
 		rb.Add(Var(LocalVar(4)), Imm(2), LocalVar(5))
 		rb.LoadW(SymAddr("VAR_SCOPE_TABLE"), Var(LocalVar(5)), LocalVar(3))
-		vrErr := rb.NewLabel("vrerr")
 		rb.Jz(Var(LocalVar(2)), true, vrErr)
 		rb.CallS(SymPacked("rt_read_obj_var"), LocalVar(5), Var(LocalVar(1)), Var(LocalVar(2)), Var(LocalVar(3)))
 		rb.Jz(Var(LocalVar(5)), true, vrErr)
@@ -1211,7 +1176,6 @@ func (c *compiler) emitRtStackAndResolve() {
 		sRoom := rb.NewLabel("srm")
 		sAmt := rb.NewLabel("samt")
 		sLoc := rb.NewLabel("sloc")
-		sTak := rb.NewLabel("stak")
 		sInp := rb.NewLabel("sinp")
 		sObj := rb.NewLabel("sobj")
 
@@ -1268,15 +1232,9 @@ func (c *compiler) emitRtStackAndResolve() {
 		rb.RTrue()
 
 		rb.Label(sLoc)
-		rb.Je(Var(LocalVar(0)), Imm(sysLocation), false, sTak)
+		rb.Je(Var(LocalVar(0)), Imm(sysLocation), false, sInp)
 		rb.CallS(SymPacked("rt_effective_parent"), LocalVar(2), Var(LocalVar(1)))
 		rb.CallN(SymPacked("rt_set_parent_ret"), Var(LocalVar(2)))
-		rb.RTrue()
-
-		rb.Label(sTak)
-		rb.Je(Var(LocalVar(0)), Imm(sysTaken), false, sInp)
-		rb.Store(GlobalVar(gTmpType), Imm(tyBool))
-		rb.LoadB(SymAddr("OBJ_TAKEN"), Var(LocalVar(1)), GlobalVar(gTmpVal))
 		rb.RTrue()
 
 		rb.Label(sInp)
@@ -2595,23 +2553,13 @@ func (c *compiler) emitRtWordsMathAndVars() {
 
 	// rt_update_existing_scoped(roomID, objID, varNameID, valType, valData) -> 1 if updated, 0 if unset/missing
 	c.addRt("rt_update_existing_scoped", 7, func(rb *RoutineBuilder) {
-		tryOvf := rb.NewLabel("ues_ovf")
 		notFound := rb.NewLabel("ues_nf")
 		rb.CallS(SymPacked("rt_lookup_persist"), LocalVar(5), Var(LocalVar(0)), Var(LocalVar(1)), Var(LocalVar(2)))
-		rb.Je(Var(LocalVar(5)), Imm(-1), true, tryOvf)
+		rb.Je(Var(LocalVar(5)), Imm(-1), true, notFound)
 		rb.LoadB(SymAddr("PERSIST_TYPE"), Var(LocalVar(5)), LocalVar(6))
-		rb.Je(Var(LocalVar(6)), Imm(tyUnset), true, tryOvf)
+		rb.Je(Var(LocalVar(6)), Imm(tyUnset), true, notFound)
 		rb.StoreB(SymAddr("PERSIST_TYPE"), Var(LocalVar(5)), Var(LocalVar(3)))
 		rb.StoreW(SymAddr("PERSIST_DATA"), Var(LocalVar(5)), Var(LocalVar(4)))
-		rb.RTrue()
-
-		rb.Label(tryOvf)
-		rb.CallS(SymPacked("rt_find_ovf"), LocalVar(5), Var(LocalVar(0)), Var(LocalVar(1)), Var(LocalVar(2)))
-		rb.Je(Var(LocalVar(5)), Imm(-1), true, notFound)
-		rb.LoadB(SymAddr("OVF_TYPE"), Var(LocalVar(5)), LocalVar(6))
-		rb.Je(Var(LocalVar(6)), Imm(tyUnset), true, notFound)
-		rb.StoreB(SymAddr("OVF_TYPE"), Var(LocalVar(5)), Var(LocalVar(3)))
-		rb.StoreW(SymAddr("OVF_DATA"), Var(LocalVar(5)), Var(LocalVar(4)))
 		rb.RTrue()
 
 		rb.Label(notFound)
@@ -2622,35 +2570,16 @@ func (c *compiler) emitRtWordsMathAndVars() {
 	c.addRt("rt_write_scoped", 6, func(rb *RoutineBuilder) {
 		// L0=roomID, L1=objID, L2=varNameID, L3=valType, L4=valData, L5=slot
 		rb.CallS(SymPacked("rt_lookup_persist"), LocalVar(5), Var(LocalVar(0)), Var(LocalVar(1)), Var(LocalVar(2)))
-		tryOvf := rb.NewLabel("wstovf")
-		rb.Je(Var(LocalVar(5)), Imm(-1), true, tryOvf)
+		miss := rb.NewLabel("wsmiss")
+		rb.Je(Var(LocalVar(5)), Imm(-1), true, miss)
 		rb.StoreB(SymAddr("PERSIST_TYPE"), Var(LocalVar(5)), Var(LocalVar(3)))
 		rb.StoreW(SymAddr("PERSIST_DATA"), Var(LocalVar(5)), Var(LocalVar(4)))
 		rb.RTrue()
 
-		rb.Label(tryOvf)
-		rb.CallS(SymPacked("rt_find_ovf"), LocalVar(5), Var(LocalVar(0)), Var(LocalVar(1)), Var(LocalVar(2)))
-		newOvf := rb.NewLabel("wsnovf")
-		rb.Je(Var(LocalVar(5)), Imm(-1), true, newOvf)
-		rb.StoreB(SymAddr("OVF_TYPE"), Var(LocalVar(5)), Var(LocalVar(3)))
-		rb.StoreW(SymAddr("OVF_DATA"), Var(LocalVar(5)), Var(LocalVar(4)))
-		rb.RTrue()
-
-		rb.Label(newOvf)
-		canAlloc := rb.NewLabel("wsca")
-		rb.Jl(Var(GlobalVar(gOvfCount)), Imm(ovfCap), true, canAlloc)
-		rb.PrintLiteral("ERROR: Too many dynamic variables.")
+		rb.Label(miss)
+		rb.PrintLiteral("ERROR: Variable does not exist.")
 		rb.NewLine()
 		rb.RFalse()
-		rb.Label(canAlloc)
-		rb.Store(LocalVar(5), Var(GlobalVar(gOvfCount)))
-		rb.Add(Var(GlobalVar(gOvfCount)), Imm(1), GlobalVar(gOvfCount))
-		rb.StoreW(SymAddr("OVF_ROOM"), Var(LocalVar(5)), Var(LocalVar(0)))
-		rb.StoreW(SymAddr("OVF_OBJ"), Var(LocalVar(5)), Var(LocalVar(1)))
-		rb.StoreW(SymAddr("OVF_NAME"), Var(LocalVar(5)), Var(LocalVar(2)))
-		rb.StoreB(SymAddr("OVF_TYPE"), Var(LocalVar(5)), Var(LocalVar(3)))
-		rb.StoreW(SymAddr("OVF_DATA"), Var(LocalVar(5)), Var(LocalVar(4)))
-		rb.RTrue()
 	})
 
 	// rt_write_obj_var(refID, valType, valData)
@@ -2719,14 +2648,10 @@ func (c *compiler) emitRtWordsMathAndVars() {
 		rb.RTrue()
 		rb.Label(skipGlob)
 
-		// 5. Fallback: write to current scope (G_CTX_ROOM, G_CTX_ROOM ? G_CTX_OBJ : 0)
-		rb.Store(LocalVar(3), Var(GlobalVar(gCtxObj)))
-		keepObj := rb.NewLabel("kobj")
-		rb.Jz(Var(GlobalVar(gCtxRoom)), false, keepObj)
-		rb.Store(LocalVar(3), Imm(0))
-		rb.Label(keepObj)
-		rb.CallN(SymPacked("rt_write_scoped"), Var(GlobalVar(gCtxRoom)), Var(LocalVar(3)), Var(LocalVar(0)), Var(LocalVar(1)), Var(LocalVar(2)))
-		rb.RTrue()
+		// 5. Not defined in any active scope
+		rb.PrintLiteral("ERROR: Variable does not exist.")
+		rb.NewLine()
+		rb.RFalse()
 	})
 
 	// rt_word_set
@@ -2741,11 +2666,18 @@ func (c *compiler) emitRtWordsMathAndVars() {
 		chkObjVar := rb.NewLabel("sovar")
 		chkSys := rb.NewLabel("ssys")
 		bad := rb.NewLabel("sbad")
+		vrUndef := rb.NewLabel("svru")
 
 		rb.Je(Var(LocalVar(0)), Imm(tyVarRef), false, chkTemp)
+		rb.Jl(Var(LocalVar(1)), Imm(0), true, vrUndef)
+		rb.Jl(Var(LocalVar(1)), Imm(len(c.persistSpecs)), false, vrUndef)
 		rb.StoreB(SymAddr("PERSIST_TYPE"), Var(LocalVar(1)), Var(GlobalVar(gTmpType)))
 		rb.StoreW(SymAddr("PERSIST_DATA"), Var(LocalVar(1)), Var(GlobalVar(gTmpVal)))
 		rb.RTrue()
+		rb.Label(vrUndef)
+		rb.PrintLiteral("ERROR: Variable does not exist.")
+		rb.NewLine()
+		rb.RFalse()
 
 		rb.Label(chkTemp)
 		rb.Je(Var(LocalVar(0)), Imm(tyTempVarRef), false, chkDyn)
@@ -2784,26 +2716,23 @@ func (c *compiler) emitRtWordsMathAndVars() {
 
 	// rt_unset_persist_slot(slot)
 	c.addRt("rt_unset_persist_slot", 3, func(rb *RoutineBuilder) {
+		done := rb.NewLabel("upsd")
+		rb.Jl(Var(LocalVar(0)), Imm(0), true, done)
+		rb.Jl(Var(LocalVar(0)), Imm(len(c.persistSpecs)), false, done)
 		rb.LoadB(SymAddr("PERSIST_INIT_TYPE"), Var(LocalVar(0)), LocalVar(1))
 		rb.StoreB(SymAddr("PERSIST_TYPE"), Var(LocalVar(0)), Var(LocalVar(1)))
 		rb.LoadW(SymAddr("PERSIST_INIT_DATA"), Var(LocalVar(0)), LocalVar(2))
 		rb.StoreW(SymAddr("PERSIST_DATA"), Var(LocalVar(0)), Var(LocalVar(2)))
+		rb.Label(done)
 		rb.RFalse()
 	})
 
 	// rt_scoped_has_value(roomID, objNameID, varNameID) -> 1/0
 	c.addRt("rt_scoped_has_value", 5, func(rb *RoutineBuilder) {
-		chkOvf := rb.NewLabel("shvovf")
 		miss := rb.NewLabel("shvm")
 		rb.CallS(SymPacked("rt_lookup_persist"), LocalVar(3), Var(LocalVar(0)), Var(LocalVar(1)), Var(LocalVar(2)))
-		rb.Je(Var(LocalVar(3)), Imm(-1), true, chkOvf)
-		rb.LoadB(SymAddr("PERSIST_TYPE"), Var(LocalVar(3)), LocalVar(4))
-		rb.Je(Var(LocalVar(4)), Imm(tyUnset), true, chkOvf)
-		rb.RTrue()
-		rb.Label(chkOvf)
-		rb.CallS(SymPacked("rt_find_ovf"), LocalVar(3), Var(LocalVar(0)), Var(LocalVar(1)), Var(LocalVar(2)))
 		rb.Je(Var(LocalVar(3)), Imm(-1), true, miss)
-		rb.LoadB(SymAddr("OVF_TYPE"), Var(LocalVar(3)), LocalVar(4))
+		rb.LoadB(SymAddr("PERSIST_TYPE"), Var(LocalVar(3)), LocalVar(4))
 		rb.Je(Var(LocalVar(4)), Imm(tyUnset), true, miss)
 		rb.RTrue()
 		rb.Label(miss)
@@ -2812,19 +2741,13 @@ func (c *compiler) emitRtWordsMathAndVars() {
 
 	// rt_unset_scoped(roomID, objNameID, varNameID)
 	c.addRt("rt_unset_scoped", 5, func(rb *RoutineBuilder) {
-		chkOvf := rb.NewLabel("uscovf")
 		done := rb.NewLabel("uscdn")
 		rb.CallS(SymPacked("rt_lookup_persist"), LocalVar(3), Var(LocalVar(0)), Var(LocalVar(1)), Var(LocalVar(2)))
-		rb.Je(Var(LocalVar(3)), Imm(-1), true, chkOvf)
+		rb.Je(Var(LocalVar(3)), Imm(-1), true, done)
 		rb.LoadB(SymAddr("PERSIST_INIT_TYPE"), Var(LocalVar(3)), LocalVar(4))
 		rb.StoreB(SymAddr("PERSIST_TYPE"), Var(LocalVar(3)), Var(LocalVar(4)))
 		rb.LoadW(SymAddr("PERSIST_INIT_DATA"), Var(LocalVar(3)), LocalVar(4))
 		rb.StoreW(SymAddr("PERSIST_DATA"), Var(LocalVar(3)), Var(LocalVar(4)))
-		rb.Label(chkOvf)
-		rb.CallS(SymPacked("rt_find_ovf"), LocalVar(3), Var(LocalVar(0)), Var(LocalVar(1)), Var(LocalVar(2)))
-		rb.Je(Var(LocalVar(3)), Imm(-1), true, done)
-		rb.StoreB(SymAddr("OVF_TYPE"), Var(LocalVar(3)), Imm(tyUnset))
-		rb.StoreW(SymAddr("OVF_DATA"), Var(LocalVar(3)), Imm(0))
 		rb.Label(done)
 		rb.RFalse()
 	})
@@ -4107,7 +4030,6 @@ func (c *compiler) emitRtInventory() {
 		rb.Store(LocalVar(3), Imm(0))
 		rb.Label(nonNeg)
 		rb.StoreW(SymAddr("OBJ_AMOUNT"), Var(LocalVar(2)), Var(LocalVar(3)))
-		rb.StoreB(SymAddr("OBJ_TAKEN"), Var(LocalVar(2)), Imm(1))
 		notAdd := rb.NewLabel("nadd")
 		rb.Jg(Var(LocalVar(1)), Imm(0), false, notAdd)
 		rb.StoreW(SymAddr("OBJ_LOC"), Var(LocalVar(2)), Imm(-1))
@@ -4194,7 +4116,6 @@ func (c *compiler) emitRtInventory() {
 		rb.Jg(Var(LocalVar(5)), Imm(0), true, amtOk)
 		rb.StoreW(SymAddr("OBJ_AMOUNT"), Var(LocalVar(3)), Imm(1))
 		rb.Label(amtOk)
-		rb.StoreB(SymAddr("OBJ_TAKEN"), Var(LocalVar(3)), Imm(1))
 		rb.RTrue()
 
 		// Room (#room or #_hidden)

@@ -151,7 +151,17 @@ func getSection(file string, identifier string, word string) string {
 			continue
 		}
 		words := tokenizeInput(line)
+		matchedHeader := false
 		if len(words) > 1 && words[0] == identifier && strings.EqualFold(strings.TrimSuffix(words[1], ","), strings.TrimSuffix(word, ",")) {
+			matchedHeader = true
+		} else if identifier == "@" && len(words) > 1 && words[0] == "@*" && strings.EqualFold(strings.TrimSuffix(words[1], ","), strings.TrimSuffix(word, ",")) {
+			matchedHeader = true
+		} else if identifier == "@" && len(words) > 0 && strings.HasPrefix(words[0], "@*") && len(words[0]) > 2 && strings.EqualFold(strings.TrimSuffix(words[0][2:], ","), strings.TrimSuffix(word, ",")) {
+			matchedHeader = true
+		} else if identifier == "@" && len(words) > 0 && strings.HasPrefix(words[0], "@") && !strings.HasPrefix(words[0], "@*") && len(words[0]) > 1 && strings.EqualFold(strings.TrimSuffix(words[0][1:], ","), strings.TrimSuffix(word, ",")) {
+			matchedHeader = true
+		}
+		if matchedHeader {
 			indent = leadingWhitespaceCount(line)
 			break
 		}
@@ -236,8 +246,15 @@ func (e *Engine) loadObjects() {
 			trimmed := strings.TrimSpace(line)
 			if strings.HasPrefix(trimmed, "@") {
 				tokens := tokenizeInput(line)
-				if len(tokens) > 1 && tokens[0] == "@" {
-					objName := strings.TrimSuffix(tokens[1], ",")
+				var objName string
+				if len(tokens) > 1 && (tokens[0] == "@" || tokens[0] == "@*") {
+					objName = strings.TrimSuffix(tokens[1], ",")
+				} else if len(tokens) > 0 && strings.HasPrefix(tokens[0], "@*") && len(tokens[0]) > 2 {
+					objName = strings.TrimSuffix(tokens[0][2:], ",")
+				} else if len(tokens) > 0 && strings.HasPrefix(tokens[0], "@") && len(tokens[0]) > 1 {
+					objName = strings.TrimSuffix(tokens[0][1:], ",")
+				}
+				if objName != "" {
 					section := getSection(data, "@", objName)
 					e.mu.Lock()
 					e.objectsCache[objName] = section

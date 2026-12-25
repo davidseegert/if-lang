@@ -202,6 +202,9 @@ NEVER_AFTER`
 		if err := os.WriteFile(filepath.Join(gameDir, "config.if"), []byte("$ _start_room \"#_main\"\n"), 0644); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(gameDir, "variables.if"), []byte("$ found 0\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
 		mainIF := `Hallway.
 ! talk
     > Ask what?

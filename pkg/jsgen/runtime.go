@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/davidseegert/if-lang/pkg/ir"
+	"github.com/davidseegert/if-lang/pkg/bytecode"
 )
 
 type jsPhraseAliasPayload struct {
@@ -120,297 +120,208 @@ type jsChoiceData struct {
 	Options []jsChoiceOptData `json:"options"`
 }
 
-func (c *compiler) renderJS(gameDir string) string {
-	startRoomName := ir.NormalizeNFC(strings.TrimPrefix(c.proj.Config["_start_room"], "#"))
-	if startRoomName == "" {
-		startRoomName = "_main"
-	}
-	startRoomID := c.roomIDMap[startRoomName]
-	if startRoomID == 0 && len(c.rooms) > 0 {
-		startRoomID = 1
-	}
-
-	promptStr := "> "
-	if p, ok := c.proj.Config["_prompt"]; ok {
-		promptStr = p
-	}
-	_, hasEmpty := c.proj.Config["_message_empty_input"]
-	describeRoomObjects := true
-	if val, ok := c.proj.Config["_describe_room_objects"]; ok {
-		describeRoomObjects = strings.EqualFold(strings.TrimSpace(val), "true") || strings.TrimSpace(val) == "1"
-	}
-	describeDroppedObjects := false
-	if val, ok := c.proj.Config["_describe_dropped_objects"]; ok {
-		describeDroppedObjects = strings.EqualFold(strings.TrimSpace(val), "true") || strings.TrimSpace(val) == "1"
-	}
-
-	roomWordID := c.internWord("room")
-	if len(c.wordCanon) < len(c.words) {
-		newCanon := make([]int, len(c.words))
-		copy(newCanon, c.wordCanon)
-		for id := 1; id < len(c.words); id++ {
-			if newCanon[id] == 0 {
-				if canon, ok := c.proj.Aliases[c.words[id]]; ok {
-					newCanon[id] = c.wordMap[canon]
-				} else {
-					newCanon[id] = id
-				}
-			}
-		}
-		c.wordCanon = newCanon
-	}
-	roomCanonID := c.wordCanon[roomWordID]
-
-	pRoom := make([]int, len(c.persistSpecs))
-	pObj := make([]int, len(c.persistSpecs))
-	pName := make([]int, len(c.persistSpecs))
-	for i, sp := range c.persistSpecs {
-		pRoom[i] = sp.roomID
-		pObj[i] = sp.objNameID
-		pName[i] = sp.varNameID
+func renderJS(prog *bytecode.Program) string {
+	pRoom := make([]int, len(prog.PersistSpecs))
+	pObj := make([]int, len(prog.PersistSpecs))
+	pName := make([]int, len(prog.PersistSpecs))
+	for i, sp := range prog.PersistSpecs {
+		pRoom[i] = sp.RoomID
+		pObj[i] = sp.ObjNameID
+		pName[i] = sp.VarNameID
 	}
 
 	var pInit []jsLitPayload
-	for i, lv := range c.persistInit {
-		if lv.ty != tyUnset {
+	for i, lv := range prog.PersistInit {
+		if lv.Ty != bytecode.TyUnset {
 			pInit = append(pInit, jsLitPayload{
 				S:  i,
-				Ty: lv.ty,
-				N:  lv.num,
-				I:  lv.id,
-				V:  lv.str,
+				Ty: lv.Ty,
+				N:  lv.Num,
+				I:  lv.ID,
+				V:  lv.Str,
 			})
 		}
 	}
 
-	osRoom := make([]int, len(c.objStates))
-	osName := make([]int, len(c.objStates))
-	osDisp := make([]string, len(c.objStates))
-	osLabel := make([]string, len(c.objStates))
-	osInit := make([]int, len(c.objStates))
-	for i, os := range c.objStates {
-		osRoom[i] = os.roomID
-		osName[i] = os.objNameID
-		osDisp[i] = os.display
-		osLabel[i] = os.label
-		osInit[i] = os.initLoc
+	osRoom := make([]int, len(prog.ObjStates))
+	osName := make([]int, len(prog.ObjStates))
+	osDisp := make([]string, len(prog.ObjStates))
+	osLabel := make([]string, len(prog.ObjStates))
+	osInit := make([]int, len(prog.ObjStates))
+	for i, os := range prog.ObjStates {
+		osRoom[i] = os.RoomID
+		osName[i] = os.ObjNameID
+		osDisp[i] = os.Display
+		osLabel[i] = os.Label
+		osInit[i] = os.InitLoc
 	}
-	osSort := make([]int, len(c.objStateSort))
-	copy(osSort, c.objStateSort)
+	osSort := make([]int, len(prog.ObjStateSort))
+	copy(osSort, prog.ObjStateSort)
 
-	pats := make([][]int, len(c.patterns))
-	for i, p := range c.patterns {
-		pats[i] = []int{p.kind, p.val}
-	}
-
-	cmds := make([][]int, len(c.cmds))
-	for i, cm := range c.cmds {
-		cmds[i] = []int{cm.patStart, cm.patLen, cm.guardFn, cm.bodyFn, cm.roomID, cm.objNameID}
+	pats := make([][]int, len(prog.Patterns))
+	for i, p := range prog.Patterns {
+		pats[i] = []int{p.Kind, p.Val}
 	}
 
-	objs := make([][]int, len(c.objs))
-	for i, o := range c.objs {
+	cmds := make([][]int, len(prog.Cmds))
+	for i, cm := range prog.Cmds {
+		cmds[i] = []int{cm.PatStart, cm.PatLen, cm.GuardFn, cm.BodyFn, cm.RoomID, cm.ObjNameID}
+	}
+
+	objs := make([][]int, len(prog.Objs))
+	for i, o := range prog.Objs {
 		objs[i] = []int{
-			o.nameID, o.nameWordID, o.stateID, o.descFn, o.guardFn, o.parentObjID,
-			o.mandStart, o.mandCount, o.optStart, o.optCount, o.cmdStart, o.cmdCount,
-			o.roomID,
+			o.NameID, o.NameWordID, o.StateID, o.DescFn, o.GuardFn, o.ParentObjID,
+			o.MandStart, o.MandCount, o.OptStart, o.OptCount, o.CmdStart, o.CmdCount,
+			o.RoomID,
 		}
 	}
 
-	objVarRefs := make([][]int, len(c.objVarRefs))
-	for i, r := range c.objVarRefs {
-		objVarRefs[i] = []int{r.objNameID, r.varNameID}
+	objVarRefs := make([][]int, len(prog.ObjVarRefs))
+	for i, r := range prog.ObjVarRefs {
+		objVarRefs[i] = []int{r.ObjNameID, r.VarNameID}
 	}
 
-	rooms := make([]jsRoomPayload, len(c.rooms)+1)
+	rooms := make([]jsRoomPayload, len(prog.Rooms)+1)
 	rooms[0] = jsRoomPayload{EnterFn: -1, ExitFn: -1, DescFn: -1}
-	for i, rm := range c.rooms {
+	for i, rm := range prog.Rooms {
 		var seeds []jsTempSeedPayload
-		for _, st := range rm.seedTemps {
+		for _, st := range rm.SeedTemps {
 			seeds = append(seeds, jsTempSeedPayload{
-				S:  st.slot,
-				Ty: st.val.ty,
-				N:  st.val.num,
-				I:  st.val.id,
-				V:  st.val.str,
+				S:  st.Slot,
+				Ty: st.Val.Ty,
+				N:  st.Val.Num,
+				I:  st.Val.ID,
+				V:  st.Val.Str,
 			})
 		}
 		rooms[i+1] = jsRoomPayload{
-			Name:      rm.name,
-			NameRef:   "#" + rm.name,
-			Label:     rm.label,
-			EnterFn:   rm.enterFn,
-			ExitFn:    rm.exitFn,
-			DescFn:    rm.descFn,
+			Name:      rm.Name,
+			NameRef:   "#" + rm.Name,
+			Label:     rm.Label,
+			EnterFn:   rm.EnterFn,
+			ExitFn:    rm.ExitFn,
+			DescFn:    rm.DescFn,
 			SeedTemps: seeds,
-			ObjStart:  rm.objStart,
-			ObjCount:  rm.objCount,
-			CmdStart:  rm.cmdStart,
-			CmdCount:  rm.cmdCount,
+			ObjStart:  rm.ObjStart,
+			ObjCount:  rm.ObjCount,
+			CmdStart:  rm.CmdStart,
+			CmdCount:  rm.CmdCount,
 		}
 	}
 
-	choices := make([]jsChoiceData, len(c.choices))
-	for i, ch := range c.choices {
-		opts := make([]jsChoiceOptData, len(ch.options))
-		for j, o := range ch.options {
+	choices := make([]jsChoiceData, len(prog.Choices))
+	for i, ch := range prog.Choices {
+		opts := make([]jsChoiceOptData, len(ch.Options))
+		for j, o := range ch.Options {
 			opts[j] = jsChoiceOptData{
-				Header:  o.header,
-				Key:     o.key,
-				Value:   o.value,
-				AutoNum: o.autoNum,
-				Full:    o.full,
-				Desc:    o.desc,
-				CondFn:  o.condFn,
-				BodyFn:  o.bodyFn,
+				Header:  o.Header,
+				Key:     o.Key,
+				Value:   o.Value,
+				AutoNum: o.AutoNum,
+				Full:    o.Full,
+				Desc:    o.Desc,
+				CondFn:  o.CondFn,
+				BodyFn:  o.BodyFn,
 			}
 		}
 		choices[i] = jsChoiceData{
-			Prompt:  ch.prompt,
+			Prompt:  ch.Prompt,
 			Options: opts,
 		}
 	}
 
-	wordIgnore := make([]int, len(c.words))
-	for id, w := range c.words {
-		if c.proj.IgnoreSet[w] {
-			wordIgnore[id] = 1
-		}
+	phraseAliases := make([]jsPhraseAliasPayload, len(prog.PhraseAliases))
+	for i, pa := range prog.PhraseAliases {
+		phraseAliases[i] = jsPhraseAliasPayload{Pattern: pa.Pattern, Canonical: pa.Canonical}
 	}
-	objCmdCanons := make(map[int]bool)
-	for _, w := range c.proj.ObjectCommandWords {
-		if wid := c.wordMap[w]; wid != 0 {
-			cw := c.wordCanon[wid]
-			if cw == 0 {
-				cw = wid
-			}
-			objCmdCanons[cw] = true
+	splitAliases := make([]jsSplitAliasPayload, len(prog.SplitAliases))
+	for i, sa := range prog.SplitAliases {
+		splitAliases[i] = jsSplitAliasPayload{
+			First:     sa.First,
+			Last:      sa.Last,
+			Canonical: sa.Canonical,
 		}
-	}
-	wordIsObjCmd := make([]int, len(c.words))
-	for id := range c.words {
-		if id == 0 {
-			continue
-		}
-		cw := c.wordCanon[id]
-		if cw == 0 {
-			cw = id
-		}
-		if objCmdCanons[cw] {
-			wordIsObjCmd[id] = 1
-		}
-	}
-	phraseAliases := make([]jsPhraseAliasPayload, 0, len(c.proj.PhraseAliases))
-	for _, pa := range c.proj.PhraseAliases {
-		pat := make([]int, len(pa.Pattern))
-		for i, w := range pa.Pattern {
-			pat[i] = c.wordMap[w]
-		}
-		canon := make([]int, len(pa.Canonical))
-		for i, w := range pa.Canonical {
-			canon[i] = c.wordMap[w]
-		}
-		phraseAliases = append(phraseAliases, jsPhraseAliasPayload{Pattern: pat, Canonical: canon})
-	}
-	splitAliases := make([]jsSplitAliasPayload, 0, len(c.proj.SplitAliases))
-	for _, sa := range c.proj.SplitAliases {
-		canon := make([]int, len(sa.Canonical))
-		for i, w := range sa.Canonical {
-			canon[i] = c.wordMap[w]
-		}
-		splitAliases = append(splitAliases, jsSplitAliasPayload{
-			First:     c.wordMap[sa.First],
-			Last:      c.wordMap[sa.Last],
-			Canonical: canon,
-		})
 	}
 
-	wordParams := [][]int{}
-	wordDispatches := make([][]int, len(c.wordReg.Dispatches)+1)
-	wordDispatches[0] = []int{0, 0, 0, 0, 0, 0, 0, 0, 0}
-	for i, d := range c.wordReg.Dispatches {
-		fnIdx := c.wordBodyFns[d.BodyID-1]
-		rid := 0
-		if d.RoomName != "" {
-			rid = c.roomIDMap[d.RoomName]
-		}
-		oid := 0
-		if d.ObjName != "" {
-			oid = c.internObjName(d.ObjName)
-		}
+	wordParams := make([][]int, len(prog.WordParams))
+	for i, p := range prog.WordParams {
+		wordParams[i] = []int{p.TempSlot, p.Type}
+	}
+	wordDispatches := make([][]int, len(prog.WordDispatches))
+	for i, d := range prog.WordDispatches {
 		sw := 0
 		if d.SwitchCtx {
 			sw = 1
 		}
-		wb := c.wordReg.Bodies[d.BodyID-1]
-		pstart := len(wordParams)
-		pcount := len(wb.Params)
-		variadicFlag := 0
-		if wb.Variadic {
-			variadicFlag = 1
+		v := 0
+		if d.Variadic {
+			v = 1
 		}
-		for _, p := range wb.Params {
-			wordParams = append(wordParams, []int{c.internTempSlot(p.VarName), int(p.Type)})
-		}
-		wordDispatches[i+1] = []int{fnIdx, int(d.ScopeKind), rid, oid, d.NameID, sw, pstart, pcount, variadicFlag}
+		wordDispatches[i] = []int{d.FnIdx, d.ScopeKind, d.RoomID, d.ObjNameID, d.NameID, sw, d.ParamStart, d.ParamCount, v}
 	}
 
-	implicitParentID := -1
-	if id, ok := c.globalObjMap[ir.ImplicitObjectParent]; ok {
-		implicitParentID = id
+	funcs := make([][][]any, len(prog.Funcs))
+	for i, fn := range prog.Funcs {
+		out := make([][]any, len(fn))
+		for j, in := range fn {
+			out[j] = in.ToJSArray()
+		}
+		funcs[i] = out
 	}
+
 	payload := jsDataPayload{
-		ID:                     computeGameID(gameDir, c.proj),
-		Language:               c.proj.Language,
-		StartRoomID:            startRoomID,
-		RoomCanonID:            roomCanonID,
-		ImplicitParentID:       implicitParentID,
-		HasEmptyCfg:            hasEmpty,
-		HasIgnore:              c.proj.HasIgnore,
-		DescribeRoomObjects:    describeRoomObjects,
-		DescribeDroppedObjects: describeDroppedObjects,
+		ID:                     prog.ID,
+		Language:               prog.Language,
+		StartRoomID:            prog.StartRoomID,
+		RoomCanonID:            prog.RoomCanonID,
+		ImplicitParentID:       prog.ImplicitParentID,
+		HasEmptyCfg:            prog.HasEmptyCfg,
+		HasIgnore:              prog.HasIgnore,
+		DescribeRoomObjects:    prog.DescribeRoomObjects,
+		DescribeDroppedObjects: prog.DescribeDroppedObjects,
 		Cfg: jsCfgPayload{
-			Prompt: promptStr,
+			Prompt: prog.Prompt,
 		},
-		MsgFns:         c.msgFns,
-		TempSlotCmd:    c.tempMap["_command"],
-		TempSlotObj:    c.tempMap["_object"],
-		TempSlotObjs:   c.tempMap["_objects"],
-		PersistCount:   len(c.persistSpecs),
+		MsgFns:         prog.MsgFns,
+		TempSlotCmd:    prog.TempSlotCmd,
+		TempSlotObj:    prog.TempSlotObj,
+		TempSlotObjs:   prog.TempSlotObjs,
+		PersistCount:   len(prog.PersistSpecs),
 		PersistRoom:    pRoom,
 		PersistObj:     pObj,
 		PersistName:    pName,
 		PersistInit:    pInit,
 		ObjVarRefs:     objVarRefs,
-		TempCount:      len(c.tempList),
-		VarNameCount:   len(c.varNames),
-		Words:          c.words,
-		WordCanon:      c.wordCanon,
-		WordIgnore:     wordIgnore,
-		WordIsObjCmd:   wordIsObjCmd,
+		TempCount:      len(prog.TempList),
+		VarNameCount:   len(prog.VarNames),
+		Words:          prog.Words,
+		WordCanon:      prog.WordCanon,
+		WordIgnore:     prog.WordIgnore,
+		WordIsObjCmd:   prog.WordIsObjCmd,
 		PhraseAliases:  phraseAliases,
 		SplitAliases:   splitAliases,
-		WordIDList:     c.wordIDList,
+		WordIDList:     prog.WordIDList,
 		ObjStateRoom:   osRoom,
 		ObjStateName:   osName,
 		ObjStateDisp:   osDisp,
 		ObjStateLabel:  osLabel,
 		ObjStateInit:   osInit,
 		ObjStateSort:   osSort,
-		VarOpenID:      c.varOpenID,
-		VarSysOpenID:   c.varSysOpenID,
-		RoomObjList:    c.roomObjIndices,
+		VarOpenID:      prog.VarOpenID,
+		VarSysOpenID:   prog.VarSysOpenID,
+		RoomObjList:    prog.RoomObjList,
 		Patterns:       pats,
 		Cmds:           cmds,
-		GlobalCmdStart: c.globalCmdStart,
-		GlobalCmdCount: c.globalCmdCount,
+		GlobalCmdStart: prog.GlobalCmdStart,
+		GlobalCmdCount: prog.GlobalCmdCount,
 		Objs:           objs,
 		Rooms:          rooms,
 		Choices:        choices,
-		Callbacks:      c.callbackFns,
+		Callbacks:      prog.Callbacks,
 		WordParams:     wordParams,
 		WordDispatches: wordDispatches,
-		Funcs:          c.funcs,
+		Funcs:          funcs,
 	}
 
 	jsonBytes, err := json.Marshal(payload)
@@ -458,18 +369,20 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
     var SYS_ROOM = 1;
     var SYS_AMOUNT = 2;
     var SYS_LOCATION = 3;
-    var SYS_TAKEN = 4;
-    var SYS_INPUT = 5;
-    var SYS_OBJECT = 6;
-    var SYS_FOCUS = 7;
-    var SYS_NAME = 8;
-    var SYS_ROOM_NAME = 9;
-    var SYS_OBJECT_NAME = 10;
-    var SYS_GO = 11;
-    var SYS_JS = 12;
-    var SYS_C = 13;
-    var SYS_Z = 14;
-    var SYS_GLULX = 15;
+    var SYS_INPUT = 4;
+    var SYS_OBJECT = 5;
+    var SYS_FOCUS = 6;
+    var SYS_NAME = 7;
+    var SYS_ROOM_NAME = 8;
+    var SYS_OBJECT_NAME = 9;
+    var SYS_GO = 10;
+    var SYS_JS = 11;
+    var SYS_C = 12;
+    var SYS_Z = 13;
+    var SYS_GLULX = 14;
+    var SYS_PLAYER = 15;
+    var SYS_PLAYER_NAME = 16;
+    var SYS_PHP = 17;
     var SYS_DYN_STATE = 0xFFFF;
     var LOC_HIDDEN = -2;
 
@@ -648,9 +561,6 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
 
         var objAmount = [];
         var objLoc = [];
-        var objTaken = [];
-        var ovfVars = [];
-        var ovfMap = {};
 
         var callStack = [];
         var waitState = null;
@@ -721,8 +631,6 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
             resetReq = false;
             flowSig = 0;
             loopStack = [];
-            ovfVars = [];
-            ovfMap = {};
             inLine = false;
             lineBuf = '';
             inStatus = false;
@@ -758,11 +666,9 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
             var nos = DATA.objStateRoom.length;
             objAmount = new Array(nos);
             objLoc = new Array(nos);
-            objTaken = new Array(nos);
             for (j = 0; j < nos; j++) {
                 objAmount[j] = 0;
                 objLoc[j] = DATA.objStateInit ? (DATA.objStateInit[j] || 0) : 0;
-                objTaken[j] = 0;
             }
         }
 
@@ -820,19 +726,10 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
             return Object.prototype.hasOwnProperty.call(persistScopeMap, k) ? persistScopeMap[k] : -1;
         }
 
-        function findOvf(roomId, objNameId, varNameId) {
-            var k = roomId + ':' + objNameId + ':' + varNameId;
-            return Object.prototype.hasOwnProperty.call(ovfMap, k) ? ovfMap[k] : -1;
-        }
-
         function readScoped(roomId, objNameId, varNameId) {
             var slot = lookupPersist(roomId, objNameId, varNameId);
             if (slot >= 0 && persistVars[slot].ty !== TY_UNSET) {
                 return persistVars[slot];
-            }
-            slot = findOvf(roomId, objNameId, varNameId);
-            if (slot >= 0 && ovfVars[slot].val.ty !== TY_UNSET) {
-                return ovfVars[slot].val;
             }
             return null;
         }
@@ -1325,8 +1222,11 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
                 if (kind === SYS_JS) {
                     return makeVal(TY_BOOL, 0, 1, '');
                 }
-                if (kind === SYS_GO || kind === SYS_C || kind === SYS_Z || kind === SYS_GLULX) {
+                if (kind === SYS_GO || kind === SYS_C || kind === SYS_Z || kind === SYS_GLULX || kind === SYS_PHP) {
                     return makeVal(TY_BOOL, 0, 0, '');
+                }
+                if (kind === SYS_PLAYER || kind === SYS_PLAYER_NAME) {
+                    return makeVal(TY_STR, 0, 0, '');
                 }
                 if (kind === SYS_ROOM) {
                     return makeVal(TY_ROOM, 0, curRoom, DATA.rooms[curRoom] ? DATA.rooms[curRoom].nameRef : '');
@@ -1361,7 +1261,7 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
                     var osid = ctxObjStateId();
                     return makeVal(TY_STR, 0, 0, (osid >= 0 && DATA.objStateLabel) ? DATA.objStateLabel[osid] : '');
                 }
-                if (kind === SYS_AMOUNT || kind === SYS_LOCATION || kind === SYS_TAKEN) {
+                if (kind === SYS_AMOUNT || kind === SYS_LOCATION) {
                     if (sid === SYS_DYN_STATE) {
                         sid = ctxObjStateId();
                         if (sid < 0 || sid >= objLoc.length) {
@@ -1374,9 +1274,6 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
                 }
                 if (kind === SYS_LOCATION) {
                     return parentCodeToVal(effectiveParent(sid));
-                }
-                if (kind === SYS_TAKEN) {
-                    return makeVal(TY_BOOL, 0, objTaken[sid] ? 1 : 0, '');
                 }
                 if (kind === SYS_INPUT) {
                     return makeVal(TY_STR, 0, 0, lastInput);
@@ -1483,51 +1380,45 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
                 persistVars[slot] = val;
                 return true;
             }
-            slot = findOvf(roomId, objNameId, varNameId);
-            if (slot >= 0 && ovfVars[slot].val.ty !== TY_UNSET) {
-                ovfVars[slot].val = val;
-                return true;
-            }
             return false;
-        }
-
-        function writeScoped(roomId, objNameId, varNameId, val) {
-            var slot = lookupPersist(roomId, objNameId, varNameId);
-            if (slot >= 0) {
-                persistVars[slot] = val;
-                return;
-            }
-            slot = findOvf(roomId, objNameId, varNameId);
-            if (slot >= 0) {
-                ovfVars[slot].val = val;
-                return;
-            }
-            var k = roomId + ':' + objNameId + ':' + varNameId;
-            ovfMap[k] = ovfVars.length;
-            ovfVars.push({ r: roomId, o: objNameId, n: varNameId, val: val });
         }
 
         function writeObjVar(refId, val) {
             if (!DATA.objVarRefs || refId < 0 || refId >= DATA.objVarRefs.length) {
+                emitRaw('ERROR: Variable does not exist.\n');
                 return;
             }
             var spec = DATA.objVarRefs[refId];
+            var slot;
             if (ctxRoom !== 0 && findObjByScope(ctxRoom, spec[0]) >= 0) {
-                writeScoped(ctxRoom, spec[0], spec[1], val);
+                slot = lookupPersist(ctxRoom, spec[0], spec[1]);
+                if (slot >= 0) {
+                    persistVars[slot] = val;
+                    return;
+                }
+                emitRaw('ERROR: Variable does not exist.\n');
                 return;
             }
-            writeScoped(0, spec[0], spec[1], val);
+            slot = lookupPersist(0, spec[0], spec[1]);
+            if (slot >= 0) {
+                persistVars[slot] = val;
+                return;
+            }
+            emitRaw('ERROR: Variable does not exist.\n');
         }
 
         function writeDynVar(varNameId, val) {
-            var targetObj = ctxRoom ? ctxObj : 0;
+            var slot;
             if (ctxObj !== 0 && ctxRoom !== 0) {
                 if (updateExistingScoped(ctxRoom, ctxObj, varNameId, val)) {
                     return;
                 }
                 if (hasInheritedVar(ctxRoom, ctxObj, varNameId)) {
-                    writeScoped(ctxRoom, ctxObj, varNameId, val);
-                    return;
+                    slot = lookupPersist(ctxRoom, ctxObj, varNameId);
+                    if (slot >= 0) {
+                        persistVars[slot] = val;
+                        return;
+                    }
                 }
             }
             if (ctxRoom !== 0 && updateExistingScoped(ctxRoom, 0, varNameId, val)) {
@@ -1538,14 +1429,17 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
                     return;
                 }
                 if (hasInheritedVar(0, ctxObj, varNameId)) {
-                    writeScoped(0, ctxObj, varNameId, val);
-                    return;
+                    slot = lookupPersist(0, ctxObj, varNameId);
+                    if (slot >= 0) {
+                        persistVars[slot] = val;
+                        return;
+                    }
                 }
             }
             if (updateExistingScoped(0, 0, varNameId, val)) {
                 return;
             }
-            writeScoped(ctxRoom, targetObj, varNameId, val);
+            emitRaw('ERROR: Variable does not exist.\n');
         }
 
         function persistInitVal(slot) {
@@ -1565,10 +1459,6 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
             if (slot >= 0 && persistVars[slot].ty !== TY_UNSET) {
                 return true;
             }
-            slot = findOvf(roomId, objNameId, varNameId);
-            if (slot >= 0 && ovfVars[slot].val.ty !== TY_UNSET) {
-                return true;
-            }
             return false;
         }
 
@@ -1576,10 +1466,6 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
             var slot = lookupPersist(roomId, objNameId, varNameId);
             if (slot >= 0) {
                 persistVars[slot] = persistInitVal(slot);
-            }
-            slot = findOvf(roomId, objNameId, varNameId);
-            if (slot >= 0) {
-                ovfVars[slot].val = makeVal(TY_UNSET, 0, 0, '');
             }
         }
 
@@ -1665,7 +1551,6 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
                 amt = 0;
             }
             objAmount[sid] = amt;
-            objTaken[sid] = 1;
             if (delta > 0) {
                 objLoc[sid] = -1;
             }
@@ -1709,14 +1594,9 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
                 var pv = persistVars[j];
                 pOut[j] = [pv.ty, pv.num, pv.id, pv.str];
             }
-            var oOut = new Array(ovfVars.length);
-            for (j = 0; j < ovfVars.length; j++) {
-                var ov = ovfVars[j];
-                oOut[j] = [ov.r, ov.o, ov.n, ov.val.ty, ov.val.num, ov.val.id, ov.val.str];
-            }
             var sOut = new Array(objAmount.length);
             for (j = 0; j < objAmount.length; j++) {
-                sOut[j] = [objAmount[j], objLoc[j], objTaken[j]];
+                sOut[j] = [objAmount[j], objLoc[j]];
             }
             return JSON.stringify({
                 v: 1,
@@ -1724,7 +1604,6 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
                 room: curRoom,
                 focus: focusObj,
                 p: pOut,
-                o: oOut,
                 s: sOut
             });
         }
@@ -1755,26 +1634,12 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
                     persistVars[j] = makeVal(pe[0], pe[1], pe[2], pe[3]);
                 }
             }
-            if (parsed.o && parsed.o.length) {
-                for (j = 0; j < parsed.o.length; j++) {
-                    var oe = parsed.o[j];
-                    var k = oe[0] + ':' + oe[1] + ':' + oe[2];
-                    ovfMap[k] = ovfVars.length;
-                    ovfVars.push({
-                        r: oe[0],
-                        o: oe[1],
-                        n: oe[2],
-                        val: makeVal(oe[3], oe[4], oe[5], oe[6])
-                    });
-                }
-            }
             if (parsed.s && parsed.s.length) {
                 var ns = Math.min(parsed.s.length, objAmount.length);
                 for (j = 0; j < ns; j++) {
                     var se = parsed.s[j];
                     objAmount[j] = se[0];
                     objLoc[j] = se[1];
-                    objTaken[j] = se[2];
                 }
             }
             return true;
@@ -2144,8 +2009,12 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
                 case 'set':
                     key = popRaw();
                     val = popResolved();
-                    if (key.ty === TY_VARREF && key.id >= 0 && key.id < persistVars.length) {
-                        persistVars[key.id] = val;
+                    if (key.ty === TY_VARREF) {
+                        if (key.id >= 0 && key.id < persistVars.length) {
+                            persistVars[key.id] = val;
+                        } else {
+                            emitRaw('ERROR: Variable does not exist.\n');
+                        }
                     } else if (key.ty === TY_TEMP_VARREF && key.id >= 0 && key.id < tempVars.length) {
                         tempVars[key.id] = val;
                     } else if (key.ty === TY_DYN_VARREF) {
@@ -2163,8 +2032,10 @@ const jsRuntimeTemplate = `/* Generated by if-js (if-lang ES5 JavaScript compile
                     break;
                 case 'unset':
                     key = popRaw();
-                    if (key.ty === TY_VARREF && key.id >= 0 && key.id < persistVars.length) {
-                        persistVars[key.id] = persistInitVal(key.id);
+                    if (key.ty === TY_VARREF) {
+                        if (key.id >= 0 && key.id < persistVars.length) {
+                            persistVars[key.id] = persistInitVal(key.id);
+                        }
                     } else if (key.ty === TY_TEMP_VARREF && key.id >= 0 && key.id < tempVars.length) {
                         tempVars[key.id] = makeVal(TY_UNSET, 0, 0, '');
                     } else if (key.ty === TY_DYN_VARREF) {

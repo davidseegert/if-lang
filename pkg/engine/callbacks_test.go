@@ -28,6 +28,11 @@ func TestOnLoadCallback_InitNewGame(t *testing.T) {
 		t.Fatalf("Failed to write main room: %v", err)
 	}
 
+	// Declare global variable for callback
+	if err := os.WriteFile(filepath.Join(tmpDir, "data", "variables.if"), []byte("$ on_load_triggered 0\n"), 0644); err != nil {
+		t.Fatalf("Failed to write variables.if: %v", err)
+	}
+
 	// Create _load callback
 	callbackPath := filepath.Join(tmpDir, "data", "words", "_load.if")
 	callbackContent := "^ _load\n\t: set $on_load_triggered 1\n"
@@ -48,12 +53,9 @@ func TestOnLoadCallback_InitNewGame(t *testing.T) {
 	eng.initNewGame()
 
 	// Verify global variable set by callback
-	// Note: initNewGame enforces #_main context for onLoad via SetScriptContext(startRoom) afterwards?
-	// My fix CLEARS context for onLoad. So variable should be GLOBAL (unqualified).
-	// Test checks unqualified "$on_load_triggered".
-	val, ok := eng.readKeyValue(eng.getCurrentFilePath(), "$on_load_triggered")
+	val, ok := eng.readKeyValue(eng.getCurrentFilePath(), "$$on_load_triggered")
 	if !ok || val != "1" {
-		t.Errorf("Expected $on_load_triggered to be '1', got '%s' (ok=%v)", val, ok)
+		t.Errorf("Expected $$on_load_triggered to be '1', got '%s' (ok=%v)", val, ok)
 	}
 }
 
@@ -72,6 +74,11 @@ func TestOnLoadCallback_LoadGame(t *testing.T) {
 	}
 	if err := os.MkdirAll(filepath.Join(gameDir, "words"), 0755); err != nil {
 		t.Fatalf("Failed to create words dir: %v", err)
+	}
+
+	// Declare global variable for callback
+	if err := os.WriteFile(filepath.Join(gameDir, "variables.if"), []byte("$ on_load_triggered_load 0\n"), 0644); err != nil {
+		t.Fatalf("Failed to write variables.if: %v", err)
 	}
 
 	// Create _load callback
@@ -114,8 +121,8 @@ func TestOnLoadCallback_LoadGame(t *testing.T) {
 	eng.loadGame("testsave")
 
 	// Verify global variable set by callback
-	val, ok := eng.readKeyValue(eng.getCurrentFilePath(), "$on_load_triggered_load")
+	val, ok := eng.readKeyValue(eng.getCurrentFilePath(), "$$on_load_triggered_load")
 	if !ok || val != "1" {
-		t.Errorf("Expected $on_load_triggered_load to be '1', got '%s' (ok=%v)", val, ok)
+		t.Errorf("Expected $$on_load_triggered_load to be '1', got '%s' (ok=%v)", val, ok)
 	}
 }

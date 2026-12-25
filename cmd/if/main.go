@@ -15,6 +15,7 @@ import (
 	"github.com/davidseegert/if-lang/pkg/lsp"
 	"github.com/davidseegert/if-lang/pkg/mudclient"
 	"github.com/davidseegert/if-lang/pkg/mudserver"
+	"github.com/davidseegert/if-lang/pkg/phpgen"
 	"github.com/davidseegert/if-lang/pkg/scaffold"
 	"github.com/davidseegert/if-lang/pkg/server"
 	"github.com/davidseegert/if-lang/pkg/version"
@@ -38,6 +39,7 @@ func printUsage() {
 	fmt.Println("  if --glulx [options]         Compile .if project to Glulx 3.1.2 (.ulx)")
 	fmt.Println("  if --c [options]             Transpile .if project to portable ANSI C89 (.c)")
 	fmt.Println("  if --js [options]            Compile .if project to ES5 JavaScript (.js / HTML)")
+	fmt.Println("  if --php [options]           Compile .if project to PHP web backend (.php / HTML, solo or --mud)")
 	fmt.Println()
 	fmt.Println("General Options:")
 	fmt.Println("  --session, -session <name>   Stateless turn-by-turn session (save/<game>/<name>.if; exits after each turn)")
@@ -68,6 +70,7 @@ func isModeFlag(arg string) bool {
 		arg == "--glulx" || arg == "-glulx" ||
 		arg == "--c" || arg == "-c" ||
 		arg == "--js" || arg == "-js" ||
+		arg == "--php" || arg == "-php" ||
 		arg == "--new" || arg == "-new" ||
 		strings.HasPrefix(arg, "--new=") || strings.HasPrefix(arg, "-new=")
 }
@@ -150,6 +153,8 @@ func main() {
 			mode = "c"
 		case arg == "--js" || arg == "-js":
 			mode = "js"
+		case arg == "--php" || arg == "-php":
+			mode = "php"
 		default:
 			remainingArgs = append(remainingArgs, arg)
 		}
@@ -188,6 +193,10 @@ func main() {
 		}
 	case "js":
 		if code := jsgen.RunCLI(remainingArgs); code != 0 {
+			os.Exit(code)
+		}
+	case "php":
+		if code := phpgen.RunCLI(remainingArgs); code != 0 {
 			os.Exit(code)
 		}
 	default:

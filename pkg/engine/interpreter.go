@@ -315,12 +315,13 @@ func (e *Engine) interpret(data string) {
 				if e.flowSignal == flowYield {
 					relFile, curLine, endLine, baseOffset := e.resolveSourceSpan(lines, startLine, i+linesToSkip)
 					var extra []resumeRange
-					var outerLoop *waitLoopState
+					var outerLoops []waitLoopState
 					if len(loopStack) > 0 {
-						outerLoop = e.buildWaitLoopState(lines, relFile, baseOffset, loopStack[len(loopStack)-1], endLine)
+						outerLoops = e.buildWaitLoops(lines, relFile, baseOffset, loopStack, endLine)
 						afterEnd := endLine
-						if outerLoop.End < afterEnd {
-							afterEnd = outerLoop.End
+						inner := outerLoops[len(outerLoops)-1]
+						if inner.End < afterEnd {
+							afterEnd = inner.End
 						}
 						if curLine+1 <= afterEnd {
 							extra = append(extra, resumeRange{File: relFile, Start: curLine + 1, End: afterEnd, Indent: lineIndent})
@@ -328,7 +329,7 @@ func (e *Engine) interpret(data string) {
 					} else if curLine+1 <= endLine {
 						extra = append(extra, resumeRange{File: relFile, Start: curLine + 1, End: endLine, Indent: lineIndent})
 					}
-					e.attachOuterContinuations(extra, outerLoop)
+					e.attachOuterContinuations(extra, outerLoops)
 				}
 				nextIdx, doCont, doRet := handleFlow(i, linesToSkip)
 				if doRet {
@@ -504,8 +505,14 @@ func (e *Engine) interpretLine(line string, lineIndent int, lastIfIndent int, la
 			e.printFormattedText(line)
 		}
 	case '$':
-		// Check if it is a definition ($ name value) or a print statement ($variable)
-		if tokenVal == "$" {
+		// Check if it is a definition ($ name value / $* name value) or a print statement ($variable)
+		if tokenVal == "$*" {
+			// Shared variable declaration: defaults are loaded statically by
+			// abstraction parsing and must never overwrite live state on re-render.
+			if len(tokens) < 3 {
+				e.printFormattedText(line)
+			}
+		} else if tokenVal == "$" {
 			if len(tokens) >= 3 {
 				// Definition: $ name value
 				e.handleVariableDefinition(tokens)
@@ -693,6 +700,12 @@ func (e *Engine) handleVariableDefinition(tokens []Token) {
 	// We prepend $ to ensure it's treated as a variable reference for resolution
 	resolvedKey := e.resolveVariablePath("$" + key)
 
+	// Shared variables ($* or $ inside a @* object) are static defaults read
+	// from the definition; never overwrite live world state on room/object render.
+	if e.isSharedStateKey(resolvedKey) {
+		return
+	}
+
 	// Persist changes
 	e.writeKeyValue(e.getCurrentFilePath(), resolvedKey, value)
 }
@@ -747,7 +760,7 @@ func (e *Engine) handleChoiceBlock(lines []string, startLine int, startIndex int
 		TempVars: e.snapshotTempVars(),
 	}
 	if len(loopStack) > 0 {
-		ws.Loop = e.buildWaitLoopState(lines, relFile, baseOffset, loopStack[len(loopStack)-1], waitEnd)
+		ws.Loops = e.buildWaitLoops(lines, relFile, baseOffset, loopStack, waitEnd)
 	}
 
 	e.saveWaitState(ws)

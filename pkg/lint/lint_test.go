@@ -562,3 +562,30 @@ func TestValidateQuotedStringsAfterOpenParen(t *testing.T) {
 		t.Fatalf("expected 0 diagnostics, got %+v", diags)
 	}
 }
+
+func TestSetRequiresDeclaredPersistentVar(t *testing.T) {
+	dir := t.TempDir()
+	roomsDir := filepath.Join(dir, "rooms")
+	if err := os.MkdirAll(roomsDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	src := strings.Join([]string{
+		"$ declared 0",
+		"Start.",
+		"! ok",
+		"    : set $declared 1",
+		"    : set &tmp 2",
+		"    : print &tmp",
+		"! bad",
+		"    : set $undeclared 1",
+	}, "\n")
+	mainPath := filepath.Join(roomsDir, "_main.if")
+	if err := os.WriteFile(mainPath, []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+	idx := NewIndex(dir)
+	diags := idx.ValidateDocument(mainPath, src)
+	if len(diags) != 1 || diags[0].Code != "undefined-variable" || diags[0].Severity != SeverityError {
+		t.Fatalf("expected 1 undefined-variable error for : set $undeclared, got %+v", diags)
+	}
+}

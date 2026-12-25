@@ -1,8 +1,8 @@
 {
   "mode": "contains",
   "expect_contains": [
-    "RUNTIME_BEFORE",
-    "RUNTIME_GONE",
+    "RUNTIME_NOT_CREATED",
+    "TMP_CREATED",
     "TMP_GONE",
     "STR=hi there|truetruefalsefalse|42ERROR7|",
     "SPLIT=<a><b><><c>|",

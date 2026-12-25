@@ -329,7 +329,12 @@ func scanObjectHeaderAlts(content, name string) ([][]string, bool) {
 // optional names, with underscores treated as word separators.
 func parseObjectHeaderNameTokens(tokens []Token) ([]string, string) {
 	var raw []string
-	if tokens[0].Value == "@" {
+	if tokens[0].Value == "@" || tokens[0].Value == "@*" {
+		for _, tok := range tokens[1:] {
+			raw = append(raw, tok.Value)
+		}
+	} else if strings.HasPrefix(tokens[0].Value, "@*") {
+		raw = append(raw, strings.TrimPrefix(tokens[0].Value, "@*"))
 		for _, tok := range tokens[1:] {
 			raw = append(raw, tok.Value)
 		}

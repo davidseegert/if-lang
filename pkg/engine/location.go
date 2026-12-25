@@ -19,11 +19,26 @@ import (
 const maxLocationChainDepth = 32
 
 func (e *Engine) loadLocationState() map[string]string {
-	state, err := e.readKeyValueFile(e.getCurrentFilePath())
+	personal, err := e.readKeyValueFile(e.getCurrentFilePath())
 	if err != nil {
-		return map[string]string{}
+		personal = map[string]string{}
 	}
-	return state
+	store := e.sharedStore()
+	if store == nil {
+		return personal
+	}
+	merged := make(map[string]string, len(personal))
+	for k, v := range personal {
+		if e.isSharedStateKey(k) {
+			// Ignore stale personal entries for keys now owned by the world store.
+			continue
+		}
+		merged[k] = v
+	}
+	for k, v := range store.SnapshotSharedState() {
+		merged[k] = v
+	}
+	return merged
 }
 
 // stateLookupCI looks up key in state case-insensitively (state keys are
@@ -105,6 +120,9 @@ func (e *Engine) canonicalParentValue(raw, contextBase string) string {
 	}
 	if strings.EqualFold(raw, "_inventory") {
 		return "_inventory"
+	}
+	if user, ok := parseInventoryHolder(raw); ok {
+		return inventoryHolderPrefix + user
 	}
 	if strings.EqualFold(raw, "#_hidden") {
 		return "#_hidden"
@@ -194,7 +212,7 @@ func (e *Engine) chainReaches(baseKey string, state map[string]string, implicitF
 		if targets[strings.ToLower(parent)] {
 			return true
 		}
-		if parent == "" || strings.EqualFold(parent, "#_hidden") || isRoomParentRef(parent) {
+		if parent == "" || strings.EqualFold(parent, "#_hidden") || isAnyInventoryParent(parent) || isRoomParentRef(parent) {
 			return false
 		}
 		key := strings.ToLower(parent)
@@ -228,7 +246,7 @@ func (e *Engine) objectInScope(baseKey string, state map[string]string, implicit
 // room whose object list is being scanned, which in synthetic calls may
 // differ from the engine's current room).
 func (e *Engine) objectInScopeRoom(baseKey string, state map[string]string, implicitFirst string, targetRoom string) bool {
-	targets := map[string]bool{"_inventory": true}
+	targets := e.currentPlayerInventoryTargets()
 	if cr := e.currentRoomParentValue(); cr != "" {
 		targets[strings.ToLower(cr)] = true
 	}
@@ -239,16 +257,16 @@ func (e *Engine) objectInScopeRoom(baseKey string, state map[string]string, impl
 }
 
 // objectInInventoryChain reports whether the object's chain reaches
-// _inventory at all (possession, ignoring closed containers).
+// the current player's inventory at all (possession, ignoring closed containers).
 func (e *Engine) objectInInventoryChain(baseKey string, state map[string]string) bool {
-	return e.chainReaches(baseKey, state, "#_hidden", map[string]bool{"_inventory": true}, false)
+	return e.chainReaches(baseKey, state, "#_hidden", e.currentPlayerInventoryTargets(), false)
 }
 
 // objectInInventoryScope is like objectInInventoryChain but respects
 // closed containers: contents of a closed container in the inventory
 // are carried, but not usable.
 func (e *Engine) objectInInventoryScope(baseKey string, state map[string]string) bool {
-	return e.chainReaches(baseKey, state, "#_hidden", map[string]bool{"_inventory": true}, true)
+	return e.chainReaches(baseKey, state, "#_hidden", e.currentPlayerInventoryTargets(), true)
 }
 
 // objectIsInside reports whether ancestorCanonical (canonical parent
@@ -261,7 +279,7 @@ func (e *Engine) objectIsInside(childBase string, ancestorCanonical string, stat
 		if strings.EqualFold(parent, ancestorCanonical) {
 			return true
 		}
-		if parent == "" || strings.EqualFold(parent, "#_hidden") || isRoomParentRef(parent) {
+		if parent == "" || strings.EqualFold(parent, "#_hidden") || isAnyInventoryParent(parent) || isRoomParentRef(parent) {
 			return false
 		}
 		key := strings.ToLower(parent)
@@ -432,4 +450,41 @@ func (e *Engine) objectChildBases(parentCanonical string, state map[string]strin
 		return 0
 	})
 	return children
+}
+
+// mergeSortedObjectBases combines two slices of object base keys without
+// duplicates and sorts them by display name (then canonical key).
+func mergeSortedObjectBases(e *Engine, a, b []string) []string {
+	if len(b) == 0 {
+		return a
+	}
+	seen := make(map[string]bool, len(a)+len(b))
+	out := make([]string, 0, len(a)+len(b))
+	for _, list := range [][]string{a, b} {
+		for _, base := range list {
+			k := strings.ToLower(base)
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			out = append(out, base)
+		}
+	}
+	slices.SortFunc(out, func(x, y string) int {
+		dx, dy := strings.ToLower(e.displayNameForObjectBaseKey(x)), strings.ToLower(e.displayNameForObjectBaseKey(y))
+		if dx != dy {
+			if dx < dy {
+				return -1
+			}
+			return 1
+		}
+		if strings.ToLower(x) < strings.ToLower(y) {
+			return -1
+		}
+		if strings.ToLower(x) > strings.ToLower(y) {
+			return 1
+		}
+		return 0
+	})
+	return out
 }

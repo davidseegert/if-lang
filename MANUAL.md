@@ -171,7 +171,7 @@ Wrap part of a script expression in `( ... )` to evaluate it on its own fresh st
 | :--- | :--- | :--- |
 | `set` | Sets variable (`$var` bubbles up to nearest defined scope with copy-on-write on inherited vars, `@obj$var`, `$$var`, `#r$var`, or `&temp`) to value. | `<value> <key>` → (void) |
 | `get` | Retrieves value of variable (pushes 0 if undefined). | `<key>` → `<val>` |
-| `unset` | Removes a stored variable value so authored defaults apply again; runtime-created variables cease to exist; deletes temp variables. | `<key>` → (void) |
+| `unset` | Removes a stored variable override so authored or inherited defaults apply again; deletes temp variables. | `<key>` → (void) |
 | `player_take` | Adds item to inventory / increments quantity. | `<item>` → (void) |
 | `player_drop` | Removes 1 from inventory and drops into current room. | `<item>` → (void) |
 | `player_use` | Consumes 1 item from inventory. | `<item>` → (void) |
@@ -187,6 +187,7 @@ Wrap part of a script expression in `( ... )` to evaluate it on its own fresh st
 | `object_hide` | Moves object to `#_hidden` (inaccessible everywhere). | `<@obj>` → (void) |
 | `object_show` | Restores object to its home room (or current room for global objects). | `<@obj>` → (void) |
 | `object_parent` | Pushes the object's direct parent (`@parent`, `#room`, `_inventory`, or `#_hidden`). | `<@obj>` → `<parent>` |
+| `object_holder` | In MUD mode, pushes the canonical lowercase username (`$_player`) holding a unique `@*` object, or `""` otherwise. | `<@obj>` → `<string>` |
 | `object_inside` | True if the ancestor (object or room) is anywhere in the object's parent chain. | `<@obj> <@ancestor\|#room>` → `<bool>` |
 | `object_count` | Pushes the number of direct children of an object. | `<@obj>` → `<n>` |
 | `object_children_print` | Prints an object's direct children, one per line (like `player_inventory_print`), using display names (`$ _name` or humanized fallback). | `<@obj>` → (void) |
@@ -218,8 +219,8 @@ Prompts use `> <type$var>` (persistent) or `> <type&var>` (temporary). Numeric t
 * `$_focus`: Last object explicitly referenced by the player (e.g. `@mara`). When a later command omits the object, the engine tries that object's commands as a fallback. Cleared on room changes. Read-only; stored in the active state file.
 * `$_location`: Parent pointer of an object (`_inventory`, `#room`, `#_hidden`, or another object such as `@chest` / `#hall@chest`), prefixed (`@key$_location`) or bare inside an object/template. Declare an object's starting parent with `$ _location @chest` in its definition; state written by movement words overrides the authored default. Scope follows the chain transitively, stopping at closed containers (`$open false`).
 * `$_amount`: Current inventory stack count for an item (`@coins$_amount` or bare `$_amount` inside an object/template).
-* `$_taken`: Evaluates to `"true"` if the object was ever picked up (`@key$_taken` or bare `$_taken` inside an object/template).
 * `$_mud`: Target flag: `"true"` in multiplayer MUD mode, `"false"` otherwise. Exactly one of `$_go`, `$_js`, `$_c`, `$_z`, `$_glulx`, `$_mud` is true.
+* `$_player` / `$_player_name`: Canonical lowercase username / original-cased display name of the logged-in player in MUD mode (`""` otherwise).
 * `$_go`: Target flag: `"true"` on the Go interpreter/runtime in single-player mode (CLI, Web Server, WASM, embedded); `"false"` in MUD mode and on compiled targets.
 * `$_js`: Target flag: `"true"` when compiled to ES5 JavaScript.
 * `$_c`: Target flag: `"true"` when compiled to ANSI C89.
@@ -306,9 +307,11 @@ Define optional engine-only lifecycle hooks in `data/words.if` or `data/words/*.
 ---
 
 ## 7. Multiplayer MUD Commands
-In MUD mode, players interact using chat/account commands, while scripts invoke `mud_*` Forth words (`mud_say`, `mud_emote`, `mud_whisper`, `mud_give`, `mud_online`, `mud_create_user`, `mud_login`, `mud_logout`, `mud_change_password`, `mud_change_username`, `mud_delete_user`):
+In MUD mode, players interact using chat/account commands, while scripts invoke `mud_*` Forth words (`mud_say`, `mud_emote`, `mud_broadcast`, `mud_whisper`, `mud_give`, `mud_online`, `mud_create_user`, `mud_login`, `mud_logout`, `mud_change_password`, `mud_change_username`, `mud_delete_user`):
 * `say <message>` (`mud_say`): Broadcast to everyone in current room.
 * `' <action>` (`mud_emote`): Emote action (e.g. `' waves`).
+* `mud_broadcast <message>`: Broadcast room-wide narration without a player prefix.
+* **Shared world state (`$*`, `@*`)**: Declare shared variables with `$* name value` (top-level of `variables.if`, rooms, or objects) and unique shared objects with `@* name` (referenced normally via `$` and `@`). Stored in memory on the server and persisted in plain-text shards under `save/<game>/_world/` (`variables.if`, `rooms/<room>.if`, `objects/<obj>.if`); reset via `if-mud-server -reset-world`. Command turns are serialized on the server so multi-step read-modify-write scripts are atomic. Held `@*` objects use `_inventory:<user>` (queryable via `object_holder`, optionally released on logout/timeout via `$ _shared_drop_on_logout true`). Outside MUD mode, `$*` and `@*` degrade to ordinary local `$`/`@` state.
 * `whisper <user> <message>` (or `@<user> <message>`, `mud_whisper`): Private message to player.
 * `give <user> <item> [amount]` (`mud_give`): Transfer items or currency to another player.
 * `online` (`mud_online`): List active players online.

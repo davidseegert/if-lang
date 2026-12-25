@@ -62,18 +62,17 @@ const (
 	sysRoom       = 1
 	sysAmount     = 2
 	sysLocation   = 3
-	sysTaken      = 4
-	sysInput      = 5
-	sysObject     = 6
-	sysFocus      = 7
-	sysName       = 8
-	sysRoomName   = 9
-	sysObjectName = 10
-	sysGo         = 11
-	sysJS         = 12
-	sysC          = 13
-	sysZ          = 14
-	sysGlulx      = 15
+	sysInput      = 4
+	sysObject     = 5
+	sysFocus      = 6
+	sysName       = 7
+	sysRoomName   = 8
+	sysObjectName = 9
+	sysGo         = 10
+	sysJS         = 11
+	sysC          = 12
+	sysZ          = 13
+	sysGlulx      = 14
 )
 
 const (
@@ -82,7 +81,6 @@ const (
 	stackCap     = 128
 	loopMaxDepth = 16
 	loopPoolCap  = 128
-	ovfCap       = 16
 	frameCap     = 64
 	lookMaxDepth = 16
 )
@@ -102,7 +100,6 @@ const (
 	gDynStrNext     = 10
 	gLoopDepth      = 11
 	gLoopPoolTop    = 12
-	gOvfCount       = 13
 	gScratch1       = 14
 	gScratch2       = 15
 	gScratch3       = 16
@@ -311,7 +308,6 @@ type compiler struct {
 	addrLoopPoolData int
 	addrObjAmount    int
 	addrObjLoc       int
-	addrObjTaken     int
 	addrReadTextBuf  int
 	addrReadParseBuf int
 	addrInpWordID    int
@@ -327,11 +323,6 @@ type compiler struct {
 	addrStyleState   int
 	addrStyleDepth   int
 	addrStyleStacks  int
-	addrOvfRoom      int
-	addrOvfObj       int
-	addrOvfName      int
-	addrOvfType      int
-	addrOvfData      int
 
 	// Static RAM offsets
 	offStrPAddr      int
@@ -733,6 +724,18 @@ func (c *compiler) internPersistSlot(roomID, objNameID uint16, varName string) u
 	return id
 }
 
+func (c *compiler) lookupPersistSlot(roomID, objNameID uint16, varName string) int {
+	vnID, ok := c.varNameMap[ir.NormalizeNFC(varName)]
+	if !ok {
+		return -1
+	}
+	spec := varScopeSpec{roomID: roomID, objNameID: objNameID, varNameID: vnID}
+	if id, ok := c.persistMap[spec]; ok {
+		return int(id)
+	}
+	return -1
+}
+
 func (c *compiler) internObjVarRef(objName, varName string) uint16 {
 	oid := c.internObjName(objName)
 	vid := c.internVarName(varName)
@@ -965,12 +968,16 @@ func (c *compiler) collectAll() {
 	for _, objKey := range c.proj.GlobalObjOrder {
 		obj := c.proj.GlobalObjects[objKey]
 		c.internObjState(0, obj.Name)
+		oid := c.internObjName(obj.Name)
 		for k, v := range obj.Variables {
 			if strings.EqualFold(k, "_location") {
 				continue
 			}
-			slot := c.internPersistSlot(0, c.internObjName(obj.Name), k)
+			slot := c.internPersistSlot(0, oid, k)
 			c.persistInit[slot] = c.parseLiteralTypedVal(v)
+		}
+		for _, k := range c.proj.InheritedVariableNames(obj) {
+			c.internPersistSlot(0, oid, k)
 		}
 		for k := range obj.TempVariables {
 			c.internTempSlot(k)
@@ -1009,6 +1016,9 @@ func (c *compiler) collectAll() {
 				}
 				slot := c.internPersistSlot(rid, oid, k)
 				c.persistInit[slot] = c.parseLiteralTypedVal(v)
+			}
+			for _, k := range c.proj.InheritedVariableNames(obj) {
+				c.internPersistSlot(rid, oid, k)
 			}
 			for k := range obj.TempVariables {
 				c.internTempSlot(k)
@@ -1310,13 +1320,13 @@ func (c *compiler) collectVarToken(roomID, objNameID uint16, tok string) {
 		c.internTempSlot(tok)
 		return
 	}
-	if tok == "$_mud" || tok == "$_go" || tok == "$_js" || tok == "$_c" || tok == "$_z" || tok == "$_glulx" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" || tok == "$_ai_mode" || tok == "$$_ai_mode" {
+	if tok == "$_mud" || tok == "$_go" || tok == "$_js" || tok == "$_c" || tok == "$_z" || tok == "$_glulx" || tok == "$_php" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" || tok == "$_ai_mode" || tok == "$$_ai_mode" || tok == "$_player" || tok == "$$_player" || tok == "$_player_name" || tok == "$$_player_name" {
 		return
 	}
 	if strings.HasSuffix(tok, "$_name") {
 		return
 	}
-	if strings.HasSuffix(tok, "$_amount") || strings.HasSuffix(tok, "$_location") || strings.HasSuffix(tok, "$_taken") {
+	if strings.HasSuffix(tok, "$_amount") || strings.HasSuffix(tok, "$_location") {
 		// Ensure obj state slot exists if prefix is @obj or #room@obj
 		idx := strings.LastIndex(tok, "$_")
 		prefix := tok[:idx]
@@ -1332,44 +1342,34 @@ func (c *compiler) collectVarToken(roomID, objNameID uint16, tok string) {
 		return
 	}
 	if strings.HasPrefix(tok, "$$") {
-		c.internPersistSlot(0, 0, tok[2:])
+		c.internVarName(tok[2:])
 		return
 	}
 	if strings.HasPrefix(tok, "@@") && strings.Contains(tok, "$") {
 		parts := strings.SplitN(tok[2:], "$", 2)
-		c.internPersistSlot(0, c.internObjName(parts[0]), parts[1])
+		c.internObjName(parts[0])
+		c.internVarName(parts[1])
 		return
 	}
 	if strings.HasPrefix(tok, "#") && strings.Contains(tok, "$") {
 		parts := strings.SplitN(tok, "$", 2)
 		path := parts[0]
 		vname := parts[1]
+		c.internVarName(vname)
 		if strings.Contains(path, "@") {
 			sp := strings.SplitN(path, "@", 2)
-			rid := c.roomIDMap[ir.NormalizeNFC(sp[0][1:])]
-			c.internPersistSlot(rid, c.internObjName(sp[1]), vname)
-		} else {
-			rid := c.roomIDMap[ir.NormalizeNFC(path[1:])]
-			c.internPersistSlot(rid, 0, vname)
+			c.internObjName(sp[1])
 		}
 		return
 	}
 	if strings.HasPrefix(tok, "@") && strings.Contains(tok, "$") {
 		parts := strings.SplitN(tok[1:], "$", 2)
-		oid := c.internObjName(parts[0])
-		c.internPersistSlot(roomID, oid, parts[1])
-		c.internPersistSlot(0, oid, parts[1])
+		c.internObjName(parts[0])
+		c.internVarName(parts[1])
 		return
 	}
 	if strings.HasPrefix(tok, "$") {
-		vname := tok[1:]
-		c.internVarName(vname)
-		_, isGlob := c.proj.GlobalVars[vname]
-		_, isCfg := c.proj.Config[vname]
-		if !isGlob && !isCfg {
-			c.internPersistSlot(roomID, objNameID, vname)
-			c.internPersistSlot(0, 0, vname)
-		}
+		c.internVarName(tok[1:])
 	}
 }
 
@@ -1879,7 +1879,8 @@ func (c *compiler) emitVarDef(rb *RoutineBuilder, roomID, objNameID uint16, vd i
 		return
 	}
 	c.emitPushToken(rb, roomID, objNameID, vd.Value, false)
-	c.emitPushVarRef(rb, roomID, objNameID, "$"+vd.Name)
+	slot := c.internPersistSlot(roomID, objNameID, vd.Name)
+	rb.CallN(SymPacked("rt_push"), Imm(tyVarRef), Imm(int(slot)))
 	rb.Call1N(SymPacked("rt_word_set"))
 }
 
@@ -2264,7 +2265,10 @@ func (c *compiler) emitScriptWord(rb *RoutineBuilder, roomID, objNameID uint16, 
 		rb.Call1N(SymPacked("rt_word_unset"))
 	case "exists":
 		rb.Call1N(SymPacked("rt_word_exists"))
-	case "mud_say", "mud_emote", "mud_whisper", "mud_give", "mud_online", "mud_login", "mud_logout", "mud_create_user", "mud_delete_user", "mud_change_username", "mud_change_password":
+	case "object_holder":
+		rb.Call1N(SymPacked("rt_pop_raw"))
+		rb.CallN(SymPacked("rt_push"), Imm(tyStr), Imm(int(c.internValueString(""))))
+	case "mud_say", "mud_emote", "mud_broadcast", "mud_whisper", "mud_give", "mud_online", "mud_login", "mud_logout", "mud_create_user", "mud_delete_user", "mud_change_username", "mud_change_password":
 		c.warnOnce("mud_word_"+word, fmt.Sprintf("MUD word %q is not supported in Z-machine CLI mode", word))
 		rb.Call1N(SymPacked("rt_word_unsupported_mud"))
 	default:
@@ -2354,6 +2358,10 @@ func (c *compiler) emitPushVarRef(rb *RoutineBuilder, roomID, objNameID uint16, 
 		rb.CallN(SymPacked("rt_push"), Imm(tyStr), Imm(int(c.internValueString("off"))))
 		return
 	}
+	if tok == "$_player" || tok == "$$_player" || tok == "$_player_name" || tok == "$$_player_name" {
+		rb.CallN(SymPacked("rt_push"), Imm(tyStr), Imm(int(c.internValueString(""))))
+		return
+	}
 	if tok == "$_mud" {
 		rb.CallN(SymPacked("rt_push"), Imm(tySysVar), Imm(sysMud<<12))
 		return
@@ -2374,7 +2382,7 @@ func (c *compiler) emitPushVarRef(rb *RoutineBuilder, roomID, objNameID uint16, 
 		rb.CallN(SymPacked("rt_push"), Imm(tySysVar), Imm(sysZ<<12))
 		return
 	}
-	if tok == "$_glulx" {
+	if tok == "$_glulx" || tok == "$_php" {
 		rb.CallN(SymPacked("rt_push"), Imm(tySysVar), Imm(sysGlulx<<12))
 		return
 	}
@@ -2429,19 +2437,15 @@ func (c *compiler) emitPushVarRef(rb *RoutineBuilder, roomID, objNameID uint16, 
 		rb.CallN(SymPacked("rt_push"), Imm(tyStr), Imm(int(c.internValueString(name))))
 		return
 	}
-	if strings.HasSuffix(tok, "$_amount") || strings.HasSuffix(tok, "$_location") || strings.HasSuffix(tok, "$_taken") {
+	if strings.HasSuffix(tok, "$_amount") || strings.HasSuffix(tok, "$_location") {
 		var sysKind int
 		var suffix string
-		switch {
-		case strings.HasSuffix(tok, "$_amount"):
+		if strings.HasSuffix(tok, "$_amount") {
 			sysKind = sysAmount
 			suffix = "$_amount"
-		case strings.HasSuffix(tok, "$_location"):
+		} else {
 			sysKind = sysLocation
 			suffix = "$_location"
-		default:
-			sysKind = sysTaken
-			suffix = "$_taken"
 		}
 		prefix := strings.TrimSuffix(tok, suffix)
 		var stateID uint16
@@ -2460,30 +2464,30 @@ func (c *compiler) emitPushVarRef(rb *RoutineBuilder, roomID, objNameID uint16, 
 		return
 	}
 	if strings.HasPrefix(tok, "$$") {
-		slot := c.internPersistSlot(0, 0, tok[2:])
-		rb.CallN(SymPacked("rt_push"), Imm(tyVarRef), Imm(int(slot)))
+		slot := c.lookupPersistSlot(0, 0, tok[2:])
+		rb.CallN(SymPacked("rt_push"), Imm(tyVarRef), Imm(slot))
 		return
 	}
 	if strings.HasPrefix(tok, "@@") && strings.Contains(tok, "$") {
 		parts := strings.SplitN(tok[2:], "$", 2)
-		slot := c.internPersistSlot(0, c.internObjName(parts[0]), parts[1])
-		rb.CallN(SymPacked("rt_push"), Imm(tyVarRef), Imm(int(slot)))
+		slot := c.lookupPersistSlot(0, c.internObjName(parts[0]), parts[1])
+		rb.CallN(SymPacked("rt_push"), Imm(tyVarRef), Imm(slot))
 		return
 	}
 	if strings.HasPrefix(tok, "#") && strings.Contains(tok, "$") {
 		parts := strings.SplitN(tok, "$", 2)
 		path := parts[0]
 		vname := parts[1]
-		var slot uint16
+		var slot int
 		if strings.Contains(path, "@") {
 			sp := strings.SplitN(path, "@", 2)
 			rid := c.roomIDMap[ir.NormalizeNFC(sp[0][1:])]
-			slot = c.internPersistSlot(rid, c.internObjName(sp[1]), vname)
+			slot = c.lookupPersistSlot(rid, c.internObjName(sp[1]), vname)
 		} else {
 			rid := c.roomIDMap[ir.NormalizeNFC(path[1:])]
-			slot = c.internPersistSlot(rid, 0, vname)
+			slot = c.lookupPersistSlot(rid, 0, vname)
 		}
-		rb.CallN(SymPacked("rt_push"), Imm(tyVarRef), Imm(int(slot)))
+		rb.CallN(SymPacked("rt_push"), Imm(tyVarRef), Imm(slot))
 		return
 	}
 	if strings.HasPrefix(tok, "@") && strings.Contains(tok, "$") {

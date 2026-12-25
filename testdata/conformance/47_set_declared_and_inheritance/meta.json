@@ -1,0 +1,13 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "A before 0",
+    "A after 1",
+    "B before 0",
+    "B after 2",
+    "A cleared 0",
+    "B is 2",
+    "DYN 42",
+    "UNDEF_OK"
+  ]
+}

@@ -114,7 +114,7 @@ $ lamp_on false
 		t.Errorf("unset $hp should restore default 100, stack=%v", e.Stack)
 	}
 
-	// unset removes runtime-created variables so exists becomes false.
+	// Setting an undeclared persistent variable fails and does not create it.
 	hasScratch := func() bool {
 		e.interpret(`: exists $scratch`)
 		v := e.Stack[len(e.Stack)-1]
@@ -122,12 +122,8 @@ $ lamp_on false
 		return v == "true"
 	}
 	e.interpret(`: set $scratch 7`)
-	if !hasScratch() {
-		t.Fatal("$scratch should exist after set")
-	}
-	e.interpret(`: unset $scratch`)
 	if hasScratch() {
-		t.Fatal("$scratch should not exist after unset")
+		t.Fatal("$scratch must not be created by set when undeclared")
 	}
 
 	// Room-scoped override reverts to the authored room default.
