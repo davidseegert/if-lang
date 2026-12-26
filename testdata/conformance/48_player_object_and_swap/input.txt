@@ -1,0 +1,15 @@
+status
+here
+grab
+guard_self
+swap_ghost
+swap_alice
+status
+has_check
+inv
+go_foyer
+status
+swap_hero
+status
+inv
+quit

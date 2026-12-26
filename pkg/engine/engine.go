@@ -412,18 +412,11 @@ func (e *Engine) initNewGame() {
 	e.mu.Unlock()
 	e.roomLookFrames = nil
 
-	defaultStart := "#_main"
-	if e.MudMode {
-		defaultStart = "#_login"
-	}
-	startRoom := e.GetConfig("_start_room", defaultStart)
-	if e.MudMode && !strings.HasPrefix(startRoom, "#_login") {
-		if _, ok := e.GetConfigOk("_start_room"); !ok {
-			startRoom = "#_login"
-		}
-	}
+	startRoom := e.resolveStartRoom()
 	startFile := strings.TrimPrefix(startRoom, "#") + ".if"
 
+	e.writeKeyValue(e.getCurrentFilePath(), "$_player", defaultPlayerBase)
+	e.writeKeyValue(e.getCurrentFilePath(), defaultPlayerBase+"$_location", startRoom)
 	e.writeKeyValue(e.getCurrentFilePath(), "$_room", startRoom)
 	e.deleteKeyValue(e.getCurrentFilePath(), "$_focus")
 
@@ -441,11 +434,15 @@ func (e *Engine) initNewGame() {
 
 	e.renderCurrentRoomWithLook()
 
-	// Execute _load callback in global context so variables are global
-	// We save and restore/reset context just in case, though here we know startRoom is valid.
+	// Execute _load callback in global context so variables are global.
+	// Restore whatever room is now active (in case _load called goto or player_set).
 	e.SetScriptContext("", "")
 	e.executeCallback("_load")
-	e.SetScriptContext(startRoom, "")
+	activeRoom, _ := e.readKeyValue(e.getCurrentFilePath(), "$_room")
+	if activeRoom == "" {
+		activeRoom = startRoom
+	}
+	e.SetScriptContext(activeRoom, "")
 
 	e.printUsersInRoom()
 	if err := e.FlushState(); err != nil {
@@ -455,6 +452,9 @@ func (e *Engine) initNewGame() {
 
 func (e *Engine) printUsersInRoom() {
 	if !e.MudMode || e.Mud == nil {
+		return
+	}
+	if !e.GetConfigBool("_mud_describe_room_players", true) {
 		return
 	}
 	// List users in room

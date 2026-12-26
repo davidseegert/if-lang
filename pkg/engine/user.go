@@ -412,7 +412,8 @@ func (e *Engine) RenameUser(oldUsername, newUsername string) error {
 			}
 		}
 		if store := e.sharedStore(); store != nil {
-			store.RewriteSharedValue(inventoryHolderPrefix+oldCanonical, inventoryHolderPrefix+newCanonical)
+			store.RewriteSharedValue(playerHolderPrefix+oldCanonical, playerHolderPrefix+newCanonical)
+			store.RewriteSharedValue(oldCanonical, newCanonical)
 			_ = store.FlushSharedState()
 		}
 	}

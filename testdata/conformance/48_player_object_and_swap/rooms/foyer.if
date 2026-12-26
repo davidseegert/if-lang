@@ -1,0 +1,26 @@
+Foyer.
+! status
+    WHO $_player NAME $_player_name ROOM $_room USER $_mud_user
+! here
+    %o objects_here
+        HERE $o
+! grab
+    : player_take @coin
+    COIN_LOC @coin$_location HAS ..
+    : print player_has @coin
+! swap_alice
+    : player_set @alice
+! swap_hero
+    : player_set @_player
+! swap_ghost
+    : player_set @ghost
+! guard_self
+    : player_take @_player
+    : object_hide @_player
+    AFTER_GUARD $_player ROOM $_room
+! inv
+    : player_inventory_print
+! go_foyer
+    : goto #foyer
+! quit
+    : quit

@@ -1,5 +1,6 @@
 LANG EN
 GLOBAL_VAR $gold = 10
+GLOBAL_OBJ @_player alts=[]
 ROOM #_main
 ROOM #hall
   VAR $torches = 2

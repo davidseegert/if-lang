@@ -87,6 +87,7 @@ const (
 	wPlayerInventory
 	wPlayerInventoryPrint
 	wAmbiguousObjects
+	wPlayerSet
 	wPlayerTake
 	wPlayerDrop
 	wPlayerUse
@@ -172,6 +173,7 @@ var cWordIDs = map[string]int{
 	"player_inventory":       wPlayerInventory,
 	"player_inventory_print": wPlayerInventoryPrint,
 	"ambiguous_objects":      wAmbiguousObjects,
+	"player_set":             wPlayerSet,
 	"player_take":            wPlayerTake,
 	"player_drop":            wPlayerDrop,
 	"player_use":             wPlayerUse,

@@ -44,6 +44,7 @@ const (
 	SysPlayer     = 15
 	SysPlayerName = 16
 	SysPHP        = 17
+	SysMudUser    = 18
 )
 
 // Bytecode opcodes for the shared if-lang stack VM.
@@ -255,12 +256,15 @@ type Program struct {
 	ID                     string
 	Language               string
 	StartRoomID            int
+	PlayerStateID          int
+	PlayerObjID            int
 	RoomCanonID            int
 	ImplicitParentID       int
 	HasEmptyCfg            bool
 	HasIgnore              bool
 	DescribeRoomObjects    bool
 	DescribeDroppedObjects bool
+	DescribeRoomPlayers    bool
 	SharedDropOnLogout     bool
 	Prompt                 string
 	StatusEnabled          bool

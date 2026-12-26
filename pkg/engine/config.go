@@ -172,7 +172,7 @@ func (e *Engine) loadConfigCache() {
 		if title == "" {
 			title = filepath.Base(filepath.Clean(e.GameDir))
 		}
-		cache["_id"] = ir.FallbackGameID(title, cache["_language"], cache["_start_room"])
+		cache["_id"] = ir.FallbackGameID(title, cache["_language"], e.resolveStartRoom())
 	}
 
 	e.mu.Lock()

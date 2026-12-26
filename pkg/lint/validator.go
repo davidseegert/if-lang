@@ -339,6 +339,17 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 			if prefix == "^" && len(tokens) >= 2 {
 				wTok = tokens[1]
 			}
+			if strings.Contains(wordName, ":") {
+				diags = append(diags, Diagnostic{
+					File:     filePath,
+					Line:     lineIdx,
+					StartCol: wTok.StartCol,
+					EndCol:   wTok.EndCol,
+					Severity: SeverityError,
+					Code:     "reserved-colon-identifier",
+					Message:  fmt.Sprintf("Word name '%s' cannot contain ':' (reserved).", wordName),
+				})
+			}
 			wNorm := NormalizeKey(wordName)
 			isCallback := isWordsFile && strings.HasPrefix(wNorm, "_")
 			isRoomLifecycle := isRoomFile && (wNorm == "_enter" || wNorm == "_exit")
@@ -472,6 +483,17 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 				continue
 			}
 			objN, _ := parseObjectHeader(tokens)
+			if strings.Contains(objN, ":") {
+				diags = append(diags, Diagnostic{
+					File:     filePath,
+					Line:     lineIdx,
+					StartCol: tokens[1].StartCol,
+					EndCol:   tokens[1].EndCol,
+					Severity: SeverityError,
+					Code:     "reserved-colon-identifier",
+					Message:  fmt.Sprintf("Object name '%s' cannot contain ':' (reserved).", objN),
+				})
+			}
 			if currentObjScope == "" || indent != currentObjIndent {
 				currentObjScope = NormalizeKey(objN)
 				currentObjIndent = indent
@@ -590,6 +612,17 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 				continue
 			}
 			varName := strings.TrimPrefix(tokens[1].Value, "$")
+			if strings.Contains(varName, ":") {
+				diags = append(diags, Diagnostic{
+					File:     filePath,
+					Line:     lineIdx,
+					StartCol: tokens[1].StartCol,
+					EndCol:   tokens[1].EndCol,
+					Severity: SeverityError,
+					Code:     "reserved-colon-identifier",
+					Message:  fmt.Sprintf("Variable name '%s' cannot contain ':' (reserved).", varName),
+				})
+			}
 			varNorm := NormalizeKey(varName)
 			declScope := currentObjScope
 			if declScope == "" {
@@ -673,6 +706,22 @@ func (idx *Index) ValidateDocument(filePath, content string) []Diagnostic {
 				diags = append(diags, idx.validateObjectToken(filePath, lineIdx, valTok, localObjects)...)
 			} else if pt, ok := ir.ParseWordRefTarget(valTok.Value); ok {
 				diags = append(diags, idx.validateWordTargetToken(filePath, lineIdx, valTok, pt, localObjects, localWords, true)...)
+			}
+
+		case "&":
+			if len(tokens) >= 2 {
+				tName := strings.TrimPrefix(tokens[1].Value, "&")
+				if strings.Contains(tName, ":") {
+					diags = append(diags, Diagnostic{
+						File:     filePath,
+						Line:     lineIdx,
+						StartCol: tokens[1].StartCol,
+						EndCol:   tokens[1].EndCol,
+						Severity: SeverityError,
+						Code:     "reserved-colon-identifier",
+						Message:  fmt.Sprintf("Temp variable name '%s' cannot contain ':' (reserved).", tName),
+					})
+				}
 			}
 
 		case "?":
@@ -1021,6 +1070,18 @@ func (idx *Index) validateScriptTokens(filePath string, lineIdx int, prefix stri
 			}
 
 			// Extra semantic checks for specific built-in words
+			if word == "goto" && i+1 < len(exprTokens) && strings.EqualFold(exprTokens[i+1].Value, "#_hidden") {
+				targetTok := exprTokens[i+1]
+				diags = append(diags, Diagnostic{
+					File:     filePath,
+					Line:     lineIdx,
+					StartCol: targetTok.StartCol,
+					EndCol:   targetTok.EndCol,
+					Severity: SeverityError,
+					Code:     "invalid-goto-hidden",
+					Message:  "Cannot 'goto #_hidden'; '#_hidden' is a sentinel location for hidden objects.",
+				})
+			}
 			if word == "set" && i+1 < len(exprTokens) {
 				targetTok := exprTokens[i+1]
 				if strings.HasPrefix(targetTok.Value, "$_") || strings.Contains(targetTok.Value, "$_") {
@@ -1176,7 +1237,7 @@ func (idx *Index) validateObjectToken(filePath string, lineIdx int, tok Token, l
 
 	objName := strings.TrimPrefix(strings.TrimPrefix(raw, "@@"), "@")
 	norm := NormalizeKey(objName)
-	if localObjects[norm] || idx.hasObject(objName) {
+	if norm == "_player" || localObjects[norm] || idx.hasObject(objName) {
 		return nil
 	}
 
@@ -1346,34 +1407,36 @@ func isLiteralOrVarRef(val string) bool {
 }
 
 var reservedSharedSysVars = map[string]bool{
-	"_room":                     true,
-	"_focus":                    true,
-	"_input":                    true,
-	"_object":                   true,
-	"_player":                   true,
-	"_player_name":              true,
-	"_mud":                      true,
-	"_go":                       true,
-	"_js":                       true,
-	"_c":                        true,
-	"_z":                        true,
-	"_glulx":                    true,
-	"_php":                      true,
-	"_ai_mode":                  true,
-	"_name":                     true,
-	"_room_name":                true,
-	"_object_name":              true,
-	"_location":                 true,
-	"_amount":                   true,
-	"_id":                       true,
-	"_language":                 true,
-	"_start_room":               true,
-	"_prompt":                   true,
-	"_tags":                     true,
-	"_debug":                    true,
-	"_describe_room_objects":    true,
-	"_describe_dropped_objects": true,
-	"_shared_drop_on_logout":    true,
+	"_room":                      true,
+	"_focus":                     true,
+	"_input":                     true,
+	"_object":                    true,
+	"_player":                    true,
+	"_player_name":               true,
+	"_mud_user":                  true,
+	"_mud":                       true,
+	"_go":                        true,
+	"_js":                        true,
+	"_c":                         true,
+	"_z":                         true,
+	"_glulx":                     true,
+	"_php":                       true,
+	"_ai_mode":                   true,
+	"_name":                      true,
+	"_room_name":                 true,
+	"_object_name":               true,
+	"_location":                  true,
+	"_amount":                    true,
+	"_controller":                true,
+	"_id":                        true,
+	"_language":                  true,
+	"_prompt":                    true,
+	"_tags":                      true,
+	"_debug":                     true,
+	"_describe_room_objects":     true,
+	"_describe_dropped_objects":  true,
+	"_mud_describe_room_players": true,
+	"_mud_shared_drop_on_logout": true,
 }
 
 func isReservedSharedSysVar(normName string) bool {

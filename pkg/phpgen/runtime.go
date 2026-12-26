@@ -60,12 +60,14 @@ type phpDataPayload struct {
 	ID                     string           `json:"id"`
 	Language               string           `json:"language"`
 	StartRoomID            int              `json:"startRoomId"`
+	PlayerStateID          int              `json:"playerStateId"`
 	RoomCanonID            int              `json:"roomCanonId"`
 	ImplicitParentID       int              `json:"implicitParentId"`
 	HasEmptyCfg            bool             `json:"hasEmptyCfg"`
 	HasIgnore              bool             `json:"hasIgnore"`
 	DescribeRoomObjects    bool             `json:"describeRoomObjects"`
 	DescribeDroppedObjects bool             `json:"describeDroppedObjects"`
+	DescribeRoomPlayers    bool             `json:"describeRoomPlayers"`
 	SharedDropOnLogout     bool             `json:"sharedDropOnLogout"`
 	StatusEnabled          bool             `json:"statusEnabled"`
 	Prompt                 string           `json:"prompt"`
@@ -257,12 +259,14 @@ func renderPHP(prog *bytecode.Program, opts CompileOptions, tags bool) string {
 		ID:                     prog.ID,
 		Language:               prog.Language,
 		StartRoomID:            prog.StartRoomID,
+		PlayerStateID:          prog.PlayerStateID,
 		RoomCanonID:            prog.RoomCanonID,
 		ImplicitParentID:       prog.ImplicitParentID,
 		HasEmptyCfg:            prog.HasEmptyCfg,
 		HasIgnore:              prog.HasIgnore,
 		DescribeRoomObjects:    prog.DescribeRoomObjects,
 		DescribeDroppedObjects: prog.DescribeDroppedObjects,
+		DescribeRoomPlayers:    prog.DescribeRoomPlayers,
 		SharedDropOnLogout:     prog.SharedDropOnLogout,
 		StatusEnabled:          prog.StatusEnabled,
 		Prompt:                 prog.Prompt,
@@ -341,7 +345,7 @@ declare(strict_types=1);
 const IF_MUD_MODE = __IF_MUD_MODE__;
 const IF_DEFAULT_SAVE_DIR = __IF_SAVE_DIR__;
 const IF_STRIP_PROTOCOL = __IF_STRIP_PROTOCOL__;
-const IF_INV_HOLDER_PREFIX = '_inventory:';
+const IF_INV_HOLDER_PREFIX = '@_player:';
 const IF_IDLE_TIMEOUT_SEC = 300;
 const IF_PBKDF2_ITERS = 100000;
 const IF_THROTTLE_MAX = 5;
@@ -379,6 +383,7 @@ const SYS_GLULX = 14;
 const SYS_PLAYER = 15;
 const SYS_PLAYER_NAME = 16;
 const SYS_PHP = 17;
+const SYS_MUD_USER = 18;
 const SYS_DYN_STATE = 0xFFFF;
 const LOC_HIDDEN = -2;
 
@@ -599,6 +604,7 @@ class IFVM {
     private $ambigObjs = [];
 
     private $curRoom = 1;
+    private $curPlayer = 0;
     private $ctxRoom = 0;
     private $ctxObj = 0;
     private $focusObj = -1;
@@ -675,6 +681,7 @@ class IFVM {
     public function initState(): void {
         $d = $this->data;
         $this->curRoom = $d['startRoomId'] > 0 ? $d['startRoomId'] : 1;
+        $this->curPlayer = (int)($d['playerStateId'] ?? 0);
         $this->ctxRoom = 0;
         $this->ctxObj = 0;
         $this->focusObj = -1;
@@ -765,13 +772,31 @@ class IFVM {
         return $this->makeVal(TY_STR, 0.0, 0, $raw);
     }
 
+    private function playerParentCode(): int {
+        return -3 - $this->curPlayer;
+    }
+
+    private function sidEnclosingRoom(int $sid): int {
+        if ($sid < 0 || $sid >= count($this->objLoc)) { return 0; }
+        $cur = $sid;
+        for ($depth = 0; $depth < 32; $depth++) {
+            $p = $this->effectiveParent($cur);
+            if ($p === LOC_HIDDEN) { return 0; }
+            if ($p >= 1 && $p < count($this->data['rooms'])) { return $p; }
+            if ($p > -3) { return 0; }
+            $cur = -3 - $p;
+            if ($cur < 0 || $cur >= count($this->objLoc)) { return 0; }
+        }
+        return 0;
+    }
+
     private function locToIfString(int $sid): string {
         $p = $this->objLoc[$sid];
-        if ($p === -1) {
+        if ($p === $this->playerParentCode()) {
             if ($this->mudMode && !empty($this->data['objStateShared'][$sid]) && $this->objHolder[$sid] !== '') {
                 return IF_INV_HOLDER_PREFIX . $this->objHolder[$sid];
             }
-            return '_inventory';
+            return '@' . $this->data['objStateDisp'][$this->curPlayer];
         }
         if ($p === LOC_HIDDEN) {
             return '#_hidden';
@@ -791,13 +816,8 @@ class IFVM {
     private function applyIfLocation(int $sid, string $raw): void {
         $raw = trim(if_unquote_str($raw));
         $low = strtolower($raw);
-        if ($low === '_inventory') {
-            $this->objLoc[$sid] = -1;
-            $this->objHolder[$sid] = '';
-            return;
-        }
         if (str_starts_with($low, IF_INV_HOLDER_PREFIX)) {
-            $this->objLoc[$sid] = -1;
+            $this->objLoc[$sid] = -3 - (int)($this->data['playerStateId'] ?? 0);
             $this->objHolder[$sid] = substr($low, strlen(IF_INV_HOLDER_PREFIX));
             return;
         }
@@ -852,6 +872,9 @@ class IFVM {
         if ($this->curRoom >= 1 && $this->curRoom < count($this->data['rooms'])) {
             $kv['$_room'] = $this->data['rooms'][$this->curRoom]['nameRef'];
         }
+        if ($this->curPlayer >= 0 && $this->curPlayer < count($this->data['objStateDisp'])) {
+            $kv['$_player'] = '@' . $this->data['objStateDisp'][$this->curPlayer];
+        }
         if ($this->focusObj >= 0 && $this->focusObj < count($this->data['objs'])) {
             $fsid = $this->data['objs'][$this->focusObj][2];
             $kv['$_focus'] = '@' . $this->data['objStateDisp'][$fsid];
@@ -887,6 +910,12 @@ class IFVM {
             $rn = strtolower(ltrim(trim($kv['$_room']), '#'));
             if (isset($this->roomNameToId[$rn])) {
                 $this->curRoom = $this->roomNameToId[$rn];
+            }
+        }
+        if (isset($kv['$_player'])) {
+            $pn = strtolower(trim($kv['$_player']));
+            if (isset($this->objDispToStateId[$pn])) {
+                $this->curPlayer = $this->objDispToStateId[$pn];
             }
         }
         if (isset($kv['$_focus'])) {
@@ -1251,7 +1280,7 @@ class IFVM {
         }
         $nObj = count($this->data['objStateInit']);
         for ($sid = 0; $sid < $nObj; $sid++) {
-            if (!empty($this->data['objStateShared'][$sid]) && $this->objLoc[$sid] === -1 && $this->objHolder[$sid] === $canonicalUser) {
+            if (!empty($this->data['objStateShared'][$sid]) && $this->objHolder[$sid] === $canonicalUser) {
                 $this->objLoc[$sid] = $dropRoom > 0 ? $dropRoom : ($this->data['objStateInit'][$sid] ?: LOC_HIDDEN);
                 $this->objHolder[$sid] = '';
                 $this->objAmount[$sid] = 0;
@@ -1528,12 +1557,6 @@ class IFVM {
     }
 
     private function parentCodeToVal(int $p, int $sid = -1): array {
-        if ($p === -1) {
-            if ($this->mudMode && $sid >= 0 && !empty($this->data['objStateShared'][$sid]) && $this->objHolder[$sid] !== '') {
-                return $this->makeVal(TY_STR, 0.0, 0, IF_INV_HOLDER_PREFIX . $this->objHolder[$sid]);
-            }
-            return $this->makeVal(TY_STR, 0.0, 0, '_inventory');
-        }
         if ($p === LOC_HIDDEN) { return $this->makeVal(TY_ROOM, 0.0, LOC_HIDDEN, '#_hidden'); }
         if ($p > 0 && $p < count($this->data['rooms'])) {
             return $this->makeVal(TY_ROOM, 0.0, $p, $this->data['rooms'][$p]['nameRef']);
@@ -1558,7 +1581,7 @@ class IFVM {
     }
 
     private function isHeldByCurrentPlayer(int $sid): bool {
-        if ($this->objLoc[$sid] !== -1 || $this->objAmount[$sid] <= 0) { return false; }
+        if ($this->effectiveParent($sid) !== $this->playerParentCode()) { return false; }
         if ($this->mudMode && !empty($this->data['objStateShared'][$sid])) {
             return $this->currentUser !== '' && $this->objHolder[$sid] === $this->currentUser;
         }
@@ -1568,6 +1591,7 @@ class IFVM {
     private function sidChainReaches(int $sid, int $target1, int $target2, bool $respectClosed, int $implicitLoc): bool {
         $cur = $sid;
         $imp = $implicitLoc;
+        $pcode = $this->playerParentCode();
         if ($sid < 0 || $sid >= count($this->objLoc)) { return false; }
         for ($depth = 0; $depth < 32; $depth++) {
             $p = $this->objLoc[$cur];
@@ -1575,8 +1599,8 @@ class IFVM {
                 $p = $this->data['objStateRoom'][$cur] > 0 ? $this->data['objStateRoom'][$cur] : $imp;
             }
             $imp = LOC_HIDDEN;
-            if ($p === -1) {
-                return ($target1 === -1 || $target2 === -1) && $this->isHeldByCurrentPlayer($cur);
+            if ($p === $pcode && $this->mudMode && !empty($this->data['objStateShared'][$cur]) && $this->objHolder[$cur] !== $this->currentUser) {
+                return false;
             }
             if ($p === $target1 || ($target2 !== 0 && $p === $target2)) { return true; }
             if ($p > -3) { return false; }
@@ -1589,20 +1613,21 @@ class IFVM {
     }
 
     private function sidInScope(int $sid, int $implicitLoc): bool {
-        return $this->sidChainReaches($sid, $this->curRoom, -1, true, $implicitLoc);
+        return $this->sidChainReaches($sid, $this->curRoom, $this->playerParentCode(), true, $implicitLoc);
     }
 
     private function sidInInventory(int $sid, bool $respectClosed): bool {
-        return $this->sidChainReaches($sid, -1, 0, $respectClosed, LOC_HIDDEN);
+        return $this->sidChainReaches($sid, $this->playerParentCode(), 0, $respectClosed, LOC_HIDDEN);
     }
 
     private function sidIsInside(int $childSid, int $ancLoc): bool {
         $cur = $childSid;
+        $pcode = $this->playerParentCode();
         if ($childSid < 0 || $childSid >= count($this->objLoc)) { return false; }
         for ($depth = 0; $depth < 32; $depth++) {
             $p = $this->effectiveParent($cur);
             if ($p === $ancLoc) {
-                if ($ancLoc === -1 && $this->mudMode && !empty($this->data['objStateShared'][$cur])) {
+                if ($ancLoc === $pcode && $this->mudMode && !empty($this->data['objStateShared'][$cur])) {
                     return $this->currentUser !== '' && $this->objHolder[$cur] === $this->currentUser;
                 }
                 return true;
@@ -1644,8 +1669,15 @@ class IFVM {
             if ($kind === SYS_GO || $kind === SYS_JS || $kind === SYS_C || $kind === SYS_Z || $kind === SYS_GLULX) {
                 return $this->makeVal(TY_BOOL, 0.0, 0);
             }
-            if ($kind === SYS_PLAYER) { return $this->makeVal(TY_STR, 0.0, 0, $this->mudMode ? $this->currentUser : ''); }
-            if ($kind === SYS_PLAYER_NAME) { return $this->makeVal(TY_STR, 0.0, 0, $this->mudMode ? $this->currentDisplayName : ''); }
+            if ($kind === SYS_PLAYER) { return $this->makeObjValFromSid($this->curPlayer); }
+            if ($kind === SYS_PLAYER_NAME) {
+                $lbl = (string)($this->data['objStateLabel'][$this->curPlayer] ?? '');
+                if ($lbl === '' && $this->mudMode && $this->curPlayer === (int)($this->data['playerStateId'] ?? 0)) {
+                    $lbl = $this->currentDisplayName;
+                }
+                return $this->makeVal(TY_STR, 0.0, 0, $lbl);
+            }
+            if ($kind === SYS_MUD_USER) { return $this->makeVal(TY_STR, 0.0, 0, $this->mudMode ? $this->currentUser : ''); }
             if ($kind === SYS_ROOM) {
                 return $this->makeVal(TY_ROOM, 0.0, $this->curRoom, $this->data['rooms'][$this->curRoom]['nameRef'] ?? '');
             }
@@ -1921,17 +1953,17 @@ class IFVM {
                 return -1;
             }
             if ($delta > 0) {
-                if ($this->objLoc[$sid] === -1 && $this->objHolder[$sid] !== '' && $this->objHolder[$sid] !== $this->currentUser) {
+                if ($this->objHolder[$sid] !== '' && $this->objHolder[$sid] !== $this->currentUser) {
                     $this->emitRaw("ERROR: That object is already held by another player.\n");
                     return -1;
                 }
-                $this->objLoc[$sid] = -1;
+                $this->objLoc[$sid] = $this->playerParentCode();
                 $this->objHolder[$sid] = $this->currentUser;
                 $this->objAmount[$sid] = 1;
                 $this->markSharedObjDirty($sid);
                 return $sid;
             } else {
-                if ($this->objLoc[$sid] === -1 && $this->objHolder[$sid] === $this->currentUser) {
+                if ($this->objHolder[$sid] === $this->currentUser) {
                     $this->objAmount[$sid] = 0;
                     $this->objHolder[$sid] = '';
                     $this->objLoc[$sid] = LOC_HIDDEN;
@@ -1940,10 +1972,13 @@ class IFVM {
                 return $sid;
             }
         }
+        if ($delta < 0 && $this->objAmount[$sid] === 0 && $this->effectiveParent($sid) === $this->playerParentCode()) {
+            $this->objAmount[$sid] = 1;
+        }
         $amt = $this->objAmount[$sid] + $delta;
         if ($amt < 0) { $amt = 0; }
         $this->objAmount[$sid] = $amt;
-        if ($delta > 0) { $this->objLoc[$sid] = -1; }
+        if ($delta > 0) { $this->objLoc[$sid] = $this->playerParentCode(); }
         return $sid;
     }
 
@@ -1970,6 +2005,7 @@ class IFVM {
         $sids = [];
         if ($this->data['describeRoomObjects'] || $this->data['describeDroppedObjects']) {
             foreach ($this->data['objStateSort'] as $sid) {
+                if ($sid === $this->curPlayer) { continue; }
                 if ($this->effectiveParent($sid) !== $room) { continue; }
                 if ($this->findObjByScope($this->data['objStateRoom'][$sid], $this->data['objStateName'][$sid]) < 0) { continue; }
                 if (!$this->data['describeRoomObjects'] && !($this->data['describeDroppedObjects'] && $this->objectMovedSid($sid))) { continue; }
@@ -2272,6 +2308,20 @@ class IFVM {
                 $this->emitRaw("Online users: " . implode(', ', $names) . "\n");
                 return;
             }
+            case 'mud_players_here': {
+                $names = [];
+                foreach ($this->presence as $u => $info) {
+                    if ($u === $this->currentUser) { continue; }
+                    if ((int)($info['room'] ?? 0) === $this->curRoom) {
+                        $names[] = (string)($info['name'] ?? $u);
+                    }
+                }
+                sort($names);
+                for ($i = count($names) - 1; $i >= 0; $i--) {
+                    $this->pushVal($this->makeVal(TY_STR, 0.0, 0, $names[$i]));
+                }
+                return;
+            }
             case 'mud_whisper': {
                 [, $target] = $this->valToStr($this->popResolved());
                 [, $msg] = $this->valToStr($this->popResolved());
@@ -2313,7 +2363,7 @@ class IFVM {
                         $this->emitRaw("You can only give 1 of a unique shared object.\n");
                         return;
                     }
-                    $this->objLoc[$sid] = -1;
+                    $this->objLoc[$sid] = -3 - (int)($this->data['playerStateId'] ?? 0);
                     $this->objHolder[$sid] = $tc;
                     $this->objAmount[$sid] = 1;
                     $this->markSharedObjDirty($sid);
@@ -2323,7 +2373,7 @@ class IFVM {
                     $pref = $this->objKeyPrefix($sid);
                     $cur = (int)($tkv[$pref . '$_amount'] ?? 0);
                     $tkv[$pref . '$_amount'] = (string)($cur + $amount);
-                    $tkv[$pref . '$_location'] = '_inventory';
+                    $tkv[$pref . '$_location'] = '@_player';
                     if_write_kv($this->playerPath($tc), $tkv);
                 }
                 if ($amount === 1) {
@@ -2522,6 +2572,9 @@ class IFVM {
                     $this->emitRaw("ERROR: Expected Room.\n");
                     return;
                 }
+                if ($this->curPlayer >= 0 && $this->curPlayer < count($this->objLoc)) {
+                    $this->objLoc[$this->curPlayer] = (int)$v['id'];
+                }
                 $seq = [];
                 $curRm = $this->data['rooms'][$this->curRoom] ?? null;
                 if ($curRm && $curRm['exitFn'] >= 0) {
@@ -2715,17 +2768,59 @@ class IFVM {
             case '<': $a = $this->popNum(); $b = $this->popNum(); $this->pushBool($a < $b); return;
             case '>=': $a = $this->popNum(); $b = $this->popNum(); $this->pushBool($a >= $b); return;
             case '<=': $a = $this->popNum(); $b = $this->popNum(); $this->pushBool($a <= $b); return;
-            case 'player_take': $oid = $this->popObjId(); if ($oid > 0) { $this->updateInv($oid, 1); } return;
-            case 'player_use': $oid = $this->popObjId(); if ($oid > 0) { $this->updateInv($oid, -1); } return;
+            case 'player_set': {
+                $oid = $this->popObjId();
+                if ($oid <= 0) { $this->emitRaw("ERROR: Expected Object.\n"); return; }
+                $sid = $this->pickObjState($oid);
+                if ($sid < 0) { $this->emitRaw("ERROR: Object does not exist.\n"); return; }
+                $targetRoom = $this->sidEnclosingRoom($sid);
+                if ($targetRoom < 1 || $targetRoom >= count($this->data['rooms'])) {
+                    $this->emitRaw("ERROR: Cannot switch player to hidden object.\n"); return;
+                }
+                $this->curPlayer = $sid;
+                if ($targetRoom !== $this->curRoom) {
+                    $seq = [];
+                    $curRm = $this->data['rooms'][$this->curRoom] ?? null;
+                    if ($curRm && $curRm['exitFn'] >= 0) {
+                        $seq[] = $this->contFrame('set_ctx', [$this->curRoom, 0]);
+                        $seq[] = $this->fnFrame($curRm['exitFn'], false);
+                        $seq[] = $this->contFrame('clear_flow');
+                    }
+                    $seq[] = $this->contFrame('goto_enter', [$targetRoom]);
+                    $this->pushSeq($seq);
+                    $this->flushActiveLook();
+                }
+                return;
+            }
+            case 'player_take': {
+                $oid = $this->popObjId();
+                if ($oid > 0) {
+                    $sid = $this->pickObjState($oid);
+                    if ($sid === $this->curPlayer) { $this->emitRaw("ERROR: Cannot take the active player object.\n"); return; }
+                    $this->updateInv($oid, 1);
+                }
+                return;
+            }
+            case 'player_use': {
+                $oid = $this->popObjId();
+                if ($oid > 0) {
+                    $sid = $this->pickObjState($oid);
+                    if ($sid === $this->curPlayer) { $this->emitRaw("ERROR: Cannot consume the active player object.\n"); return; }
+                    $sid = $this->updateInv($oid, -1);
+                    if ($sid >= 0 && $this->objAmount[$sid] <= 0) { $this->objLoc[$sid] = LOC_HIDDEN; }
+                }
+                return;
+            }
             case 'player_drop': {
                 $oid = $this->popObjId();
                 if ($oid > 0) {
                     $sid = $this->pickObjState($oid);
+                    if ($sid === $this->curPlayer) { $this->emitRaw("ERROR: Cannot drop the active player object.\n"); return; }
                     if ($sid >= 0) {
                         $isShared = $this->mudMode && !empty($this->data['objStateShared'][$sid]);
                         if ($isShared) {
                             if ($this->currentUser === '') { $this->emitRaw("ERROR: You must be logged in to do that.\n"); return; }
-                            if ($this->objLoc[$sid] === -1 && $this->objHolder[$sid] !== '' && $this->objHolder[$sid] !== $this->currentUser) {
+                            if ($this->objHolder[$sid] !== '' && $this->objHolder[$sid] !== $this->currentUser) {
                                 return;
                             }
                             $this->objLoc[$sid] = $this->curRoom;
@@ -2756,7 +2851,7 @@ class IFVM {
                 $holder = '';
                 if ($oid > 0 && $this->mudMode) {
                     $sid = $this->pickObjState($oid);
-                    if ($sid >= 0 && !empty($this->data['objStateShared'][$sid]) && $this->objLoc[$sid] === -1) {
+                    if ($sid >= 0 && !empty($this->data['objStateShared'][$sid]) && $this->objHolder[$sid] !== '') {
                         $holder = $this->objHolder[$sid];
                     }
                 }
@@ -2806,21 +2901,54 @@ class IFVM {
                 if ($this->mudMode && !empty($this->data['objStateShared'][$sid]) && $this->currentUser === '') {
                     $this->emitRaw("ERROR: You must be logged in to do that.\n"); return;
                 }
-                if ($target['ty'] === TY_STR && if_lower((string)$target['str']) === '_inventory') {
-                    $this->updateInv($oid, 1); return;
-                }
                 if ($target['ty'] === TY_ROOM && ($target['id'] === LOC_HIDDEN || ($target['id'] >= 1 && $target['id'] < count($this->data['rooms'])))) {
+                    if ($sid === $this->curPlayer && $target['id'] === LOC_HIDDEN) {
+                        $this->emitRaw("ERROR: Cannot move active player to #_hidden.\n"); return;
+                    }
                     $this->objLoc[$sid] = (int)$target['id']; $this->objHolder[$sid] = ''; $this->objAmount[$sid] = 0;
-                    $this->markSharedObjDirty($sid); return;
+                    $this->markSharedObjDirty($sid);
+                    if ($sid === $this->curPlayer && (int)$target['id'] !== $this->curRoom) {
+                        $seq = [];
+                        $curRm = $this->data['rooms'][$this->curRoom] ?? null;
+                        if ($curRm && $curRm['exitFn'] >= 0) {
+                            $seq[] = $this->contFrame('set_ctx', [$this->curRoom, 0]);
+                            $seq[] = $this->fnFrame($curRm['exitFn'], false);
+                            $seq[] = $this->contFrame('clear_flow');
+                        }
+                        $seq[] = $this->contFrame('goto_enter', [(int)$target['id']]);
+                        $this->pushSeq($seq);
+                        $this->flushActiveLook();
+                    }
+                    return;
                 }
                 if ($target['ty'] === TY_OBJ && $target['id'] > 0) {
                     $psid = $this->pickObjState((int)$target['id']);
                     if ($psid < 0) { return; }
+                    if ($psid === $this->curPlayer) {
+                        if ($sid === $this->curPlayer) { $this->emitRaw("ERROR: Cannot move object into itself.\n"); return; }
+                        $this->updateInv($oid, 1); return;
+                    }
                     if ($sid === $psid || $this->sidIsInside($psid, -3 - $sid)) {
                         $this->emitRaw("ERROR: Cannot move object into its own descendant.\n"); return;
                     }
                     $this->objLoc[$sid] = -3 - $psid; $this->objHolder[$sid] = ''; $this->objAmount[$sid] = 0;
-                    $this->markSharedObjDirty($sid); return;
+                    $this->markSharedObjDirty($sid);
+                    if ($sid === $this->curPlayer) {
+                        $nr = $this->sidEnclosingRoom($sid);
+                        if ($nr >= 1 && $nr < count($this->data['rooms']) && $nr !== $this->curRoom) {
+                            $seq = [];
+                            $curRm = $this->data['rooms'][$this->curRoom] ?? null;
+                            if ($curRm && $curRm['exitFn'] >= 0) {
+                                $seq[] = $this->contFrame('set_ctx', [$this->curRoom, 0]);
+                                $seq[] = $this->fnFrame($curRm['exitFn'], false);
+                                $seq[] = $this->contFrame('clear_flow');
+                            }
+                            $seq[] = $this->contFrame('goto_enter', [$nr]);
+                            $this->pushSeq($seq);
+                            $this->flushActiveLook();
+                        }
+                    }
+                    return;
                 }
                 $this->emitRaw("ERROR: Expected Room or Object.\n"); return;
             }
@@ -2828,6 +2956,7 @@ class IFVM {
                 $oid = $this->popObjId();
                 if ($oid > 0) {
                     $sid = $this->pickObjState($oid);
+                    if ($sid === $this->curPlayer) { $this->emitRaw("ERROR: Cannot hide the active player object.\n"); return; }
                     if ($sid >= 0) {
                         if ($this->mudMode && !empty($this->data['objStateShared'][$sid]) && $this->currentUser === '') {
                             $this->emitRaw("ERROR: You must be logged in to do that.\n"); return;
@@ -2865,8 +2994,7 @@ class IFVM {
                 $csid = $this->pickObjState($oid);
                 if ($csid < 0) { $this->pushBool(false); return; }
                 $ancLoc = 0;
-                if ($anc['ty'] === TY_STR && if_lower((string)$anc['str']) === '_inventory') { $ancLoc = -1; }
-                elseif ($anc['ty'] === TY_ROOM && ($anc['id'] === LOC_HIDDEN || ($anc['id'] >= 1 && $anc['id'] < count($this->data['rooms'])))) { $ancLoc = (int)$anc['id']; }
+                if ($anc['ty'] === TY_ROOM && ($anc['id'] === LOC_HIDDEN || ($anc['id'] >= 1 && $anc['id'] < count($this->data['rooms'])))) { $ancLoc = (int)$anc['id']; }
                 elseif ($anc['ty'] === TY_OBJ && $anc['id'] > 0) {
                     $psid = $this->pickObjState((int)$anc['id']);
                     if ($psid < 0) { $this->pushBool(false); return; }
@@ -2935,6 +3063,7 @@ class IFVM {
                 if ($this->curRoom <= 0) { return; }
                 $sort = $this->data['objStateSort'];
                 for ($i = count($sort) - 1; $i >= 0; $i--) {
+                    if ($sort[$i] === $this->curPlayer) { continue; }
                     if ($this->effectiveParent($sort[$i]) === $this->curRoom) { $this->pushVal($this->makeObjValFromSid($sort[$i])); }
                 }
                 return;

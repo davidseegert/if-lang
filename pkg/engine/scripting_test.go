@@ -104,7 +104,7 @@ func TestPlayerHas(t *testing.T) {
 	defer os.Remove(currentSavePath)
 
 	e.writeKeyValue(currentSavePath, "item1$_amount", "1")
-	e.writeKeyValue(currentSavePath, "item1$_location", "_inventory")
+	e.writeKeyValue(currentSavePath, "item1$_location", "@_player")
 
 	if !e.playerHas("item1") {
 		t.Errorf("playerHas(item1) should be true")

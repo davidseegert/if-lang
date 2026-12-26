@@ -37,16 +37,16 @@ Write your story once in `.if` files and run or compile it across multiple targe
 
 | Target / Tool | Binary / Flag | Best For | Key Capabilities |
 | :--- | :--- | :--- | :--- |
-| **CLI** | `if-cli` / `if` | Terminal play & scripting | Pure text terminal I/O, local file saves, renders style tags as ANSI on TTY (`NO_COLOR` respected) and drops web/media tags, optional `--debug` inspection in `if`. |
+| **CLI** | `if-cli` / `if-lang` | Terminal play & scripting | Pure text terminal I/O, local file saves, renders style tags as ANSI on TTY (`NO_COLOR` respected) and drops web/media tags, optional `--debug` inspection in `if-lang`. |
 | **Embedded CLI** | `if-cli` (`-tags embedded`) | Single-binary distribution | Packages `data/` into `assets.blob` encrypted with AES-256-GCM (`if-encrypt`) for spoiler-free distribution. |
-| **Z-Machine** | `if-zcode` / `if --zcode` | Retro & cross-platform interpreters | Direct Go compiler emitting standard `.z5` / `.z8` story files for Frotz, `dfrotz`, Gargoyle, etc. Supports rooms, objects, inheritance, aliases, choices, loops, Unicode/umlauts, and `@save`/`@restore`. |
-| **Glulx (`.ulx`)** | `if-glulx` / `if --glulx` | Modern IF interpreters (32-bit + floats) | Direct Go compiler emitting **Glulx 3.1.2** binaries with Glk 0.7.5 Unicode I/O, 32-bit integers, IEEE-754 floats, full-memory `@save`/`@restore`/`@restart`, and no 64 KB RAM cap. |
-| **ANSI C89** | `if-c` / `if --c` | Maximum native portability | Self-contained, dependency-free **C89** transpiler (`cc -std=c89 -pedantic -Wall -Wextra -Werror game.c -lm`) compiling to native binaries on Linux, macOS, Windows, BSD, DOS, and embedded targets. |
-| **ES5 JavaScript (UMD)** | `if-js` / `if --js` | Browsers, `file://`, Node.js, embedded VMs | Compiles `.if` stories into a zero-dependency **ES5 UMD** `game.js` (and optional bundled HTML player sharing `pkg/web`'s shell) with `localStorage` or host-injected JSON saves. |
-| **Web Server (HTML/Multimedia)** | `if-server` / `if --server` | Rich browser & visual-novel games | Hosted HTTP REST API + vanilla HTML/JS/CSS client with split-screen graphics (`<# show_canvas #>`, `<# image #>`, `<# clear_canvas #>`), looping music & SFX (`<# play_music #>`, `<# play_sound #>`), and clickable choice buttons (`<# choice #>`). |
+| **Z-Machine** | `if-zcode` / `if-lang --zcode` | Retro & cross-platform interpreters | Direct Go compiler emitting standard `.z5` / `.z8` story files for Frotz, `dfrotz`, Gargoyle, etc. Supports rooms, objects, inheritance, aliases, choices, loops, Unicode/umlauts, and `@save`/`@restore`. |
+| **Glulx (`.ulx`)** | `if-glulx` / `if-lang --glulx` | Modern IF interpreters (32-bit + floats) | Direct Go compiler emitting **Glulx 3.1.2** binaries with Glk 0.7.5 Unicode I/O, 32-bit integers, IEEE-754 floats, full-memory `@save`/`@restore`/`@restart`, and no 64 KB RAM cap. |
+| **ANSI C89** | `if-c` / `if-lang --c` | Maximum native portability | Self-contained, dependency-free **C89** transpiler (`cc -std=c89 -pedantic -Wall -Wextra -Werror game.c -lm`) compiling to native binaries on Linux, macOS, Windows, BSD, DOS, and embedded targets. |
+| **ES5 JavaScript (UMD)** | `if-js` / `if-lang --js` | Browsers, `file://`, Node.js, embedded VMs | Compiles `.if` stories into a zero-dependency **ES5 UMD** `game.js` (and optional bundled HTML player sharing `pkg/web`'s shell) with `localStorage` or host-injected JSON saves. |
+| **Web Server (HTML/Multimedia)** | `if-server` / `if-lang --server` | Rich browser & visual-novel games | Hosted HTTP REST API + vanilla HTML/JS/CSS client with split-screen graphics (`<# show_canvas #>`, `<# image #>`, `<# clear_canvas #>`), looping music & SFX (`<# play_music #>`, `<# play_sound #>`), and clickable choice buttons (`<# choice #>`). |
 | **WebAssembly** | `if-wasm` | Static web hosting | Runs the full engine + HTML/multimedia UI client-side in the browser with `localStorage` saves and encrypted `assets.blob`. |
 | **Multiplayer MUD** | `if-mud-server` / `if-mud-client` | Shared-world multiplayer | Session-based REST server + terminal client with user accounts, password hashing, room broadcasts, `say`/`do`/`'` emotes, and `@user` whispers. |
-| **Developer Tooling** | `if --check`, `if --new`, `if-lsp` | Authoring & CI | Static story linter (broken links, stack underflows, unknown words), project scaffolder, and stdio LSP server for [if-vscode](https://github.com/davidseegert/if-vscode). |
+| **Developer Tooling** | `if-lang --check`, `if-lang --new`, `if-lsp` | Authoring & CI | Static story linter (broken links, stack underflows, unknown words), project scaffolder, and stdio LSP server for [if-vscode](https://github.com/davidseegert/if-vscode) and [if-zed](https://github.com/davidseegert/if-zed). |
 
 ### Language Highlights
 
@@ -62,7 +62,7 @@ Install the latest release with Go (requires Go 1.23+):
 go install github.com/davidseegert/if-lang/cmd/if-cli@latest
 go install github.com/davidseegert/if-lang/cmd/if-server@latest
 go install github.com/davidseegert/if-lang/cmd/if-mud-server@latest
-go install github.com/davidseegert/if-lang/cmd/if@latest
+go install github.com/davidseegert/if-lang/cmd/if-lang@latest
 go install github.com/davidseegert/if-lang/cmd/if-lsp@latest
 # Binaries land in $(go env GOPATH)/bin
 ```
@@ -74,30 +74,30 @@ Or build from source:
 go test ./...
 
 # Build unified developer binary (all modes + --debug)
-go build -tags dev -o if ./cmd/if
+go build -tags dev -o if-lang ./cmd/if-lang
 
 # Scaffold a new project (creates ./my_story)
-./if --new my_story
+./if-lang --new my_story
 
 # Play your project in the terminal
-./if -game my_story
+./if-lang -game my_story
 
 # Validate story files statically
-./if --check my_story
+./if-lang --check my_story
 
 # Compile to Z-machine (.z5 / .z8)
-./if --zcode -game my_story -out story.z5
+./if-lang --zcode -game my_story -out story.z5
 
 # Compile to Glulx 3.1.2 (.ulx)
-./if --glulx -game my_story -out story.ulx
+./if-lang --glulx -game my_story -out story.ulx
 
 # Transpile to portable ANSI C89 (.c) and compile natively
-./if --c -game my_story -out story.c
+./if-lang --c -game my_story -out story.c
 cc -std=c89 -O2 story.c -lm -o my_story
 
 # Compile to ES5 UMD JavaScript (.js) or a single-file HTML bundle
-./if --js -game my_story -out game.js
-./if --js -game my_story -html story.html -bundle
+./if-lang --js -game my_story -out game.js
+./if-lang --js -game my_story -html story.html -bundle
 ```
 
 ### Standalone Production Binaries
@@ -118,15 +118,15 @@ go build -ldflags="-s -w" -o if-lsp ./cmd/if-lsp
 ### Common Modes
 
 ```bash
-./if -game my_story                       # Single-player CLI
-./if --server -game my_story -port 8080   # Single-player web server
-./if --mud-server -game my_story -port 8080  # Multiplayer MUD server
-./if --mud-client                         # Terminal MUD client
-./if --lsp                                # Language Server over stdio
-./if --zcode -game my_story -out story.z8 -version 8
-./if --glulx -game my_story -out story.ulx
-./if --c -game my_story -out story.c
-./if --js -game my_story -out game.js
+./if-lang -game my_story                       # Single-player CLI
+./if-lang --server -game my_story -port 8080   # Single-player web server
+./if-lang --mud-server -game my_story -port 8080  # Multiplayer MUD server
+./if-lang --mud-client                         # Terminal MUD client
+./if-lang --lsp                                # Language Server over stdio
+./if-lang --zcode -game my_story -out story.z8 -version 8
+./if-lang --glulx -game my_story -out story.ulx
+./if-lang --c -game my_story -out story.c
+./if-lang --js -game my_story -out game.js
 ```
 
 ## Repository Structure

@@ -244,7 +244,7 @@ func TestSharedVariablesShardingUnsetAndLookPreservation(t *testing.T) {
 		"variables.if": "$* world_day 1\n$ personal_score 0\n",
 		"rooms/_main.if": `$* gate_open false
 $ visited false
-Gate $gate_open Day $world_day Score $personal_score Player $_player Name $_player_name
+Gate $gate_open Day $world_day Score $personal_score User $_mud_user Player $_player Name $_player_name
 
 ! open_gate
     : set $gate_open true
@@ -286,8 +286,8 @@ Gate $gate_open Day $world_day Score $personal_score Player $_player Name $_play
 	bobIO.reset()
 	bob.RunTurn("look")
 	lookOut := bobIO.text()
-	if !strings.Contains(lookOut, "Gate true Day 2 Score 0 Player bob Name Bob") {
-		t.Fatalf("Bob look = %q, expected preserved shared state and $_player/$_player_name", lookOut)
+	if !strings.Contains(lookOut, "Gate true Day 2 Score 0 User bob Player @_player Name Bob") {
+		t.Fatalf("Bob look = %q, expected preserved shared state and $_mud_user/$_player/$_player_name", lookOut)
 	}
 
 	// Verify sharded files on disk under _world/
@@ -436,7 +436,7 @@ func TestSharedUniqueObjectsContainersGiveAndLifecycle(t *testing.T) {
 	aliceIO.reset()
 	alice.RunTurn("status")
 	aOut := aliceIO.text()
-	if !strings.Contains(aOut, "HAS_CROWN true") || !strings.Contains(aOut, "HOLDER alice") || !strings.Contains(aOut, "PARENT _inventory") {
+	if !strings.Contains(aOut, "HAS_CROWN true") || !strings.Contains(aOut, "HOLDER alice") || !strings.Contains(aOut, "PARENT @_player") {
 		t.Fatalf("Alice status unexpected: %q", aOut)
 	}
 
@@ -461,8 +461,8 @@ func TestSharedUniqueObjectsContainersGiveAndLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected crown shard %s: %v", crownShard, err)
 	}
-	if !strings.Contains(string(cb), "@golden_crown$_location _inventory:alice") {
-		t.Fatalf("crown shard = %q, want _inventory:alice", string(cb))
+	if !strings.Contains(string(cb), "@golden_crown$_location @_player:alice") {
+		t.Fatalf("crown shard = %q, want @_player:alice", string(cb))
 	}
 
 	// Containment invariant: moving @* golden_crown into personal @ bag fails

@@ -58,7 +58,7 @@ type objVarRefSpec struct {
 }
 
 const (
-	sysMud        = 0
+	sysFalseFlag  = 0
 	sysRoom       = 1
 	sysAmount     = 2
 	sysLocation   = 3
@@ -68,11 +68,10 @@ const (
 	sysName       = 7
 	sysRoomName   = 8
 	sysObjectName = 9
-	sysGo         = 10
-	sysJS         = 11
-	sysC          = 12
-	sysZ          = 13
-	sysGlulx      = 14
+	sysZ          = 10
+	sysPlayer     = 11
+	sysPlayerName = 12
+	sysMudUser    = 13
 )
 
 const (
@@ -139,6 +138,7 @@ const (
 	gFrameDepth     = 50
 	gLookDepth      = 51
 	gOutputSeq      = 52
+	gCurPlayer      = 53
 )
 
 type varScopeSpec struct {
@@ -251,10 +251,11 @@ type compiler struct {
 	tempList []string
 
 	// Object state slots
-	objStateMap  map[objStateKey]uint16
-	objStates    []objStateSpec
-	objStateSort []int
-	globalObjMap map[string]int // lowercase obj name -> global compiledObj index
+	objStateMap   map[objStateKey]uint16
+	objStates     []objStateSpec
+	objStateSort  []int
+	playerStateID uint16
+	globalObjMap  map[string]int // lowercase obj name -> global compiledObj index
 
 	varOpenID    uint16
 	varSysOpenID uint16
@@ -959,7 +960,6 @@ func (c *compiler) collectAll() {
 	c.internValueString("true")
 	c.internValueString("false")
 	c.internValueString("ERROR")
-	c.internValueString("_inventory")
 	c.internValueString("#_hidden")
 	c.internValueString("0")
 	c.internValueString(c.proj.Config["_prompt"])
@@ -1100,6 +1100,15 @@ func (c *compiler) collectAll() {
 		}
 	}
 
+	// Ensure @_player has its starting room resolved
+	startRoomName := c.proj.ResolveStartRoom(false)
+	startRoomID := c.roomIDMap[startRoomName]
+	if startRoomID == 0 && len(c.rooms) > 0 {
+		startRoomID = 1
+	}
+	c.playerStateID = c.internObjState(0, "_player")
+	c.objStates[c.playerStateID].initLoc = int16(startRoomID)
+
 	// Deterministic display-name sort order
 	c.objStateSort = make([]int, len(c.objStates))
 	for i := range c.objStateSort {
@@ -1137,9 +1146,6 @@ func (c *compiler) resolveAuthoredLocation(roomID uint16, raw string) int16 {
 	}
 	if unq, err := strconv.Unquote(raw); err == nil {
 		raw = strings.TrimSpace(unq)
-	}
-	if strings.EqualFold(raw, "_inventory") {
-		return -1
 	}
 	if strings.EqualFold(raw, "#_hidden") {
 		return -2
@@ -1320,7 +1326,7 @@ func (c *compiler) collectVarToken(roomID, objNameID uint16, tok string) {
 		c.internTempSlot(tok)
 		return
 	}
-	if tok == "$_mud" || tok == "$_go" || tok == "$_js" || tok == "$_c" || tok == "$_z" || tok == "$_glulx" || tok == "$_php" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" || tok == "$_ai_mode" || tok == "$$_ai_mode" || tok == "$_player" || tok == "$$_player" || tok == "$_player_name" || tok == "$$_player_name" {
+	if tok == "$_mud" || tok == "$_go" || tok == "$_js" || tok == "$_c" || tok == "$_z" || tok == "$_glulx" || tok == "$_php" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" || tok == "$_ai_mode" || tok == "$$_ai_mode" || tok == "$_player" || tok == "$$_player" || tok == "$_player_name" || tok == "$$_player_name" || tok == "$_mud_user" || tok == "$$_mud_user" {
 		return
 	}
 	if strings.HasSuffix(tok, "$_name") {
@@ -1589,6 +1595,10 @@ func sanitizeSym(s string) string {
 	return b.String()
 }
 
+func isInternalObjectWord(w string) bool {
+	return strings.HasPrefix(w, "_") || strings.Contains(w, ":")
+}
+
 // expandObjectAlts compiles the canonical entry once, then clones it per
 // stacked-@ alternative with that alternative's own mandatory/optional word
 // ranges. All entries share name/state/commands/parent identity.
@@ -1609,23 +1619,37 @@ func (c *compiler) expandObjectAlts(roomID uint16, obj *ir.ObjectDef) []compiled
 		}
 		e := base
 		e.mandStart = len(c.wordIDList)
+		internalAlt := false
 		for _, w := range obj.Alts[i] {
-			if wid := c.internWord(w); wid != 0 {
-				c.wordIDList = append(c.wordIDList, wid)
+			if isInternalObjectWord(w) {
+				internalAlt = true
+				break
 			}
 		}
-		e.mandCount = len(c.wordIDList) - e.mandStart
-		var opts []string
-		if i < len(obj.AltOptionals) {
-			opts = obj.AltOptionals[i]
-		}
-		e.optStart = len(c.wordIDList)
-		for _, w := range opts {
-			if wid := c.internWord(w); wid != 0 {
-				c.wordIDList = append(c.wordIDList, wid)
+		if internalAlt {
+			e.nameWordID = 0
+			e.mandCount = 0
+			e.optStart = len(c.wordIDList)
+			e.optCount = 0
+		} else {
+			for _, w := range obj.Alts[i] {
+				if wid := c.internWord(w); wid != 0 {
+					c.wordIDList = append(c.wordIDList, wid)
+				}
 			}
+			e.mandCount = len(c.wordIDList) - e.mandStart
+			var opts []string
+			if i < len(obj.AltOptionals) {
+				opts = obj.AltOptionals[i]
+			}
+			e.optStart = len(c.wordIDList)
+			for _, w := range opts {
+				if wid := c.internWord(w); wid != 0 {
+					c.wordIDList = append(c.wordIDList, wid)
+				}
+			}
+			e.optCount = len(c.wordIDList) - e.optStart
 		}
-		e.optCount = len(c.wordIDList) - e.optStart
 		entries[i] = e
 	}
 	return entries
@@ -1645,20 +1669,33 @@ func (c *compiler) compileObjectDef(roomID uint16, obj *ir.ObjectDef) compiledOb
 	guardSym := c.compileGuards(roomID, oid, obj.Guards)
 
 	mandStart := len(c.wordIDList)
+	internalBase := isInternalObjectWord(obj.Name)
 	for _, w := range obj.Names {
-		if wid := c.internWord(w); wid != 0 {
-			c.wordIDList = append(c.wordIDList, wid)
+		if isInternalObjectWord(w) {
+			internalBase = true
+			break
 		}
 	}
-	mandCount := len(c.wordIDList) - mandStart
-
+	mandCount := 0
 	optStart := len(c.wordIDList)
-	for _, w := range obj.OptionalNames {
-		if wid := c.internWord(w); wid != 0 {
-			c.wordIDList = append(c.wordIDList, wid)
+	optCount := 0
+	var nameWordID uint16
+	if !internalBase {
+		nameWordID = c.internWord(obj.Name)
+		for _, w := range obj.Names {
+			if wid := c.internWord(w); wid != 0 {
+				c.wordIDList = append(c.wordIDList, wid)
+			}
 		}
+		mandCount = len(c.wordIDList) - mandStart
+		optStart = len(c.wordIDList)
+		for _, w := range obj.OptionalNames {
+			if wid := c.internWord(w); wid != 0 {
+				c.wordIDList = append(c.wordIDList, wid)
+			}
+		}
+		optCount = len(c.wordIDList) - optStart
 	}
-	optCount := len(c.wordIDList) - optStart
 
 	cmdStart := len(c.compiledCmds)
 	for i := range obj.Commands {
@@ -1668,7 +1705,7 @@ func (c *compiler) compileObjectDef(roomID uint16, obj *ir.ObjectDef) compiledOb
 
 	return compiledObj{
 		nameID:      oid,
-		nameWordID:  c.internWord(obj.Name),
+		nameWordID:  nameWordID,
 		stateID:     stateID,
 		roomID:      roomID,
 		descSym:     descSym,
@@ -2227,6 +2264,8 @@ func (c *compiler) emitScriptWord(rb *RoutineBuilder, roomID, objNameID uint16, 
 		rb.Call1N(SymPacked("rt_word_use"))
 	case "player_has":
 		rb.Call1N(SymPacked("rt_word_has"))
+	case "player_set":
+		rb.Call1N(SymPacked("rt_word_player_set"))
 	case "object_move":
 		rb.Call1N(SymPacked("rt_word_object_move"))
 	case "object_hide":
@@ -2268,7 +2307,7 @@ func (c *compiler) emitScriptWord(rb *RoutineBuilder, roomID, objNameID uint16, 
 	case "object_holder":
 		rb.Call1N(SymPacked("rt_pop_raw"))
 		rb.CallN(SymPacked("rt_push"), Imm(tyStr), Imm(int(c.internValueString(""))))
-	case "mud_say", "mud_emote", "mud_broadcast", "mud_whisper", "mud_give", "mud_online", "mud_login", "mud_logout", "mud_create_user", "mud_delete_user", "mud_change_username", "mud_change_password":
+	case "mud_say", "mud_emote", "mud_broadcast", "mud_whisper", "mud_give", "mud_online", "mud_players_here", "mud_login", "mud_logout", "mud_create_user", "mud_delete_user", "mud_change_username", "mud_change_password":
 		c.warnOnce("mud_word_"+word, fmt.Sprintf("MUD word %q is not supported in Z-machine CLI mode", word))
 		rb.Call1N(SymPacked("rt_word_unsupported_mud"))
 	default:
@@ -2358,32 +2397,24 @@ func (c *compiler) emitPushVarRef(rb *RoutineBuilder, roomID, objNameID uint16, 
 		rb.CallN(SymPacked("rt_push"), Imm(tyStr), Imm(int(c.internValueString("off"))))
 		return
 	}
-	if tok == "$_player" || tok == "$$_player" || tok == "$_player_name" || tok == "$$_player_name" {
-		rb.CallN(SymPacked("rt_push"), Imm(tyStr), Imm(int(c.internValueString(""))))
+	if tok == "$_player" || tok == "$$_player" {
+		rb.CallN(SymPacked("rt_push"), Imm(tySysVar), Imm(sysPlayer<<12))
 		return
 	}
-	if tok == "$_mud" {
-		rb.CallN(SymPacked("rt_push"), Imm(tySysVar), Imm(sysMud<<12))
+	if tok == "$_player_name" || tok == "$$_player_name" {
+		rb.CallN(SymPacked("rt_push"), Imm(tySysVar), Imm(sysPlayerName<<12))
 		return
 	}
-	if tok == "$_go" {
-		rb.CallN(SymPacked("rt_push"), Imm(tySysVar), Imm(sysGo<<12))
+	if tok == "$_mud_user" || tok == "$$_mud_user" {
+		rb.CallN(SymPacked("rt_push"), Imm(tySysVar), Imm(sysMudUser<<12))
 		return
 	}
-	if tok == "$_js" {
-		rb.CallN(SymPacked("rt_push"), Imm(tySysVar), Imm(sysJS<<12))
-		return
-	}
-	if tok == "$_c" {
-		rb.CallN(SymPacked("rt_push"), Imm(tySysVar), Imm(sysC<<12))
+	if tok == "$_mud" || tok == "$_go" || tok == "$_js" || tok == "$_c" || tok == "$_glulx" || tok == "$_php" {
+		rb.CallN(SymPacked("rt_push"), Imm(tySysVar), Imm(sysFalseFlag<<12))
 		return
 	}
 	if tok == "$_z" {
 		rb.CallN(SymPacked("rt_push"), Imm(tySysVar), Imm(sysZ<<12))
-		return
-	}
-	if tok == "$_glulx" || tok == "$_php" {
-		rb.CallN(SymPacked("rt_push"), Imm(tySysVar), Imm(sysGlulx<<12))
 		return
 	}
 	if tok == "$_room" {

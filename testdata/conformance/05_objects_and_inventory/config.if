@@ -1,5 +1,4 @@
 $ _prompt "> "
-$ _start_room "#shop"
 $ _language "EN"
 $ _message_inventory_empty "Inventory is empty."
 $ _message_inventory_header "Inventory:"

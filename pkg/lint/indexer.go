@@ -135,27 +135,32 @@ func formatWordParamsSig(wordName string, params []ir.WordParam, variadic bool) 
 
 // Index holds the workspace symbol index for a .if game directory.
 type Index struct {
-	GameDir     string
-	Rooms       map[string]SymbolDef   // Normalized room name -> SymbolDef
-	Objects     map[string][]SymbolDef // Normalized object name -> []SymbolDef (global & room-scoped)
-	Words       map[string]SymbolDef   // Normalized global custom word name -> SymbolDef
-	ScopedWords map[string][]SymbolDef // Normalized custom word name -> all definitions (global, room, object)
-	Callbacks   map[string]SymbolDef   // Normalized callback name -> SymbolDef
-	Variables   map[string][]SymbolDef // Normalized variable name (without $ or &) -> []SymbolDef
-	Commands    []SymbolDef            // Global commands
-	Overlays    map[string]string      // Absolute file path -> unsaved buffer content
+	GameDir              string
+	StartRoom            string // Starting room from objects/_player.if $_location (defaults to "_login" if rooms/_login.if exists, else "_main")
+	hasExplicitStartRoom bool
+	Rooms                map[string]SymbolDef   // Normalized room name -> SymbolDef
+	Objects              map[string][]SymbolDef // Normalized object name -> []SymbolDef (global & room-scoped)
+	Words                map[string]SymbolDef   // Normalized global custom word name -> SymbolDef
+	ScopedWords          map[string][]SymbolDef // Normalized custom word name -> all definitions (global, room, object)
+	Callbacks            map[string]SymbolDef   // Normalized callback name -> SymbolDef
+	Variables            map[string][]SymbolDef // Normalized variable name (without $ or &) -> []SymbolDef
+	Commands             []SymbolDef            // Global and room commands
+	Aliases              map[string][]string    // Normalized word -> synonym group
+	Overlays             map[string]string      // Absolute file path -> unsaved buffer content
 }
 
 // NewIndex creates a new empty Index for gameDir.
 func NewIndex(gameDir string) *Index {
 	return &Index{
 		GameDir:     gameDir,
+		StartRoom:   "_main",
 		Rooms:       make(map[string]SymbolDef),
 		Objects:     make(map[string][]SymbolDef),
 		Words:       make(map[string]SymbolDef),
 		ScopedWords: make(map[string][]SymbolDef),
 		Callbacks:   make(map[string]SymbolDef),
 		Variables:   make(map[string][]SymbolDef),
+		Aliases:     make(map[string][]string),
 		Overlays:    make(map[string]string),
 	}
 }
@@ -251,11 +256,16 @@ func (idx *Index) ReadFile(filePath string) (string, error) {
 
 // Rebuild scans the game directory and populates all workspace symbol tables.
 func (idx *Index) Rebuild() error {
+	idx.StartRoom = "_main"
+	idx.hasExplicitStartRoom = false
 	idx.Rooms = make(map[string]SymbolDef)
 	idx.Objects = make(map[string][]SymbolDef)
 	idx.Words = make(map[string]SymbolDef)
+	idx.ScopedWords = make(map[string][]SymbolDef)
+	idx.Callbacks = make(map[string]SymbolDef)
 	idx.Variables = make(map[string][]SymbolDef)
 	idx.Commands = nil
+	idx.Aliases = make(map[string][]string)
 
 	if idx.GameDir == "" {
 		return nil
@@ -376,7 +386,68 @@ func (idx *Index) Rebuild() error {
 		}
 	}
 
+	// 5. Index Aliases (aliases.if and aliases/*.if)
+	if aliasesFile := filepath.Join(idx.GameDir, "aliases.if"); fileExists(aliasesFile) {
+		if content, err := idx.ReadFile(aliasesFile); err == nil {
+			idx.indexAliases(content)
+		}
+	}
+	aliasesDir := filepath.Join(idx.GameDir, "aliases")
+	if entries, err := os.ReadDir(aliasesDir); err == nil {
+		for _, entry := range entries {
+			if !entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") && strings.HasSuffix(entry.Name(), ".if") {
+				fullPath := filepath.Join(aliasesDir, entry.Name())
+				if content, err := idx.ReadFile(fullPath); err == nil {
+					idx.indexAliases(content)
+				}
+			}
+		}
+	}
+
+	// Ensure built-in @_player object is always known
+	if _, ok := idx.Objects["_player"]; !ok {
+		idx.Objects["_player"] = []SymbolDef{{
+			Name:          "_player",
+			Kind:          SymbolObject,
+			Detail:        "Built-in Player Object (@_player)",
+			Documentation: "Default active player object. Customize in `objects/_player.if`.",
+			Scope:         "global",
+		}}
+	}
+	if !idx.hasExplicitStartRoom {
+		if _, hasLogin := idx.Rooms["_login"]; hasLogin {
+			idx.StartRoom = "_login"
+		}
+	}
+
 	return nil
+}
+
+func (idx *Index) indexAliases(content string) {
+	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+	var group []string
+	flush := func() {
+		if len(group) == 0 {
+			return
+		}
+		copied := append([]string(nil), group...)
+		for _, w := range copied {
+			idx.Aliases[NormalizeKey(w)] = copied
+		}
+		group = nil
+	}
+	for _, line := range lines {
+		t := strings.TrimSpace(line)
+		if t == "" {
+			flush()
+			continue
+		}
+		if strings.HasPrefix(t, "'") {
+			continue
+		}
+		group = append(group, t)
+	}
+	flush()
 }
 
 // ParseDocumentSymbols extracts hierarchical DocumentSymbol definitions for a single file.
@@ -727,6 +798,28 @@ func (idx *Index) indexFileSymbols(filePath, content, scope string) {
 			}
 
 		case "!":
+			if len(tokens) >= 2 {
+				cmdParts := make([]string, 0, len(tokens)-1)
+				for _, t := range tokens[1:] {
+					cmdParts = append(cmdParts, t.Value)
+				}
+				cmdScope := scope
+				if currentObjName != "" && indent > currentObjIndent {
+					if scope != "global" {
+						cmdScope = scope + "@" + NormalizeKey(currentObjName)
+					} else {
+						cmdScope = "@" + NormalizeKey(currentObjName)
+					}
+				}
+				idx.Commands = append(idx.Commands, SymbolDef{
+					Name:          strings.Join(cmdParts, " "),
+					Kind:          SymbolCommand,
+					Detail:        "Command (" + cmdScope + ")",
+					Documentation: extractSectionPreview(lines, lineIdx),
+					Location:      Location{File: filePath, Line: lineIdx, StartCol: tokens[0].StartCol, EndCol: tokens[len(tokens)-1].EndCol},
+					Scope:         cmdScope,
+				})
+			}
 			// Index command parameter placeholder variables like ! buy <number$amount:1..10> or <word&item>
 			for _, tok := range tokens[1:] {
 				for _, part := range commandTokenParts(tok) {
@@ -785,6 +878,16 @@ func (idx *Index) indexFileSymbols(filePath, content, scope string) {
 					}
 				}
 				norm := NormalizeKey(varName)
+				if norm == "_location" && varScope == "@_player" && valStr != "" {
+					cleanStart := strings.Trim(valStr, "\"")
+					if strings.HasPrefix(cleanStart, "#") && !strings.EqualFold(cleanStart, "#_hidden") {
+						cleanStart = strings.TrimPrefix(cleanStart, "#")
+						if cleanStart != "" {
+							idx.StartRoom = cleanStart
+							idx.hasExplicitStartRoom = true
+						}
+					}
+				}
 				idx.Variables[norm] = append(idx.Variables[norm], SymbolDef{
 					Name:          varName,
 					Kind:          SymbolVariable,

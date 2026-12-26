@@ -1,0 +1,13 @@
+@ alice
+    $ _location #study
+    $ _name "Alice"
+    Alice is here.
+@ ghost
+    $ _location #_hidden
+    A ghost.
+@ coin
+    $ _location #foyer
+    A shiny coin.
+@ key
+    $ _location @alice
+    A brass key.

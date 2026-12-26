@@ -11,7 +11,7 @@ import (
 func TestCompileSharedAndMudMetadata(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
-		"config.if":    "$ _start_room \"#_main\"\n$ _shared_drop_on_logout true\n",
+		"config.if":    "$ _mud_shared_drop_on_logout true\n",
 		"variables.if": "$ personal 1\n$* world_lever false\n",
 		"rooms/_main.if": `$* gate_open false
 @* crown

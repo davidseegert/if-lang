@@ -1,6 +1,5 @@
 $ _id "optional-command-words"
 $ _title "Optional Command Words"
-$ _start_room "#_main"
 $ _language "EN"
 $ _prompt "> "
 $ _message_unknown_command "UNKNOWN"

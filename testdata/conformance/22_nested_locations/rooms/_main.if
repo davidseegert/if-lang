@@ -61,7 +61,7 @@ Study Room
 	: player_take @pouch
 	: object_move @coin @pouch
 	coin_in_inv: ..
-	: print object_inside @coin "_inventory"
+	: print object_inside @coin $_player
 	..
 	has_coin: ..
 	: print player_has @coin

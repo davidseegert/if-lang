@@ -356,7 +356,7 @@ func (e *Engine) buildAICatalog(room room, roomData string) *aiTurnCatalog {
 			if !e.objectInScope(baseKey, locState, "#_hidden") {
 				continue
 			}
-			if e.effectiveParent(baseKey, locState) == "_inventory" {
+			if e.isCurrentPlayerInventoryParent(e.effectiveParent(baseKey, locState)) {
 				if amtStr, ok := locState[baseKey+"$_amount"]; ok {
 					if amt, err := strconv.Atoi(amtStr); err == nil && amt <= 0 {
 						continue

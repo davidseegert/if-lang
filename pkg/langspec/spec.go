@@ -676,7 +676,7 @@ var Words = []WordSpec{
 	{
 		Name:         "player_take",
 		Signature:    "<@object> → (void)",
-		Description:  "Adds an object to the player's inventory (increments $_amount and sets $_location to _inventory).",
+		Description:  "Adds an object to the active player's inventory (increments $_amount and sets $_location to $_player).",
 		Category:     "Variables & Inventory",
 		PopCount:     1,
 		PushCount:    0,
@@ -701,6 +701,16 @@ var Words = []WordSpec{
 		PopCount:     1,
 		PushCount:    0,
 		Example:      ": player_use @potion",
+		GrammarGroup: GroupInventory,
+	},
+	{
+		Name:         "player_set",
+		Signature:    "<@object> → (void)",
+		Description:  "Switches the active player character ($_player) to the specified object, updating $_room and inventory context accordingly.",
+		Category:     "Variables & Inventory",
+		PopCount:     1,
+		PushCount:    0,
+		Example:      ": player_set @detective",
 		GrammarGroup: GroupInventory,
 	},
 	{
@@ -765,8 +775,8 @@ var Words = []WordSpec{
 	},
 	{
 		Name:         "object_move",
-		Signature:    "<@object> <#room|@parent|_inventory> → (void)",
-		Description:  "Moves an object to a #room, #_hidden, _inventory, or inside/on another object (@parent) by setting its $_location parent pointer, and resets its carried amount to 0. Rejects moves that would create a cycle.",
+		Signature:    "<@object> <#room|@parent> → (void)",
+		Description:  "Moves an object to a #room, #_hidden, or inside/on another object (@parent, including $_player) by setting its $_location parent pointer, and resets its carried amount to 0. Rejects moves that would create a cycle or hide the active player.",
 		Category:     "Variables & Inventory",
 		PopCount:     2,
 		PushCount:    0,
@@ -776,7 +786,7 @@ var Words = []WordSpec{
 	{
 		Name:         "object_parent",
 		Signature:    "<@object> → <parent>",
-		Description:  "Pushes the object's direct parent: @parent, #room, _inventory, or #_hidden. State $_location wins over the authored $ _location default.",
+		Description:  "Pushes the object's direct parent: @parent (including @_player), #room, or #_hidden. State $_location wins over the authored $ _location default.",
 		Category:     "Variables & Inventory",
 		PopCount:     1,
 		PushCount:    1,
@@ -786,7 +796,7 @@ var Words = []WordSpec{
 	{
 		Name:         "object_holder",
 		Signature:    "<@object> → <string>",
-		Description:  "In MUD mode, pushes the canonical lowercase username holding a shared @* object (matching $_player), or \"\" if unheld or in single-player mode.",
+		Description:  "In MUD mode, pushes the canonical lowercase username holding a shared @* object (matching $_mud_user), or \"\" if unheld or in single-player mode.",
 		Category:     "Variables & Inventory",
 		PopCount:     1,
 		PushCount:    1,
@@ -981,6 +991,17 @@ var Words = []WordSpec{
 		Unsupported:  mudUnsupported(),
 	},
 	{
+		Name:         "mud_players_here",
+		Signature:    "(void) → <name>...",
+		Description:  "Pushes display names of other online players currently in the same room (first on top, excluding self) for %var loops (MUD mode).",
+		Category:     "Multiplayer MUD",
+		PopCount:     0,
+		PushCount:    -1,
+		Example:      "%p mud_players_here",
+		GrammarGroup: GroupMUD,
+		Unsupported:  mudUnsupported(),
+	},
+	{
 		Name:         "mud_whisper",
 		Signature:    "<user> <message> → (void)",
 		Description:  "Sends a private message to an online player (MUD mode).",
@@ -1075,7 +1096,7 @@ var SystemVars = []SystemVarSpec{
 	},
 	{
 		Name:        "$_location",
-		Description: "Current location of an object (`_inventory` or `#room`).",
+		Description: "Current location of an object (`#room`, `@_player` / `@parent`, or `#_hidden`).",
 		DefaultVal:  "",
 		ReadOnly:    true,
 	},
@@ -1093,13 +1114,19 @@ var SystemVars = []SystemVarSpec{
 	},
 	{
 		Name:        "$_player",
-		Description: "Canonical lowercase username of the logged-in player in MUD mode (e.g. `\"alice\"`), or `\"\"` when logged out or outside MUD mode.",
-		DefaultVal:  "\"\"",
+		Description: "Reference to the currently active player object (e.g. `@_player`, `@detective`).",
+		DefaultVal:  "\"@_player\"",
 		ReadOnly:    true,
 	},
 	{
 		Name:        "$_player_name",
-		Description: "Original-cased display name of the logged-in player in MUD mode (e.g. `\"Alice\"`), or `\"\"` when logged out or outside MUD mode.",
+		Description: "Display name of the currently active player object (from its `$_name`, or the logged-in user's display name in MUD mode).",
+		DefaultVal:  "\"\"",
+		ReadOnly:    true,
+	},
+	{
+		Name:        "$_mud_user",
+		Description: "Canonical lowercase username of the logged-in account in MUD mode (e.g. `\"alice\"`), or `\"\"` when logged out or outside MUD mode.",
 		DefaultVal:  "\"\"",
 		ReadOnly:    true,
 	},
@@ -1254,12 +1281,6 @@ var SystemVars = []SystemVarSpec{
 		ReadOnly:    true,
 	},
 	{
-		Name:        "$_start_room",
-		Description: "Starting room reference when a new game begins.",
-		DefaultVal:  "\"#_main\"",
-		ReadOnly:    true,
-	},
-	{
 		Name:        "$_language",
 		Description: "Default engine language code (`EN`, `DE`).",
 		DefaultVal:  "\"EN\"",
@@ -1292,6 +1313,18 @@ var SystemVars = []SystemVarSpec{
 	{
 		Name:        "$_describe_dropped_objects",
 		Description: "When true, every room render (start/reset, goto, look) prints a blank line followed by the descriptions of direct room occupants whose current parent differs from their authored initial location (object_moved). Default false. If _describe_room_objects is also true, each object prints once.",
+		DefaultVal:  "false",
+		ReadOnly:    true,
+	},
+	{
+		Name:        "$_mud_describe_room_players",
+		Description: "When true in MUD mode, room renders automatically list other online players in the room. Default true; set false to render them manually with mud_players_here.",
+		DefaultVal:  "true",
+		ReadOnly:    true,
+	},
+	{
+		Name:        "$_mud_shared_drop_on_logout",
+		Description: "When true in MUD mode, shared @* items held by a player are released/dropped when that player logs out or disconnects. Default false.",
 		DefaultVal:  "false",
 		ReadOnly:    true,
 	},

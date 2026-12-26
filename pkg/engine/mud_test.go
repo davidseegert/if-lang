@@ -152,7 +152,7 @@ func TestMudCommands(t *testing.T) {
 
 		// Setup inventory for activeUser
 		e.writeKeyValue(e.getCurrentFilePath(), "@apple$_amount", "1")
-		e.writeKeyValue(e.getCurrentFilePath(), "@apple$_location", "_inventory")
+		e.writeKeyValue(e.getCurrentFilePath(), "@apple$_location", "@_player")
 
 		// Push arguments: give offlineUser @apple 1
 		e.stackPushInteger(1) // amount
@@ -185,7 +185,7 @@ func TestMudCommands(t *testing.T) {
 
 		// Setup activeUser inventory: 5 coins
 		e.writeKeyValue(e.getCurrentFilePath(), "@coin$_amount", "5")
-		e.writeKeyValue(e.getCurrentFilePath(), "@coin$_location", "_inventory")
+		e.writeKeyValue(e.getCurrentFilePath(), "@coin$_location", "@_player")
 
 		// Setup otherUser file
 		otherUserPath := filepath.Join(e.getGameSaveFolderPath(), "otheruser.if")

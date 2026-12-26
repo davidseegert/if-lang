@@ -12,7 +12,7 @@ import (
 	"github.com/davidseegert/if-lang/pkg/version"
 )
 
-// Server implements the Language Server Protocol for .if files.
+// Server implements the Language Server Protocol for .if and .iftest files.
 type Server struct {
 	transport *Transport
 	index     *lint.Index
@@ -132,11 +132,53 @@ func (s *Server) handleMessage(msg IncomingMessage) {
 			s.reply(msg.ID, hover)
 		}
 
+	case "textDocument/signatureHelp":
+		var params SignatureHelpParams
+		if err := json.Unmarshal(msg.Params, &params); err == nil {
+			sig := s.onSignatureHelp(params)
+			s.reply(msg.ID, sig)
+		}
+
 	case "textDocument/definition":
 		var params TextDocumentPositionParams
 		if err := json.Unmarshal(msg.Params, &params); err == nil {
 			locs := s.onDefinition(params)
 			s.reply(msg.ID, locs)
+		}
+
+	case "textDocument/references":
+		var params ReferenceParams
+		if err := json.Unmarshal(msg.Params, &params); err == nil {
+			locs := s.onReferences(params)
+			s.reply(msg.ID, locs)
+		}
+
+	case "textDocument/prepareRename":
+		var params TextDocumentPositionParams
+		if err := json.Unmarshal(msg.Params, &params); err == nil {
+			res := s.onPrepareRename(params)
+			s.reply(msg.ID, res)
+		}
+
+	case "textDocument/rename":
+		var params RenameParams
+		if err := json.Unmarshal(msg.Params, &params); err == nil {
+			edit := s.onRename(params)
+			s.reply(msg.ID, edit)
+		}
+
+	case "textDocument/codeAction":
+		var params CodeActionParams
+		if err := json.Unmarshal(msg.Params, &params); err == nil {
+			actions := s.onCodeAction(params)
+			s.reply(msg.ID, actions)
+		}
+
+	case "textDocument/codeLens":
+		var params CodeLensParams
+		if err := json.Unmarshal(msg.Params, &params); err == nil {
+			lenses := s.onCodeLens(params)
+			s.reply(msg.ID, lenses)
 		}
 
 	case "textDocument/documentSymbol":
@@ -145,6 +187,45 @@ func (s *Server) handleMessage(msg IncomingMessage) {
 			syms := s.onDocumentSymbol(params)
 			s.reply(msg.ID, syms)
 		}
+
+	case "workspace/symbol":
+		var params WorkspaceSymbolParams
+		if err := json.Unmarshal(msg.Params, &params); err == nil {
+			syms := s.onWorkspaceSymbol(params)
+			s.reply(msg.ID, syms)
+		}
+
+	case "textDocument/formatting":
+		var params DocumentFormattingParams
+		if err := json.Unmarshal(msg.Params, &params); err == nil {
+			edits := s.onFormatting(params)
+			s.reply(msg.ID, edits)
+		}
+
+	case "textDocument/foldingRange":
+		var params FoldingRangeParams
+		if err := json.Unmarshal(msg.Params, &params); err == nil {
+			ranges := s.onFoldingRange(params)
+			s.reply(msg.ID, ranges)
+		}
+
+	case "textDocument/inlayHint":
+		var params InlayHintParams
+		if err := json.Unmarshal(msg.Params, &params); err == nil {
+			hints := s.onInlayHint(params)
+			s.reply(msg.ID, hints)
+		}
+
+	case "textDocument/semanticTokens/full":
+		var params SemanticTokensParams
+		if err := json.Unmarshal(msg.Params, &params); err == nil {
+			tokens := s.onSemanticTokensFull(params)
+			s.reply(msg.ID, tokens)
+		}
+
+	case "if/roomGraph":
+		res := s.onRoomGraph()
+		s.reply(msg.ID, res)
 
 	default:
 		// If it's a request (has an ID), respond with nil result so client doesn't hang
@@ -176,11 +257,29 @@ func (s *Server) onInitialize(id json.RawMessage, params InitializeParams) {
 		Capabilities: ServerCapabilities{
 			TextDocumentSync: 1, // Full document sync
 			CompletionProvider: &CompletionOptions{
-				TriggerCharacters: []string{"#", "@", "$", "&", ":", ";", " "},
+				TriggerCharacters: []string{"#", "@", "$", "&", ":", ";", "~", "^", "<", " "},
 			},
-			HoverProvider:          true,
-			DefinitionProvider:     true,
-			DocumentSymbolProvider: true,
+			HoverProvider: true,
+			SignatureHelpProvider: &SignatureHelpOptions{
+				TriggerCharacters: []string{" ", "("},
+			},
+			DefinitionProvider:         true,
+			ReferencesProvider:         true,
+			DocumentSymbolProvider:     true,
+			WorkspaceSymbolProvider:    true,
+			CodeActionProvider:         true,
+			CodeLensProvider:           &CodeLensOptions{},
+			DocumentFormattingProvider: true,
+			RenameProvider:             &RenameOptions{PrepareProvider: true},
+			FoldingRangeProvider:       true,
+			InlayHintProvider:          true,
+			SemanticTokensProvider: &SemanticTokensOptions{
+				Legend: SemanticTokensLegend{
+					TokenTypes:     semanticTokenTypes,
+					TokenModifiers: semanticTokenModifiers,
+				},
+				Full: true,
+			},
 		},
 		ServerInfo: &ServerInfo{
 			Name:    "if-lsp",
@@ -202,13 +301,28 @@ func (s *Server) ensureGameDirForFile(filePath string) {
 	}
 }
 
+func isIfTestFile(filePath string) bool {
+	return strings.HasSuffix(strings.ToLower(filePath), ".iftest")
+}
+
+func (s *Server) validateForEditor(filePath, text string) []lint.Diagnostic {
+	if isIfTestFile(filePath) {
+		return validateIfTest(filePath, text)
+	}
+	diags := s.index.ValidateDocument(filePath, text)
+	story := s.index.StoryDiagnostics(filePath, text)
+	return append(diags, story...)
+}
+
 func (s *Server) onDidOpen(params DidOpenTextDocumentParams) {
 	filePath := URIToPath(params.TextDocument.URI)
 	s.mu.Lock()
 	s.ensureGameDirForFile(filePath)
 	s.index.SetOverlay(filePath, params.TextDocument.Text)
-	_ = s.index.Rebuild()
-	diags := s.index.ValidateDocument(filePath, params.TextDocument.Text)
+	if !isIfTestFile(filePath) {
+		_ = s.index.Rebuild()
+	}
+	diags := s.validateForEditor(filePath, params.TextDocument.Text)
 	s.mu.Unlock()
 
 	s.publishDiagnostics(params.TextDocument.URI, diags)
@@ -224,8 +338,10 @@ func (s *Server) onDidChange(params DidChangeTextDocumentParams) {
 	s.mu.Lock()
 	s.ensureGameDirForFile(filePath)
 	s.index.SetOverlay(filePath, text)
-	_ = s.index.Rebuild()
-	diags := s.index.ValidateDocument(filePath, text)
+	if !isIfTestFile(filePath) {
+		_ = s.index.Rebuild()
+	}
+	diags := s.validateForEditor(filePath, text)
 	s.mu.Unlock()
 
 	s.publishDiagnostics(params.TextDocument.URI, diags)
@@ -240,9 +356,11 @@ func (s *Server) onDidSave(params DidSaveTextDocumentParams) {
 	} else {
 		s.index.RemoveOverlay(filePath)
 	}
-	_ = s.index.Rebuild()
+	if !isIfTestFile(filePath) {
+		_ = s.index.Rebuild()
+	}
 	content, _ := s.index.ReadFile(filePath)
-	diags := s.index.ValidateDocument(filePath, content)
+	diags := s.validateForEditor(filePath, content)
 	s.mu.Unlock()
 
 	s.publishDiagnostics(params.TextDocument.URI, diags)
@@ -252,14 +370,16 @@ func (s *Server) onDidClose(params DidCloseTextDocumentParams) {
 	filePath := URIToPath(params.TextDocument.URI)
 	s.mu.Lock()
 	s.index.RemoveOverlay(filePath)
-	_ = s.index.Rebuild()
+	if !isIfTestFile(filePath) {
+		_ = s.index.Rebuild()
+	}
 	s.mu.Unlock()
 }
 
 func (s *Server) publishDiagnostics(uri string, lintDiags []lint.Diagnostic) {
 	lspDiags := make([]Diagnostic, 0, len(lintDiags))
 	for _, d := range lintDiags {
-		lspDiags = append(lspDiags, Diagnostic{
+		diag := Diagnostic{
 			Range: Range{
 				Start: Position{Line: d.Line, Character: d.StartCol},
 				End:   Position{Line: d.Line, Character: d.EndCol},
@@ -268,7 +388,11 @@ func (s *Server) publishDiagnostics(uri string, lintDiags []lint.Diagnostic) {
 			Code:     d.Code,
 			Source:   "if-lsp",
 			Message:  d.Message,
-		})
+		}
+		if d.Code == "unused-variable" || d.Code == "unused-word" || d.Code == "unused-object" {
+			diag.Tags = []int{DiagnosticTagUnnecessary}
+		}
+		lspDiags = append(lspDiags, diag)
 	}
 	_ = s.transport.WriteMessage(NotificationMessage{
 		JSONRPC: "2.0",

@@ -276,14 +276,14 @@ In Other.
 	}
 
 	// Take cup & gem via inherited takeable handler (not mug)
-	if out := run("take cup"); !strings.Contains(out, "TOOK @cup amt 1 loc _inventory") {
+	if out := run("take cup"); !strings.Contains(out, "TOOK @cup amt 1 loc @_player") {
 		t.Fatalf("take cup unexpected: %q", out)
 	}
 	if out := run("take cup"); !strings.Contains(out, "ALREADY @cup amt 1") {
 		t.Fatalf("second take cup unexpected: %q", out)
 	}
 	run("show_gem")
-	if out := run("take gem"); !strings.Contains(out, "TOOK @gem amt 1 loc _inventory") {
+	if out := run("take gem"); !strings.Contains(out, "TOOK @gem amt 1 loc @_player") {
 		t.Fatalf("take gem unexpected: %q", out)
 	}
 

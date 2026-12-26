@@ -114,6 +114,9 @@ func (p *GameProject) ObjectDisplayName(roomName string, obj *ObjectDef) string 
 	if name, ok := p.objectDeclaredName(obj, roomName, visited); ok {
 		return name
 	}
+	if strings.EqualFold(obj.Name, "_player") {
+		return ""
+	}
 	return HumanizeIdentifier(obj.Name)
 }
 

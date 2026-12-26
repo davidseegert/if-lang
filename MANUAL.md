@@ -172,10 +172,11 @@ Wrap part of a script expression in `( ... )` to evaluate it on its own fresh st
 | `set` | Sets variable (`$var` bubbles up to nearest defined scope with copy-on-write on inherited vars, `@obj$var`, `$$var`, `#r$var`, or `&temp`) to value. | `<value> <key>` → (void) |
 | `get` | Retrieves value of variable (pushes 0 if undefined). | `<key>` → `<val>` |
 | `unset` | Removes a stored variable override so authored or inherited defaults apply again; deletes temp variables. | `<key>` → (void) |
-| `player_take` | Adds item to inventory / increments quantity. | `<item>` → (void) |
+| `player_take` | Adds item to active player's inventory / increments quantity. | `<item>` → (void) |
 | `player_drop` | Removes 1 from inventory and drops into current room. | `<item>` → (void) |
-| `player_use` | Consumes 1 item from inventory. | `<item>` → (void) |
-| `player_has` | Checks if player possesses item in inventory. | `<item>` → `<bool>` |
+| `player_use` | Consumes 1 item from inventory (hides item when count reaches 0). | `<item>` → (void) |
+| `player_set` | Switches the active player character (`$_player`) to `@actor` (updates `$_room` and inventory). | `<@actor>` → (void) |
+| `player_has` | Checks if active player possesses item in inventory. | `<item>` → `<bool>` |
 | `exists` | True if reference is defined: `#room`, `@obj` (defined anywhere), or variable (`$var`/`@obj$var`/`#room$var`, bubble-up). `&temp` holding a constructed ref string resolves first. | `<ref>` → `<bool>` |
 | `player_inventory` | Pushes refs to all direct inventory items for `%var` loops (e.g. drop-all); bare name = stack (default). | (void) → `<item>...` |
 | `player_inventory_print` | Displays player inventory: bare name per item, `name (xN)` when amount > 1. Displayed names use the object's authored `$ _name` (including inherited `< parent`/`_object` names) when set, otherwise `_` is rendered as spaces (e.g. `@silver_key` shows as `silver key`). | (void) → (void) |
@@ -183,11 +184,11 @@ Wrap part of a script expression in `( ... )` to evaluate it on its own fresh st
 | `object_name` | Pushes the display name of an object reference (`$ _name`, inherited `< parent`/`_object` name, or humanized canonical id). | `<@obj>` → `<string>` |
 | `current_room_name` | Pushes the current room's display name (same as `$_room_name`). | (void) → `<string>` |
 | `current_object_name` | Pushes the active object's display name (same as `$_object_name`; empty outside object context). | (void) → `<string>` |
-| `object_move` | Moves object into a `#room`, `#_hidden`, `_inventory`, or another object (`@parent`) and sets amount to 0. Rejects cycles. | `<@obj> <#room\|@parent\|_inventory>` → (void) |
-| `object_hide` | Moves object to `#_hidden` (inaccessible everywhere). | `<@obj>` → (void) |
+| `object_move` | Moves object into a `#room`, `#_hidden`, or another object (`@parent`, including `$_player`) and sets amount to 0. Rejects cycles and hiding active player. | `<@obj> <#room\|@parent>` → (void) |
+| `object_hide` | Moves object to `#_hidden` (inaccessible everywhere). Rejects active player. | `<@obj>` → (void) |
 | `object_show` | Restores object to its home room (or current room for global objects). | `<@obj>` → (void) |
-| `object_parent` | Pushes the object's direct parent (`@parent`, `#room`, `_inventory`, or `#_hidden`). | `<@obj>` → `<parent>` |
-| `object_holder` | In MUD mode, pushes the canonical lowercase username (`$_player`) holding a unique `@*` object, or `""` otherwise. | `<@obj>` → `<string>` |
+| `object_parent` | Pushes the object's direct parent (`@parent`, `#room`, or `#_hidden`). | `<@obj>` → `<parent>` |
+| `object_holder` | In MUD mode, pushes the canonical lowercase username (`$_mud_user`) holding a unique `@*` object, or `""` otherwise. | `<@obj>` → `<string>` |
 | `object_inside` | True if the ancestor (object or room) is anywhere in the object's parent chain. | `<@obj> <@ancestor\|#room>` → `<bool>` |
 | `object_count` | Pushes the number of direct children of an object. | `<@obj>` → `<n>` |
 | `object_children_print` | Prints an object's direct children, one per line (like `player_inventory_print`), using display names (`$ _name` or humanized fallback). | `<@obj>` → (void) |
@@ -217,10 +218,11 @@ Prompts use `> <type$var>` (persistent) or `> <type&var>` (temporary). Numeric t
 * `$_room_name`: Display name of the current room (authored `$ _name` or humanized room identifier), even inside object context.
 * `$_object_name`: Display name of the active object context, or empty string outside object context.
 * `$_focus`: Last object explicitly referenced by the player (e.g. `@mara`). When a later command omits the object, the engine tries that object's commands as a fallback. Cleared on room changes. Read-only; stored in the active state file.
-* `$_location`: Parent pointer of an object (`_inventory`, `#room`, `#_hidden`, or another object such as `@chest` / `#hall@chest`), prefixed (`@key$_location`) or bare inside an object/template. Declare an object's starting parent with `$ _location @chest` in its definition; state written by movement words overrides the authored default. Scope follows the chain transitively, stopping at closed containers (`$open false`).
+* `$_location`: Parent pointer of an object (`#room`, `#_hidden`, or another object such as `@_player` / `@chest` / `#hall@chest`), prefixed (`@key$_location`) or bare inside an object/template. Declare an object's starting parent with `$ _location @chest` (or `$ _location #intro` inside `objects/_player.if` to choose the starting room); state written by movement words overrides the authored default. Scope follows the chain transitively, stopping at closed containers (`$open false` / `$ _open false`).
 * `$_amount`: Current inventory stack count for an item (`@coins$_amount` or bare `$_amount` inside an object/template).
-* `$_mud`: Target flag: `"true"` in multiplayer MUD mode, `"false"` otherwise. Exactly one of `$_go`, `$_js`, `$_c`, `$_z`, `$_glulx`, `$_mud` is true.
-* `$_player` / `$_player_name`: Canonical lowercase username / original-cased display name of the logged-in player in MUD mode (`""` otherwise).
+* `$_mud`: Target flag: `"true"` in multiplayer MUD mode, `"false"` otherwise. Exactly one of `$_go`, `$_js`, `$_c`, `$_z`, `$_glulx`, `$_php`, `$_mud` is true.
+* `$_player` / `$_player_name`: Active player object ref (default `@_player`) and its display name (MUD user display name fallback if `@_player` has no authored `$_name`).
+* `$_mud_user`: Canonical lowercase username of the logged-in player in MUD mode (`""` otherwise).
 * `$_go`: Target flag: `"true"` on the Go interpreter/runtime in single-player mode (CLI, Web Server, WASM, embedded); `"false"` in MUD mode and on compiled targets.
 * `$_js`: Target flag: `"true"` when compiled to ES5 JavaScript.
 * `$_c`: Target flag: `"true"` when compiled to ANSI C89.
@@ -263,7 +265,8 @@ When `$ _name` is unset or empty, the engine falls back to the humanized canonic
 * `$_describe_room_objects`: Default `true`. When `true`, each room render prints one blank line followed by the descriptions of all visible direct occupants of the current room (same order as `objects_here`). Objects whose description renders nothing fall back to their display name. Set to `false` to disable room object auto-descriptions.
 * `$_describe_dropped_objects`: Default `false`. When `true`, each room render prints one blank line followed by the descriptions of direct room occupants whose current parent differs from their authored initial location (`object_moved`). The scaffold project sets this to `true`. If both describe flags are true, each object prints once. No blank line is printed when no objects are described.
 * `$_id`: Stable game identifier from `$ _id "my-game"` in `config.if` (sanitized), or an 8-character hash fallback when unset. Used for browser storage namespaces (`if:<id>:...`) and available to scripts.
-* `$_start_room`: Starting room reference (default `"#_main"`).
+* `$_mud_describe_room_players`: Default `true`. In MUD mode, automatically lists other online players in the current room. Set `false` to customize listing with `mud_players_here`.
+* `$_mud_shared_drop_on_logout`: Default `false`. In MUD mode, returns held `@*` objects to their authored defaults on logout/timeout.
 * `$_language`: Default language code (default `"EN"`).
 * `$_debug`: Toggles debug mode (`"true"` / `"false"`).
 
@@ -307,14 +310,15 @@ Define optional engine-only lifecycle hooks in `data/words.if` or `data/words/*.
 ---
 
 ## 7. Multiplayer MUD Commands
-In MUD mode, players interact using chat/account commands, while scripts invoke `mud_*` Forth words (`mud_say`, `mud_emote`, `mud_broadcast`, `mud_whisper`, `mud_give`, `mud_online`, `mud_create_user`, `mud_login`, `mud_logout`, `mud_change_password`, `mud_change_username`, `mud_delete_user`):
+In MUD mode, players interact using chat/account commands, while scripts invoke `mud_*` Forth words (`mud_say`, `mud_emote`, `mud_broadcast`, `mud_whisper`, `mud_give`, `mud_online`, `mud_players_here`, `mud_create_user`, `mud_login`, `mud_logout`, `mud_change_password`, `mud_change_username`, `mud_delete_user`):
 * `say <message>` (`mud_say`): Broadcast to everyone in current room.
 * `' <action>` (`mud_emote`): Emote action (e.g. `' waves`).
 * `mud_broadcast <message>`: Broadcast room-wide narration without a player prefix.
-* **Shared world state (`$*`, `@*`)**: Declare shared variables with `$* name value` (top-level of `variables.if`, rooms, or objects) and unique shared objects with `@* name` (referenced normally via `$` and `@`). Stored in memory on the server and persisted in plain-text shards under `save/<game>/_world/` (`variables.if`, `rooms/<room>.if`, `objects/<obj>.if`); reset via `if-mud-server -reset-world`. Command turns are serialized on the server so multi-step read-modify-write scripts are atomic. Held `@*` objects use `_inventory:<user>` (queryable via `object_holder`, optionally released on logout/timeout via `$ _shared_drop_on_logout true`). Outside MUD mode, `$*` and `@*` degrade to ordinary local `$`/`@` state.
+* **Shared world state (`$*`, `@*`)**: Declare shared variables with `$* name value` (top-level of `variables.if`, rooms, or objects) and unique shared objects with `@* name` (referenced normally via `$` and `@`). Stored in memory on the server and persisted in plain-text shards under `save/<game>/_world/` (`variables.if`, `rooms/<room>.if`, `objects/<obj>.if`); reset via `if-mud-server -reset-world`. Command turns are serialized on the server so multi-step read-modify-write scripts are atomic. Held `@*` objects use `@_player:<user>` (queryable via `object_holder`, optionally released on logout/timeout via `$ _mud_shared_drop_on_logout true`). Outside MUD mode, `$*` and `@*` degrade to ordinary local `$`/`@` state.
 * `whisper <user> <message>` (or `@<user> <message>`, `mud_whisper`): Private message to player.
 * `give <user> <item> [amount]` (`mud_give`): Transfer items or currency to another player.
 * `online` (`mud_online`): List active players online.
+* `mud_players_here`: Push display names of other online players in the current room for `%p mud_players_here` loops.
 * Account management: `mud_create_user`, `mud_login`, `mud_logout`, `mud_change_password`, `mud_change_username`, `mud_delete_user`. Usernames match `^[a-zA-Z0-9._-]{3,20}$`; account/save files use the lowercase canonical username (`users/<game>/<username>`, `save/<game>/<username>.if`) while `_name` stores the original mixed-case display spelling. Administrators can manage an existing account offline with `if-mud-server -game <dir> --set-password <username> <new-password>` (rotates salt, invalidates live sessions) or `--set-name <username> <new-name>` (renames account + save file, updates `_name`, invalidates live sessions). Account files store only `_name`, `_salt`, `_hash` (PBKDF2-HMAC-SHA256), `_created`, and `_last_login` (Unix epoch seconds). Failed-login throttling is in RAM only (3 failures / 5-minute lockout; resets on restart or salt change), and a new login closes older sessions for the same canonical username. Server HTTP/HTTPS (`-port`, optional `-tls-port` with `-tls-cert`/`-tls-key`), proxy awareness (`-trust-proxy`), API rate limiting (in-memory per-IP + global), and idle session cleanup (`-session-timeout`) use the Go standard library only.
 
 ---
@@ -329,12 +333,12 @@ The engine supports Go build tags (`-tags`) to configure release builds and secu
 | `embedded` | Loads game assets from an in-memory encrypted `assets.blob` archive generated by `if-encrypt`. Only engine-readable story files are packaged; `data/server/` host assets, save state, tests, build outputs, and hidden metadata are excluded. |
 
 ### Useful Build Commands
-* **Unified Dev Binary:** `go build -tags dev -o if ./cmd/if`
-* **Run Dev CLI with Debug:** `./if --debug`
-* **Scaffold Project:** `./if --new <name>`
-* **Static Story Linter:** `./if --check [dir]`
-* **Start Language Server (LSP):** `./if --lsp` (or standalone `if-lsp`)
-* **Standalone LSP Binary (for VS Code Extension):** `go build -ldflags="-s -w" -o if-lsp ./cmd/if-lsp`
+* **Unified Dev Binary:** `go build -tags dev -o if-lang ./cmd/if-lang`
+* **Run Dev CLI with Debug:** `./if-lang --debug`
+* **Scaffold Project:** `./if-lang --new <name>`
+* **Static Story Linter:** `./if-lang --check [dir]`
+* **Start Language Server (LSP):** `./if-lang --lsp` (or standalone `if-lsp`)
+* **Standalone LSP Binary (for VS Code & Zed Extensions):** `go build -ldflags="-s -w" -o if-lsp ./cmd/if-lsp`
 * **Production Standalone Release (Encrypted & Embedded):** encrypt your game with `if-encrypt` to `pkg/engine/assets.blob`, then `go build -tags embedded -o if-cli-embedded ./cmd/if-cli`
 * **WebAssembly (WASM):** `GOOS=js GOARCH=wasm go build -tags embedded -o if-wasm.wasm ./cmd/if-wasm` and assemble the player shell (`pkg/wasm/index.html`, `pkg/web/static/if.js`, `wasm_exec.js`)
 
@@ -342,10 +346,10 @@ The engine supports Go build tags (`-tags`) to configure release builds and secu
 
 ## 9. Static Linter & Language Server (LSP)
 
-The engine includes a built-in static analyzer (`pkg/lint`) and Language Server Protocol implementation (`pkg/lsp`) for `.if` projects. To keep the standard single-player executable (`if-cli`) lean, the linter and LSP are **only** included in the unified dev binary (`if`) and the lightweight standalone `if-lsp` binary. The `if-vscode` extension does not bundle `if-lsp`; install `if` or `if-lsp` separately and put it on `PATH` (or configure `if.languageServer.path`).
+The engine includes a built-in static analyzer (`pkg/lint`) and Language Server Protocol implementation (`pkg/lsp`) for `.if` and `.iftest` projects. To keep the standard single-player executable (`if-cli`) lean, the linter and LSP are **only** included in the unified dev binary (`if-lang`) and the lightweight standalone `if-lsp` binary. Neither `if-vscode` nor `if-zed` bundles `if-lsp`; install `if-lsp` or `if-lang` separately on `PATH` (lookup order: `if-lsp`, then `if-lang --lsp`).
 
-### Static Linter (`if --check`)
-Run `./if --check [dir]` to validate all `.if` files in a project:
+### Static Linter (`if-lang --check`)
+Run `./if-lang --check [dir]` to validate all `.if` files in a project:
 * Verifies `#room` targets exist in `rooms/`.
 * Verifies `@object` references and `< Parent` templates exist in `objects/` or the current room.
 * Checks `:` / `;` / `?` / `~` / `%` script lines for unknown Forth words and right-to-left stack underflows.
@@ -353,13 +357,15 @@ Run `./if --check [dir]` to validate all `.if` files in a project:
 * Flags orphan `~` (else/elseif) blocks without a matching `?` conditional.
 * Validates `! command <number$var>` parameter placeholders.
 
-### VS Code Extension & LSP (`if --lsp` / `if-lsp`)
-The `if-vscode` extension communicates with `if-lsp` (or `if --lsp`) over `stdio` JSON-RPC 2.0 and provides:
-* Live inline error and warning diagnostics on open/change/save.
-* Context-aware autocomplete for `#` rooms, `@` objects, `$` / `$$` / `&` variables, system variables (`$_*`), built-in Forth words, and custom `words/`.
-* Hover tooltips with Forth stack signatures, right-to-left evaluation order previews, and room/object descriptions.
-* Go to Definition (`F12` / `Cmd+Click`) for `#rooms`, `@objects`, custom `words/`, and `$variables`.
-* Document Symbol outline for `@` objects, `!` commands, `>` choices, and `$` variables.
+### Editor Extensions & LSP (`if-lsp` / `if-lang --lsp`)
+Both `if-vscode` and `if-zed` communicate with `if-lsp` (or `if-lang --lsp`) over `stdio` JSON-RPC 2.0 and provide:
+* Live inline error, warning, and advisory story diagnostics (missing rooms/objects, undefined variables, stack underflows, unreachable/dead-end rooms, and dimmed unused variables/words/global objects).
+* Scope- and context-aware autocomplete for `#` rooms, compound refs (`#room$var`, `#room@obj$var`, `@obj$var`), `@` objects & `< parent` inheritance, `$` / `$$` / `&` / `$_*` variables, `^`/`~` custom words, built-in Forth words, `<# ... #>` tags, `.iftest` directives, and block snippets.
+* Hover tooltips with Forth stack signatures, right-to-left evaluation order previews, room connection stats, and command aliases.
+* Signature help & inlay hints for built-in RPN ops and custom `^` word parameters.
+* Go to Definition, Find All References, Rename Symbol (including room file renames), and Workspace Symbols (`Cmd+T`).
+* Quick Fixes (declare undefined variables, create missing room files, and fuzzy typo suggestions).
+* Semantic tokens, document formatting, block folding, CodeLens (room reachability, reference counts, `.iftest` runner), and interactive Room Graph preview in VS Code.
 
 ---
 

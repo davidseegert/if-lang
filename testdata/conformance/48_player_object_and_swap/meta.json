@@ -1,0 +1,20 @@
+{
+  "mode": "contains",
+  "expect_contains": [
+    "Foyer.",
+    "A shiny coin.",
+    "WHO @_player NAME Hero ROOM #foyer",
+    "HERE @coin",
+    "COIN_LOC @_player HAS true",
+    "AFTER_GUARD @_player ROOM #foyer",
+    "Study.",
+    "WHO @alice NAME Alice ROOM #study",
+    "HAS_KEY true",
+    "HAS_COIN false",
+    "WHO @alice NAME Alice ROOM #foyer",
+    "WHO @_player NAME Hero ROOM #foyer"
+  ],
+  "expect_not_contains": [
+    "HERE @_player"
+  ]
+}

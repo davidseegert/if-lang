@@ -2,7 +2,7 @@ In Main.
 > SELF @cup amt 0
 IS_CUP
 > Cup amt 0
-> TOOK @cup amt 1 loc _inventory
+> TOOK @cup amt 1 loc @_player
 > ALREADY @cup amt 1
 > Cup amt 1
 > Inventory:
@@ -10,7 +10,7 @@ IS_CUP
 > HID @mug
 > UNKNOWN
 > GEM_SHOWN
-> TOOK @gem amt 1 loc _inventory
+> TOOK @gem amt 1 loc @_player
 > In Other.
 > DROPPED @gem amt 0 loc #other
 > Inventory:

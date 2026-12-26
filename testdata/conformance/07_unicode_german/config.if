@@ -1,5 +1,4 @@
 $ _prompt "> "
-$ _start_room "#schenke"
 $ _language "DE"
 $ _message_current_room "RAUM: $_room .. ."
 $ _describe_room_objects false

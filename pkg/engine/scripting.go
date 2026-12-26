@@ -370,11 +370,18 @@ func (e *Engine) playerHas(itemName string) bool {
 
 	state := e.loadLocationState()
 
-	// Transitive possession: inside a carried container counts as
-	// having the item, regardless of its (zeroed) amount. This also
-	// covers items that exist only as authored $ _location defaults.
+	// Direct or transitive possession: if the item's parent chain reaches
+	// the active player, check amount (absent amount defaults to held = 1).
 	resolvedKey := e.getObjectStateKey(itemName)
-	if e.objectInInventoryChain(resolvedKey, state) && !e.isCurrentPlayerInventoryParent(e.effectiveParent(resolvedKey, state)) {
+	if e.objectInInventoryChain(resolvedKey, state) {
+		if !e.isCurrentPlayerInventoryParent(e.effectiveParent(resolvedKey, state)) {
+			return true
+		}
+		if amtStr, ok := baseSuffixLookup(state, resolvedKey, "$_amount"); ok {
+			if amt, err := strconv.Atoi(amtStr); err == nil && amt <= 0 {
+				return false
+			}
+		}
 		return true
 	}
 
@@ -579,6 +586,9 @@ func (e *Engine) getObjectStateKey(itemName string) string {
 	// Does NOT append $_location or $_amount
 
 	objName := strings.TrimPrefix(itemName, "@")
+	if strings.EqualFold(objName, "_player") {
+		return defaultPlayerBase
+	}
 	if cn := e.canonicalObjectName(objName); cn != "" {
 		objName = cn
 		itemName = "@" + cn
@@ -644,6 +654,9 @@ func (e *Engine) objectStateVarDefault(baseKey, varName string) (string, bool) {
 		return "0", true
 	case "_location":
 		baseKey = normalizeObjectBaseKey(baseKey)
+		if strings.EqualFold(baseKey, defaultPlayerBase) {
+			return e.resolveStartRoom(), true
+		}
 		if strings.HasPrefix(baseKey, "#") && strings.Contains(baseKey, "@") {
 			return baseKey[:strings.LastIndex(baseKey, "@")], true
 		}
@@ -659,7 +672,7 @@ func (e *Engine) updateInventory(itemName string, change int) {
 	locationKey := baseKey + "$_location"
 
 	// Shared @* unique object in MUD mode: stored exclusively in WorldStore
-	// with qualified _inventory:<user> holder pointer and max amount 1.
+	// with qualified @_player:<user> holder pointer and max amount 1.
 	if store := e.sharedStore(); store != nil && e.isSharedObjectBase(baseKey) {
 		if e.CurrentUser() == "" {
 			e.i18nError(ErrorNotLoggedIn)
@@ -672,7 +685,7 @@ func (e *Engine) updateInventory(itemName string, change int) {
 				return
 			}
 			store.WriteSharedKeyValue(amountKey, "1")
-			store.WriteSharedKeyValue(locationKey, inventoryHolderPrefix+e.CurrentUser())
+			store.WriteSharedKeyValue(locationKey, e.activePlayerInventoryKey(true))
 			return
 		}
 		if change < 0 {
@@ -695,6 +708,9 @@ func (e *Engine) updateInventory(itemName string, change int) {
 		if err != nil {
 			currentVal = 0
 		}
+	} else if change < 0 && e.isCurrentPlayerInventoryParent(e.effectiveParent(baseKey, e.loadLocationState())) {
+		// Authored $ _location @_player / object_move without explicit $_amount starts at 1
+		currentVal = 1
 	}
 
 	newVal := currentVal + change
@@ -707,9 +723,8 @@ func (e *Engine) updateInventory(itemName string, change int) {
 
 	// Manage location
 	if change > 0 {
-		// Taking item: Set location to _inventory
-		// Implicitly, if we take it, it's now in inventory.
-		e.writeKeyValue(statePath, locationKey, "_inventory")
+		// Taking item: Set location to active player object
+		e.writeKeyValue(statePath, locationKey, e.activePlayerInventoryKey(false))
 	}
 }
 
@@ -1382,14 +1397,14 @@ func (e *Engine) getVariable(variableName string) (string, bool) {
 		return "false", true
 	}
 	if variableName == "$_player" || variableName == "$$_player" {
-		if e.MudMode {
-			return strconv.Quote(e.CurrentUser()), true
-		}
-		return `""`, true
+		return e.activePlayerAuthorRef(), true
 	}
 	if variableName == "$_player_name" || variableName == "$$_player_name" {
+		return strconv.Quote(e.activePlayerDisplayName()), true
+	}
+	if variableName == "$_mud_user" || variableName == "$$_mud_user" {
 		if e.MudMode {
-			return strconv.Quote(e.CurrentDisplayName()), true
+			return strconv.Quote(e.CurrentUser()), true
 		}
 		return `""`, true
 	}

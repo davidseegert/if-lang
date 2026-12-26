@@ -27,7 +27,7 @@ func TestGameServerSharedWorldStoreAndCompiledTargets(t *testing.T) {
 		}
 	}
 
-	write("config.if", "$ _shared_drop_on_logout true\n$ _start_room \"#_main\"\n")
+	write("config.if", "$ _mud_shared_drop_on_logout true\n")
 	write("variables.if", "$* global_flag false\n")
 	write("objects/crown.if", `@* crown
     $ _location #_main
@@ -83,14 +83,14 @@ Room.
 	if v, ok := srv.ReadSharedKeyValue("#_main$gate_open"); !ok || v != "true" {
 		t.Fatalf("#_main$gate_open = %q (%v), want true", v, ok)
 	}
-	if v, ok := srv.ReadSharedKeyValue("@crown$_location"); !ok || v != "_inventory:alice" {
-		t.Fatalf("@crown$_location = %q (%v), want _inventory:alice", v, ok)
+	if v, ok := srv.ReadSharedKeyValue("@crown$_location"); !ok || v != "@_player:alice" {
+		t.Fatalf("@crown$_location = %q (%v), want @_player:alice", v, ok)
 	}
 
-	// ReleaseSharedOnDisconnect honors _shared_drop_on_logout true
+	// ReleaseSharedOnDisconnect honors _mud_shared_drop_on_logout true
 	e.ReleaseSharedOnDisconnect()
 	if v, ok := srv.ReadSharedKeyValue("@crown$_location"); ok {
-		t.Fatalf("expected @crown$_location unset on disconnect when _shared_drop_on_logout=true, got %q", v)
+		t.Fatalf("expected @crown$_location unset on disconnect when _mud_shared_drop_on_logout=true, got %q", v)
 	}
 
 	// Verify world shard flushed to disk for gate_open

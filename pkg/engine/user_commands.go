@@ -48,6 +48,7 @@ func (e *Engine) RegisterUserCommands() {
 				roomRef = "#_main"
 				e.writeKeyValue(e.getCurrentFilePath(), "$_room", roomRef)
 			}
+			e.writeKeyValue(e.getCurrentFilePath(), defaultPlayerBase+"$_location", roomRef)
 
 			e.SetScriptContext(roomRef, "") // Set context so room is active
 			e.flushActiveLookFrames()
@@ -77,6 +78,7 @@ func (e *Engine) RegisterUserCommands() {
 			originalUser := e.CurrentUser()
 			e.SetCurrentUser(username)
 			e.writeKeyValue(e.getCurrentFilePath(), "$_room", "#_main")
+			e.writeKeyValue(e.getCurrentFilePath(), defaultPlayerBase+"$_location", "#_main")
 			e.SetCurrentUser(originalUser) // Restore for now?
 			// Wait, create_user does NOT log them in automatically in the script?
 			// The script shows: : create_user $username $password
@@ -173,7 +175,8 @@ func (e *Engine) RegisterUserCommands() {
 
 		// Return any unique @* objects held by the deleted user to their authored defaults
 		if store := e.sharedStore(); store != nil {
-			store.UnsetSharedByValue(inventoryHolderPrefix + targetCanonical)
+			store.UnsetSharedByValue(playerHolderPrefix + targetCanonical)
+			e.releaseSharedActorControl(targetCanonical)
 			_ = store.FlushSharedState()
 		}
 

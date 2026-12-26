@@ -3,6 +3,7 @@
 
 # Build outputs
 /if
+/if-lang
 /if-cli
 /if-cli-embedded
 /if-mud-client

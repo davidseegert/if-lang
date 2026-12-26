@@ -1,0 +1,14 @@
+Study.
+! status
+    WHO $_player NAME $_player_name ROOM $_room
+! inv
+    : player_inventory_print
+! has_check
+    HAS_KEY ..
+    : print player_has @key
+    HAS_COIN ..
+    : print player_has @coin
+! go_foyer
+    : goto #foyer
+! quit
+    : quit

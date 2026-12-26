@@ -72,6 +72,9 @@ const (
 	sysC          = 13
 	sysZ          = 14
 	sysGlulx      = 15
+	sysPlayer     = 16
+	sysPlayerName = 17
+	sysMudUser    = 18
 )
 
 // Memory pool capacities for BSS arrays.
@@ -238,10 +241,10 @@ type compiler struct {
 	strEmpty      int
 	strTrue       int
 	strFalse      int
-	strInventory  int
 	strCfgPrompt  int
 	hasEmptyCfg   bool
 	startRoomID   int
+	playerStateID int
 	roomCanonID   int
 	tempSlotCmd   int
 	tempSlotObj   int
@@ -551,7 +554,6 @@ func (c *compiler) compile() ([]byte, error) {
 	c.strEmpty = c.internStr("")
 	c.strTrue = c.internStr("true")
 	c.strFalse = c.internStr("false")
-	c.strInventory = c.internStr("_inventory")
 
 	promptStr := "> "
 	if p, ok := c.proj.Config["_prompt"]; ok {
@@ -567,10 +569,7 @@ func (c *compiler) compile() ([]byte, error) {
 	for i, rn := range c.proj.RoomOrder {
 		c.roomIDMap[rn] = i + 1
 	}
-	startRoomName := ir.NormalizeNFC(strings.TrimPrefix(c.proj.Config["_start_room"], "#"))
-	if startRoomName == "" {
-		startRoomName = "_main"
-	}
+	startRoomName := c.proj.ResolveStartRoom(false)
 	c.startRoomID = c.roomIDMap[startRoomName]
 	if c.startRoomID == 0 && len(c.proj.RoomOrder) > 0 {
 		c.startRoomID = 1
@@ -765,6 +764,10 @@ func (c *compiler) scanProjectForVars() {
 		}
 	}
 
+	// Ensure @_player has its starting room resolved
+	c.playerStateID = c.internObjState(0, "_player")
+	c.objStates[c.playerStateID].initLoc = c.startRoomID
+
 	// Deterministic display-name sort order
 	c.objStateSort = make([]int, len(c.objStates))
 	for i := range c.objStateSort {
@@ -801,9 +804,6 @@ func (c *compiler) resolveAuthoredLocation(roomID int, raw string) int {
 	}
 	if unq, err := strconv.Unquote(raw); err == nil {
 		raw = strings.TrimSpace(unq)
-	}
-	if strings.EqualFold(raw, "_inventory") {
-		return -1
 	}
 	if strings.EqualFold(raw, "#_hidden") {
 		return -2
@@ -955,7 +955,7 @@ func (c *compiler) scanVarToken(roomID, objNameID int, tok string) {
 		c.internTempSlot(tok)
 		return
 	}
-	if tok == "$_mud" || tok == "$_go" || tok == "$_js" || tok == "$_c" || tok == "$_z" || tok == "$_glulx" || tok == "$_php" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" || tok == "$_ai_mode" || tok == "$$_ai_mode" || tok == "$_player" || tok == "$$_player" || tok == "$_player_name" || tok == "$$_player_name" {
+	if tok == "$_mud" || tok == "$_go" || tok == "$_js" || tok == "$_c" || tok == "$_z" || tok == "$_glulx" || tok == "$_php" || tok == "$_room" || tok == "$_input" || tok == "$_object" || tok == "$_focus" || tok == "$_name" || tok == "$_room_name" || tok == "$_object_name" || tok == "$_ai_mode" || tok == "$$_ai_mode" || tok == "$_player" || tok == "$$_player" || tok == "$_player_name" || tok == "$$_player_name" || tok == "$_mud_user" || tok == "$$_mud_user" {
 		return
 	}
 	if strings.HasSuffix(tok, "$_name") {
@@ -1203,10 +1203,13 @@ func (c *compiler) compileRoutines() {
 	}
 }
 
+func isInternalObjectWord(w string) bool {
+	return strings.HasPrefix(w, "_") || strings.Contains(w, ":")
+}
+
 func (c *compiler) compileObject(roomID int, obj *ir.ObjectDef) compiledObj {
 	onameID := c.internObjName(obj.Name)
 	stateID := c.internObjState(roomID, obj.Name)
-	nameWordID := c.internWord(obj.Name)
 
 	parentID := -1
 	if obj.Parent != "" {
@@ -1216,20 +1219,33 @@ func (c *compiler) compileObject(roomID int, obj *ir.ObjectDef) compiledObj {
 	}
 
 	ms := len(c.objWords)
+	internalBase := isInternalObjectWord(obj.Name)
 	for _, w := range obj.Names {
-		if wid := c.internWord(w); wid != 0 {
-			c.objWords = append(c.objWords, wid)
+		if isInternalObjectWord(w) {
+			internalBase = true
+			break
 		}
 	}
-	mc := len(c.objWords) - ms
-
+	mc := 0
 	os := len(c.objWords)
-	for _, w := range obj.OptionalNames {
-		if wid := c.internWord(w); wid != 0 {
-			c.objWords = append(c.objWords, wid)
+	oc := 0
+	nameWordID := 0
+	if !internalBase {
+		nameWordID = c.internWord(obj.Name)
+		for _, w := range obj.Names {
+			if wid := c.internWord(w); wid != 0 {
+				c.objWords = append(c.objWords, wid)
+			}
 		}
+		mc = len(c.objWords) - ms
+		os = len(c.objWords)
+		for _, w := range obj.OptionalNames {
+			if wid := c.internWord(w); wid != 0 {
+				c.objWords = append(c.objWords, wid)
+			}
+		}
+		oc = len(c.objWords) - os
 	}
-	oc := len(c.objWords) - os
 
 	guardFn := c.emitBoolGuard(roomID, onameID, obj.Guards)
 	var descFn string
@@ -1289,23 +1305,37 @@ func (c *compiler) expandObjectAlts(roomID int, obj *ir.ObjectDef) []compiledObj
 		}
 		e := base
 		e.mandStart = len(c.objWords)
+		internalAlt := false
 		for _, w := range obj.Alts[i] {
-			if wid := c.internWord(w); wid != 0 {
-				c.objWords = append(c.objWords, wid)
+			if isInternalObjectWord(w) {
+				internalAlt = true
+				break
 			}
 		}
-		e.mandCount = len(c.objWords) - e.mandStart
-		var opts []string
-		if i < len(obj.AltOptionals) {
-			opts = obj.AltOptionals[i]
-		}
-		e.optStart = len(c.objWords)
-		for _, w := range opts {
-			if wid := c.internWord(w); wid != 0 {
-				c.objWords = append(c.objWords, wid)
+		if internalAlt {
+			e.nameWordID = 0
+			e.mandCount = 0
+			e.optStart = len(c.objWords)
+			e.optCount = 0
+		} else {
+			for _, w := range obj.Alts[i] {
+				if wid := c.internWord(w); wid != 0 {
+					c.objWords = append(c.objWords, wid)
+				}
 			}
+			e.mandCount = len(c.objWords) - e.mandStart
+			var opts []string
+			if i < len(obj.AltOptionals) {
+				opts = obj.AltOptionals[i]
+			}
+			e.optStart = len(c.objWords)
+			for _, w := range opts {
+				if wid := c.internWord(w); wid != 0 {
+					c.objWords = append(c.objWords, wid)
+				}
+			}
+			e.optCount = len(c.objWords) - e.optStart
 		}
-		e.optCount = len(c.objWords) - e.optStart
 		entries[i] = e
 	}
 	return entries
@@ -1914,6 +1944,8 @@ func (c *compiler) emitWord(fb *FuncBuilder, roomID, objNameID int, word string,
 		fb.CallF("rt_word_use", Discard())
 	case "player_has":
 		fb.CallF("rt_word_has", Discard())
+	case "player_set":
+		fb.CallF("rt_word_player_set", Discard())
 	case "object_move":
 		fb.CallF("rt_word_object_move", Discard())
 	case "object_hide":
@@ -1955,7 +1987,7 @@ func (c *compiler) emitWord(fb *FuncBuilder, roomID, objNameID int, word string,
 	case "object_holder":
 		fb.CallF("rt_word_stack_drop", Discard())
 		fb.CallFII("rt_push", Imm(tyStr), ImmU32(uint32(c.internStr(""))), Discard())
-	case "mud_say", "mud_emote", "mud_broadcast", "mud_whisper", "mud_give", "mud_online", "mud_login", "mud_logout", "mud_create_user", "mud_delete_user", "mud_change_username", "mud_change_password":
+	case "mud_say", "mud_emote", "mud_broadcast", "mud_whisper", "mud_give", "mud_online", "mud_players_here", "mud_login", "mud_logout", "mud_create_user", "mud_delete_user", "mud_change_username", "mud_change_password":
 		c.warnOnce("mud_word_"+word, fmt.Sprintf("MUD word %q is not supported in Glulx CLI mode", word))
 		fb.CallF("rt_word_unsupported_mud", Discard())
 	default:
@@ -2041,8 +2073,16 @@ func (c *compiler) emitPushVarRef(fb *FuncBuilder, roomID, objNameID int, tok st
 		fb.CallFII("rt_push", Imm(tyStr), ImmU32(uint32(c.internStr("off"))), Discard())
 		return
 	}
-	if tok == "$_player" || tok == "$$_player" || tok == "$_player_name" || tok == "$$_player_name" {
-		fb.CallFII("rt_push", Imm(tyStr), ImmU32(uint32(c.internStr(""))), Discard())
+	if tok == "$_player" || tok == "$$_player" {
+		fb.CallFII("rt_push", Imm(tySysVar), ImmU32(sysPlayer<<16), Discard())
+		return
+	}
+	if tok == "$_player_name" || tok == "$$_player_name" {
+		fb.CallFII("rt_push", Imm(tySysVar), ImmU32(sysPlayerName<<16), Discard())
+		return
+	}
+	if tok == "$_mud_user" || tok == "$$_mud_user" {
+		fb.CallFII("rt_push", Imm(tySysVar), ImmU32(sysMudUser<<16), Discard())
 		return
 	}
 	if tok == "$_mud" {
@@ -2640,7 +2680,7 @@ func (c *compiler) emitDataTables() {
 
 	// 9. Mutable BSS state (zeroed on load and @restart, snapshot by @save)
 	scalars := []string{
-		"g_sp", "g_stack_base", "g_param_sp", "g_cur_room", "g_ctx_room", "g_ctx_obj", "g_focus_obj", "g_flow_sig",
+		"g_sp", "g_stack_base", "g_param_sp", "g_cur_room", "g_cur_player", "g_ctx_room", "g_ctx_obj", "g_focus_obj", "g_flow_sig",
 		"g_loop_depth", "g_loop_pool_top", "g_frame_depth",
 		"g_need_space", "g_has_choice", "g_choice_start", "g_choice_count",
 		"g_quit", "g_main_win", "g_status_win", "g_inp_count", "g_inp_raw_str",

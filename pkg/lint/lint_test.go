@@ -589,3 +589,56 @@ func TestSetRequiresDeclaredPersistentVar(t *testing.T) {
 		t.Fatalf("expected 1 undefined-variable error for : set $undeclared, got %+v", diags)
 	}
 }
+
+func TestPlayerObjectAndColonIdentifiers(t *testing.T) {
+	dir := t.TempDir()
+	roomsDir := filepath.Join(dir, "rooms")
+	objectsDir := filepath.Join(dir, "objects")
+	_ = os.MkdirAll(roomsDir, 0755)
+	_ = os.MkdirAll(objectsDir, 0755)
+
+	_ = os.WriteFile(filepath.Join(objectsDir, "_player.if"), []byte("@ _player\n    $ _location #hall\n"), 0644)
+	_ = os.WriteFile(filepath.Join(roomsDir, "hall.if"), []byte(strings.Join([]string{
+		"Hall.",
+		"@ bob",
+		"    Bob.",
+		"! swap",
+		"    : player_set @bob",
+		"    : object_move @bob @_player",
+		"    Who: $_player $_player_name $_mud_user",
+		"    %p mud_players_here",
+		"        $p",
+	}, "\n")), 0644)
+
+	idx := NewIndex(dir)
+	diags, err := idx.ValidateWorkspace()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(diags) != 0 {
+		t.Fatalf("expected 0 diagnostics for valid 0.2 player usage, got %+v", diags)
+	}
+	if idx.StartRoom != "hall" {
+		t.Fatalf("expected StartRoom 'hall' from objects/_player.if, got %q", idx.StartRoom)
+	}
+
+	// Colon in author-declared identifiers must produce reserved-colon-identifier errors.
+	badSrc := strings.Join([]string{
+		"$ player:hp 10",
+		"& tmp:val 1",
+		"@ item:rare",
+		"    Rare.",
+		"^ do:thing",
+		"    Hi.",
+	}, "\n")
+	badDiags := idx.ValidateDocument(filepath.Join(roomsDir, "hall.if"), badSrc)
+	colonErrs := 0
+	for _, d := range badDiags {
+		if d.Code == "reserved-colon-identifier" {
+			colonErrs++
+		}
+	}
+	if colonErrs != 4 {
+		t.Fatalf("expected 4 reserved-colon-identifier errors, got %d (%+v)", colonErrs, badDiags)
+	}
+}

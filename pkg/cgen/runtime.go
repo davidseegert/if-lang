@@ -62,6 +62,7 @@ func renderC(prog *bytecode.Program, tags bool) string {
 #define SYS_PLAYER 15
 #define SYS_PLAYER_NAME 16
 #define SYS_PHP 17
+#define SYS_MUD_USER 18
 #define SYS_DYN_STATE 0xFFFF
 #define LOC_HIDDEN (-2)
 
@@ -154,6 +155,7 @@ func renderC(prog *bytecode.Program, tags bool) string {
 		{"W_PLAYER_INVENTORY", wPlayerInventory},
 		{"W_PLAYER_INVENTORY_PRINT", wPlayerInventoryPrint},
 		{"W_AMBIGUOUS_OBJECTS", wAmbiguousObjects},
+		{"W_PLAYER_SET", wPlayerSet},
 		{"W_PLAYER_TAKE", wPlayerTake},
 		{"W_PLAYER_DROP", wPlayerDrop},
 		{"W_PLAYER_USE", wPlayerUse},
@@ -391,6 +393,7 @@ typedef struct {
 
 	fmt.Fprintf(&out, "#define TAGS_ENABLED %d\n", boolToInt(tags))
 	fmt.Fprintf(&out, "#define START_ROOM_ID %d\n", prog.StartRoomID)
+	fmt.Fprintf(&out, "#define PLAYER_STATE_ID %d\n", prog.PlayerStateID)
 	fmt.Fprintf(&out, "#define ROOM_CANON_ID %d\n", prog.RoomCanonID)
 	fmt.Fprintf(&out, "#define IMPLICIT_PARENT_OID %d\n", prog.ImplicitParentID)
 	fmt.Fprintf(&out, "#define HAS_EMPTY_CFG %d\n", boolToInt(prog.HasEmptyCfg))
@@ -778,7 +781,7 @@ typedef struct {
 	out.WriteString(cRuntimeGlobals)
 	out.WriteString("static void rt_init_state(void) {\n")
 	out.WriteString("    int i;\n")
-	out.WriteString("    g_sp = 0;\n    g_stack_base = 0;\n    g_param_sp = 0;\n    g_cur_room = START_ROOM_ID;\n    g_ctx_room = 0;\n    g_ctx_obj = 0;\n    g_focus_obj = -1;\n    g_ambig_count = 0;\n    g_quit = 0;\n    g_reset_req = 0;\n    g_flow_sig = 0;\n    g_last_input[0] = '\\0';\n")
+	out.WriteString("    g_sp = 0;\n    g_stack_base = 0;\n    g_param_sp = 0;\n    g_cur_room = START_ROOM_ID;\n    g_cur_player = PLAYER_STATE_ID;\n    g_ctx_room = 0;\n    g_ctx_obj = 0;\n    g_focus_obj = -1;\n    g_ambig_count = 0;\n    g_quit = 0;\n    g_reset_req = 0;\n    g_flow_sig = 0;\n    g_last_input[0] = '\\0';\n")
 	out.WriteString("    g_loop_depth = 0;\n    g_loop_pool_top = 0;\n    g_frame_depth = 0;\n    g_look_depth = 0;\n    g_wait_kind = WAIT_NONE;\n")
 	fmt.Fprintf(&out, "    for (i = 0; i < %d; i++) { persist_vars[i] = make_val(TY_UNSET, 0, 0, NULL); persist_init_vars[i] = make_val(TY_UNSET, 0, 0, NULL); }\n", allocN(numPersist))
 	for i, init := range prog.PersistInit {
@@ -936,6 +939,7 @@ static int g_look_done[LOOK_MAX_DEPTH];
 static int g_look_depth = 0;
 
 static int g_cur_room = START_ROOM_ID;
+static int g_cur_player = PLAYER_STATE_ID;
 static int g_ctx_room = 0;
 static int g_ctx_obj = 0;
 static int g_focus_obj = -1;
@@ -1328,10 +1332,36 @@ static IfVal rt_make_obj_val_from_sid(int sid) {
     return make_val(TY_OBJ, 0, obj_state_name[sid], rt_alloc_str(buf, -1));
 }
 
-static IfVal rt_parent_code_to_val(int p) {
-    if (p == -1) {
-        return make_val(TY_STR, 0, 0, "_inventory");
+static int rt_player_parent_code(void) {
+    return -3 - g_cur_player;
+}
+
+static int rt_sid_enclosing_room(int sid) {
+    int cur = sid;
+    int depth;
+    if (sid < 0 || sid >= NUM_OBJ_STATES) {
+        return 0;
     }
+    for (depth = 0; depth < 32; depth++) {
+        int p = rt_effective_parent(cur);
+        if (p == LOC_HIDDEN) {
+            return 0;
+        }
+        if (p >= 1 && p <= NUM_ROOMS) {
+            return p;
+        }
+        if (p > -3) {
+            return 0;
+        }
+        cur = -3 - p;
+        if (cur < 0 || cur >= NUM_OBJ_STATES) {
+            return 0;
+        }
+    }
+    return 0;
+}
+
+static IfVal rt_parent_code_to_val(int p) {
     if (p == LOC_HIDDEN || (p > 0 && p <= NUM_ROOMS)) {
         return make_val(TY_ROOM, 0, p, p == LOC_HIDDEN ? "#_hidden" : room_table[p].name_ref);
     }
@@ -1379,9 +1409,6 @@ static int rt_sid_chain_reaches(int sid, int target1, int target2, int respect_c
             p = (obj_state_room[cur] > 0) ? obj_state_room[cur] : imp;
         }
         imp = LOC_HIDDEN;
-        if (p == -1) {
-            return ((target1 == -1 || target2 == -1) && obj_amount[cur] > 0) ? 1 : 0;
-        }
         if (p == target1 || (target2 != 0 && p == target2)) {
             return 1;
         }
@@ -1401,11 +1428,11 @@ static int rt_sid_chain_reaches(int sid, int target1, int target2, int respect_c
 }
 
 static int rt_sid_in_scope(int sid, int implicit_loc) {
-    return rt_sid_chain_reaches(sid, g_cur_room, -1, 1, implicit_loc);
+    return rt_sid_chain_reaches(sid, g_cur_room, rt_player_parent_code(), 1, implicit_loc);
 }
 
 static int rt_sid_in_inventory(int sid, int respect_closed) {
-    return rt_sid_chain_reaches(sid, -1, 0, respect_closed, LOC_HIDDEN);
+    return rt_sid_chain_reaches(sid, rt_player_parent_code(), 0, respect_closed, LOC_HIDDEN);
 }
 
 static int rt_sid_is_inside(int child_sid, int ancestor_loc) {
@@ -1471,7 +1498,16 @@ static IfVal rt_resolve_val(IfVal v) {
         if (kind == SYS_GO || kind == SYS_JS || kind == SYS_Z || kind == SYS_GLULX || kind == SYS_PHP) {
             return make_val(TY_BOOL, 0, 0, NULL);
         }
-        if (kind == SYS_PLAYER || kind == SYS_PLAYER_NAME) {
+        if (kind == SYS_PLAYER) {
+            return rt_make_obj_val_from_sid(g_cur_player);
+        }
+        if (kind == SYS_PLAYER_NAME) {
+            if (g_cur_player >= 0 && g_cur_player < NUM_OBJ_STATES) {
+                return make_val(TY_STR, 0, 0, obj_state_label[g_cur_player]);
+            }
+            return make_val(TY_STR, 0, 0, "");
+        }
+        if (kind == SYS_MUD_USER) {
             return make_val(TY_STR, 0, 0, "");
         }
         if (kind == SYS_ROOM) {
@@ -2098,6 +2134,9 @@ static void vm_push_look_finalize(int d) {
     if (CFG_DESCRIBE_ROOM_OBJECTS || CFG_DESCRIBE_DROPPED_OBJECTS) {
         for (k = 0; k < NUM_OBJ_STATES && nsids < 64; k++) {
             int sid = obj_state_sort_order[k];
+            if (sid == g_cur_player) {
+                continue;
+            }
             if (rt_effective_parent(sid) != room) {
                 continue;
             }
@@ -2276,13 +2315,16 @@ static int rt_update_inv(int obj_name_id, int delta) {
     if (sid < 0) {
         return -1;
     }
+    if (delta < 0 && obj_amount[sid] == 0 && rt_effective_parent(sid) == rt_player_parent_code()) {
+        obj_amount[sid] = 1;
+    }
     amt = obj_amount[sid] + delta;
     if (amt < 0) {
         amt = 0;
     }
     obj_amount[sid] = amt;
     if (delta > 0) {
-        obj_loc[sid] = -1;
+        obj_loc[sid] = rt_player_parent_code();
     }
     return sid;
 }
@@ -2332,9 +2374,10 @@ static void rt_reduce_bool(int n, int is_and) {
 
 static void rt_print_inv_items(void) {
     int k;
+    int pcode = rt_player_parent_code();
     for (k = 0; k < NUM_OBJ_STATES; k++) {
         int sid = obj_state_sort_order[k];
-        if (obj_loc[sid] == -1 && obj_amount[sid] > 0) {
+        if (rt_effective_parent(sid) == pcode) {
             fputs(obj_state_label[sid], stdout);
             if (obj_amount[sid] > 1) {
                 printf(" (x%d)", obj_amount[sid]);
@@ -2459,6 +2502,9 @@ static void vm_exec_word(int wid) {
             printf("ERROR: Expected Room.\n");
             return;
         }
+        if (g_cur_player >= 0 && g_cur_player < NUM_OBJ_STATES) {
+            obj_loc[g_cur_player] = v.id;
+        }
         if (g_cur_room >= 1 && g_cur_room <= NUM_ROOMS && room_table[g_cur_room].exit_fn >= 0) {
             seq[n++] = make_cont_frame(CONT_SET_CTX, g_cur_room, 0, 0, 0, 0);
             seq[n++] = make_fn_frame(room_table[g_cur_room].exit_fn, 0);
@@ -2507,6 +2553,7 @@ static void vm_exec_word(int wid) {
         }
         fprintf(f, "IFSAVE1 %d 0 %d %d\n", g_cur_room, NUM_PERSIST, NUM_OBJ_STATES);
         fprintf(f, "F %d\n", g_focus_obj);
+        fprintf(f, "A %d\n", g_cur_player);
         for (i = 0; i < NUM_PERSIST; i++) {
             fprintf(f, "P %d %.17g %d ", persist_vars[i].ty, persist_vars[i].num, persist_vars[i].id);
             rt_write_hex_str(f, persist_vars[i].str);
@@ -2557,6 +2604,11 @@ static void vm_exec_word(int wid) {
                 int fo = -1;
                 if (sscanf(line, "F %d", &fo) == 1) {
                     g_focus_obj = fo;
+                }
+            } else if (line[0] == 'A') {
+                int ap = PLAYER_STATE_ID;
+                if (sscanf(line, "A %d", &ap) == 1 && ap >= 0 && ap < NUM_OBJ_STATES) {
+                    g_cur_player = ap;
                 }
             } else if (line[0] == 'S' && s_idx < NUM_OBJ_STATES) {
                 int amt = 0, loc = 0;
@@ -2817,9 +2869,10 @@ static void vm_exec_word(int wid) {
     case W_LTE: { double a = rt_pop_num(); double b = rt_pop_num(); rt_push(make_val(TY_BOOL, 0, (a <= b) ? 1 : 0, NULL)); return; }
     case W_PLAYER_INVENTORY: {
         int k;
+        int pcode = rt_player_parent_code();
         for (k = NUM_OBJ_STATES - 1; k >= 0; k--) {
             int sid = obj_state_sort_order[k];
-            if (obj_loc[sid] == -1 && obj_amount[sid] > 0) {
+            if (rt_effective_parent(sid) == pcode) {
                 rt_push(rt_make_obj_val_from_sid(sid));
             }
         }
@@ -2827,9 +2880,10 @@ static void vm_exec_word(int wid) {
     }
     case W_PLAYER_INVENTORY_PRINT: {
         int k, any = 0;
+        int pcode = rt_player_parent_code();
         for (k = 0; k < NUM_OBJ_STATES; k++) {
             int sid = obj_state_sort_order[k];
-            if (obj_loc[sid] == -1 && obj_amount[sid] > 0) { any = 1; break; }
+            if (rt_effective_parent(sid) == pcode) { any = 1; break; }
         }
         if (!any) {
             if (MSG_FN_INV_EMPTY >= 0) {
@@ -2856,12 +2910,57 @@ static void vm_exec_word(int wid) {
         }
         return;
     }
-    case W_PLAYER_TAKE: { int oid = rt_pop_obj_id(); if (oid > 0) { rt_update_inv(oid, 1); } return; }
-    case W_PLAYER_USE: { int oid = rt_pop_obj_id(); if (oid > 0) { rt_update_inv(oid, -1); } return; }
+    case W_PLAYER_SET: {
+        int oid = rt_pop_obj_id();
+        int sid, target_room;
+        if (oid <= 0) { printf("ERROR: Expected Object.\n"); return; }
+        sid = rt_pick_obj_state(oid);
+        if (sid < 0) { printf("ERROR: Object does not exist.\n"); return; }
+        target_room = rt_sid_enclosing_room(sid);
+        if (target_room < 1 || target_room > NUM_ROOMS) {
+            printf("ERROR: Cannot switch player to hidden object.\n");
+            return;
+        }
+        g_cur_player = sid;
+        if (target_room != g_cur_room) {
+            IfFrame seq[4];
+            int n = 0;
+            if (g_cur_room >= 1 && g_cur_room <= NUM_ROOMS && room_table[g_cur_room].exit_fn >= 0) {
+                seq[n++] = make_cont_frame(CONT_SET_CTX, g_cur_room, 0, 0, 0, 0);
+                seq[n++] = make_fn_frame(room_table[g_cur_room].exit_fn, 0);
+                seq[n++] = make_cont_frame(CONT_CLEAR_FLOW, 0, 0, 0, 0, 0);
+            }
+            seq[n++] = make_cont_frame(CONT_GOTO_ENTER, target_room, 0, 0, 0, 0);
+            vm_push_seq(seq, n);
+            vm_flush_active_look();
+        }
+        return;
+    }
+    case W_PLAYER_TAKE: {
+        int oid = rt_pop_obj_id();
+        if (oid > 0) {
+            int sid = rt_pick_obj_state(oid);
+            if (sid == g_cur_player) { printf("ERROR: Cannot take the active player object.\n"); return; }
+            rt_update_inv(oid, 1);
+        }
+        return;
+    }
+    case W_PLAYER_USE: {
+        int oid = rt_pop_obj_id();
+        if (oid > 0) {
+            int sid = rt_pick_obj_state(oid);
+            if (sid == g_cur_player) { printf("ERROR: Cannot consume the active player object.\n"); return; }
+            sid = rt_update_inv(oid, -1);
+            if (sid >= 0 && obj_amount[sid] <= 0) { obj_loc[sid] = LOC_HIDDEN; }
+        }
+        return;
+    }
     case W_PLAYER_DROP: {
         int oid = rt_pop_obj_id();
         if (oid > 0) {
-            int sid = rt_update_inv(oid, -1);
+            int sid = rt_pick_obj_state(oid);
+            if (sid == g_cur_player) { printf("ERROR: Cannot drop the active player object.\n"); return; }
+            sid = rt_update_inv(oid, -1);
             if (sid >= 0) { obj_loc[sid] = g_cur_room; }
         }
         return;
@@ -2885,25 +2984,58 @@ static void vm_exec_word(int wid) {
         IfVal target = rt_pop_resolved();
         int sid;
         if (oid <= 0) { return; }
-        if (target.ty == TY_STR && target.str != NULL && rt_str_ci_eq(target.str, "_inventory")) {
-            rt_update_inv(oid, 1);
-            return;
-        }
+        sid = rt_pick_obj_state(oid);
+        if (sid < 0) { return; }
         if (target.ty == TY_ROOM && (target.id == LOC_HIDDEN || (target.id >= 1 && target.id <= NUM_ROOMS))) {
-            sid = rt_pick_obj_state(oid);
-            if (sid >= 0) { obj_loc[sid] = target.id; obj_amount[sid] = 0; }
+            if (sid == g_cur_player && target.id == LOC_HIDDEN) {
+                printf("ERROR: Cannot move active player to #_hidden.\n");
+                return;
+            }
+            obj_loc[sid] = target.id;
+            obj_amount[sid] = 0;
+            if (sid == g_cur_player && target.id != g_cur_room) {
+                IfFrame seq[4];
+                int n = 0;
+                if (g_cur_room >= 1 && g_cur_room <= NUM_ROOMS && room_table[g_cur_room].exit_fn >= 0) {
+                    seq[n++] = make_cont_frame(CONT_SET_CTX, g_cur_room, 0, 0, 0, 0);
+                    seq[n++] = make_fn_frame(room_table[g_cur_room].exit_fn, 0);
+                    seq[n++] = make_cont_frame(CONT_CLEAR_FLOW, 0, 0, 0, 0, 0);
+                }
+                seq[n++] = make_cont_frame(CONT_GOTO_ENTER, target.id, 0, 0, 0, 0);
+                vm_push_seq(seq, n);
+                vm_flush_active_look();
+            }
             return;
         }
         if (target.ty == TY_OBJ && target.id > 0) {
             int psid = rt_pick_obj_state(target.id);
-            sid = rt_pick_obj_state(oid);
-            if (sid < 0 || psid < 0) { return; }
+            if (psid < 0) { return; }
+            if (psid == g_cur_player) {
+                if (sid == g_cur_player) { printf("ERROR: Cannot move object into itself.\n"); return; }
+                rt_update_inv(oid, 1);
+                return;
+            }
             if (sid == psid || rt_sid_is_inside(psid, -3 - sid)) {
                 printf("ERROR: Cannot move object into its own descendant.\n");
                 return;
             }
             obj_loc[sid] = -3 - psid;
             obj_amount[sid] = 0;
+            if (sid == g_cur_player) {
+                int nr = rt_sid_enclosing_room(sid);
+                if (nr >= 1 && nr <= NUM_ROOMS && nr != g_cur_room) {
+                    IfFrame seq[4];
+                    int n = 0;
+                    if (g_cur_room >= 1 && g_cur_room <= NUM_ROOMS && room_table[g_cur_room].exit_fn >= 0) {
+                        seq[n++] = make_cont_frame(CONT_SET_CTX, g_cur_room, 0, 0, 0, 0);
+                        seq[n++] = make_fn_frame(room_table[g_cur_room].exit_fn, 0);
+                        seq[n++] = make_cont_frame(CONT_CLEAR_FLOW, 0, 0, 0, 0, 0);
+                    }
+                    seq[n++] = make_cont_frame(CONT_GOTO_ENTER, nr, 0, 0, 0, 0);
+                    vm_push_seq(seq, n);
+                    vm_flush_active_look();
+                }
+            }
             return;
         }
         printf("ERROR: Expected Room or Object.\n");
@@ -2911,7 +3043,11 @@ static void vm_exec_word(int wid) {
     }
     case W_OBJECT_HIDE: {
         int oid = rt_pop_obj_id();
-        if (oid > 0) { int sid = rt_pick_obj_state(oid); if (sid >= 0) { obj_loc[sid] = LOC_HIDDEN; obj_amount[sid] = 0; } }
+        if (oid > 0) {
+            int sid = rt_pick_obj_state(oid);
+            if (sid == g_cur_player) { printf("ERROR: Cannot hide the active player object.\n"); return; }
+            if (sid >= 0) { obj_loc[sid] = LOC_HIDDEN; obj_amount[sid] = 0; }
+        }
         return;
     }
     case W_OBJECT_SHOW: {
@@ -2932,9 +3068,7 @@ static void vm_exec_word(int wid) {
         if (oid <= 0) { rt_push(make_val(TY_BOOL, 0, 0, NULL)); return; }
         child_sid = rt_pick_obj_state(oid);
         if (child_sid < 0) { rt_push(make_val(TY_BOOL, 0, 0, NULL)); return; }
-        if (anc.ty == TY_STR && anc.str != NULL && rt_str_ci_eq(anc.str, "_inventory")) {
-            anc_loc = -1;
-        } else if (anc.ty == TY_ROOM && (anc.id == LOC_HIDDEN || (anc.id >= 1 && anc.id <= NUM_ROOMS))) {
+        if (anc.ty == TY_ROOM && (anc.id == LOC_HIDDEN || (anc.id >= 1 && anc.id <= NUM_ROOMS))) {
             anc_loc = anc.id;
         } else if (anc.ty == TY_OBJ && anc.id > 0) {
             int psid = rt_pick_obj_state(anc.id);
@@ -3023,6 +3157,7 @@ static void vm_exec_word(int wid) {
         if (g_cur_room <= 0) { return; }
         for (k = NUM_OBJ_STATES - 1; k >= 0; k--) {
             int sid = obj_state_sort_order[k];
+            if (sid == g_cur_player) { continue; }
             if (rt_effective_parent(sid) == g_cur_room) { rt_push(rt_make_obj_val_from_sid(sid)); }
         }
         return;

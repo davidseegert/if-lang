@@ -73,7 +73,7 @@ jobs:
             fi
 
             # Unified dev binary (includes --debug, --log, all modes)
-            go build -tags dev -ldflags="$LDFLAGS" -o "${STAGE}/if${EXT}" ./cmd/if
+            go build -tags dev -ldflags="$LDFLAGS" -o "${STAGE}/if-lang${EXT}" ./cmd/if-lang
 
             # Standalone production binaries
             for bin in if-cli if-server if-mud-server if-mud-client if-encrypt if-lsp if-zcode if-glulx if-c if-js; do

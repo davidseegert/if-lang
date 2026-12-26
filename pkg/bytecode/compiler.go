@@ -544,6 +544,10 @@ func (c *compiler) collectAll() {
 	}
 
 	// Deterministic display-name sort order
+	c.sortObjStates()
+}
+
+func (c *compiler) sortObjStates() {
 	c.objStateSort = make([]int, len(c.objStates))
 	for i := range c.objStateSort {
 		c.objStateSort[i] = i
@@ -564,6 +568,10 @@ func (c *compiler) collectAll() {
 	})
 }
 
+func isInternalObjectWord(w string) bool {
+	return strings.HasPrefix(w, "_") || strings.Contains(w, ":")
+}
+
 func (c *compiler) objStateCanonicalKey(sid int) string {
 	os := c.objStates[sid]
 	if os.RoomID > 0 && os.RoomID <= len(c.rooms) {
@@ -579,9 +587,6 @@ func (c *compiler) resolveAuthoredLocation(roomID int, raw string) int {
 	}
 	if unq, err := strconv.Unquote(raw); err == nil {
 		raw = strings.TrimSpace(unq)
-	}
-	if strings.EqualFold(raw, "_inventory") {
-		return -1
 	}
 	if strings.EqualFold(raw, "#_hidden") {
 		return -2
@@ -965,23 +970,37 @@ func (c *compiler) expandObjectAlts(roomID int, obj *ir.ObjectDef) []Obj {
 		}
 		e := base
 		e.MandStart = len(c.wordIDList)
+		internalAlt := false
 		for _, w := range obj.Alts[i] {
-			if wid := c.internWord(w); wid != 0 {
-				c.wordIDList = append(c.wordIDList, wid)
+			if isInternalObjectWord(w) {
+				internalAlt = true
+				break
 			}
 		}
-		e.MandCount = len(c.wordIDList) - e.MandStart
-		var opts []string
-		if i < len(obj.AltOptionals) {
-			opts = obj.AltOptionals[i]
-		}
-		e.OptStart = len(c.wordIDList)
-		for _, w := range opts {
-			if wid := c.internWord(w); wid != 0 {
-				c.wordIDList = append(c.wordIDList, wid)
+		if internalAlt {
+			e.NameWordID = 0
+			e.MandCount = 0
+			e.OptStart = len(c.wordIDList)
+			e.OptCount = 0
+		} else {
+			for _, w := range obj.Alts[i] {
+				if wid := c.internWord(w); wid != 0 {
+					c.wordIDList = append(c.wordIDList, wid)
+				}
 			}
+			e.MandCount = len(c.wordIDList) - e.MandStart
+			var opts []string
+			if i < len(obj.AltOptionals) {
+				opts = obj.AltOptionals[i]
+			}
+			e.OptStart = len(c.wordIDList)
+			for _, w := range opts {
+				if wid := c.internWord(w); wid != 0 {
+					c.wordIDList = append(c.wordIDList, wid)
+				}
+			}
+			e.OptCount = len(c.wordIDList) - e.OptStart
 		}
-		e.OptCount = len(c.wordIDList) - e.OptStart
 		entries[i] = e
 	}
 	return entries
@@ -998,20 +1017,33 @@ func (c *compiler) compileObject(roomID int, obj *ir.ObjectDef) Obj {
 	guardFn := c.compileGuards(roomID, oid, obj.Guards)
 
 	mandStart := len(c.wordIDList)
+	internalBase := isInternalObjectWord(obj.Name)
 	for _, w := range obj.Names {
-		if wid := c.internWord(w); wid != 0 {
-			c.wordIDList = append(c.wordIDList, wid)
+		if isInternalObjectWord(w) {
+			internalBase = true
+			break
 		}
 	}
-	mandCount := len(c.wordIDList) - mandStart
-
+	mandCount := 0
 	optStart := len(c.wordIDList)
-	for _, w := range obj.OptionalNames {
-		if wid := c.internWord(w); wid != 0 {
-			c.wordIDList = append(c.wordIDList, wid)
+	optCount := 0
+	nameWordID := 0
+	if !internalBase {
+		nameWordID = c.internWord(obj.Name)
+		for _, w := range obj.Names {
+			if wid := c.internWord(w); wid != 0 {
+				c.wordIDList = append(c.wordIDList, wid)
+			}
 		}
+		mandCount = len(c.wordIDList) - mandStart
+		optStart = len(c.wordIDList)
+		for _, w := range obj.OptionalNames {
+			if wid := c.internWord(w); wid != 0 {
+				c.wordIDList = append(c.wordIDList, wid)
+			}
+		}
+		optCount = len(c.wordIDList) - optStart
 	}
-	optCount := len(c.wordIDList) - optStart
 
 	cmdStart := len(c.cmds)
 	for i := range obj.Commands {
@@ -1021,7 +1053,7 @@ func (c *compiler) compileObject(roomID int, obj *ir.ObjectDef) Obj {
 
 	return Obj{
 		NameID:      oid,
-		NameWordID:  c.internWord(obj.Name),
+		NameWordID:  nameWordID,
 		StateID:     stateID,
 		RoomID:      roomID,
 		DescFn:      descFn,
@@ -1417,7 +1449,7 @@ func (b *fnBuilder) emitWord(roomID, objNameID int, word string, blockDepth int)
 		"str_concat", "str_contains", "str_len", "str_lower", "str_upper",
 		"str_trim", "str_starts_with", "str_ends_with", "str_split", "to_number",
 		"=", "!=", ">", "<", ">=", "<=",
-		"player_inventory", "player_inventory_print", "ambiguous_objects", "player_take", "player_drop", "player_use", "player_has",
+		"player_inventory", "player_inventory_print", "ambiguous_objects", "player_set", "player_take", "player_drop", "player_use", "player_has",
 		"object_move", "object_hide", "object_show",
 		"object_parent", "object_inside", "object_count", "object_children", "object_children_print",
 		"object_moved", "object_describe",
@@ -1432,7 +1464,7 @@ func (b *fnBuilder) emitWord(roomID, objNameID int, word string, blockDepth int)
 			b.emit(Instr{Op: OpWord, Str: "drop"})
 			b.emit(Instr{Op: OpPushLit, A: TyStr, Str: ""})
 		}
-	case "mud_say", "mud_emote", "mud_broadcast", "mud_whisper", "mud_give", "mud_online",
+	case "mud_say", "mud_emote", "mud_broadcast", "mud_whisper", "mud_give", "mud_online", "mud_players_here",
 		"mud_login", "mud_logout", "mud_create_user", "mud_delete_user",
 		"mud_change_username", "mud_change_password":
 		if b.c.opts.AllowMudWords {
@@ -1525,16 +1557,16 @@ func (b *fnBuilder) emitPushVarRef(roomID, objNameID int, tok string) {
 		return
 	}
 	if tok == "$_player" || tok == "$$_player" {
-		if b.c.opts.AllowMudWords {
-			b.emit(Instr{Op: OpPushRef, A: TySysVar, B: SysPlayer << 16})
-		} else {
-			b.emit(Instr{Op: OpPushLit, A: TyStr, Str: ""})
-		}
+		b.emit(Instr{Op: OpPushRef, A: TySysVar, B: SysPlayer << 16})
 		return
 	}
 	if tok == "$_player_name" || tok == "$$_player_name" {
+		b.emit(Instr{Op: OpPushRef, A: TySysVar, B: SysPlayerName << 16})
+		return
+	}
+	if tok == "$_mud_user" || tok == "$$_mud_user" {
 		if b.c.opts.AllowMudWords {
-			b.emit(Instr{Op: OpPushRef, A: TySysVar, B: SysPlayerName << 16})
+			b.emit(Instr{Op: OpPushRef, A: TySysVar, B: SysMudUser << 16})
 		} else {
 			b.emit(Instr{Op: OpPushLit, A: TyStr, Str: ""})
 		}
@@ -1670,14 +1702,7 @@ func (b *fnBuilder) emitPushVarRef(roomID, objNameID int, tok string) {
 }
 
 func (c *compiler) buildProgram() *Program {
-	defaultStart := "_main"
-	if c.opts.MudMode {
-		defaultStart = "_login"
-	}
-	startRoomName := ir.NormalizeNFC(strings.TrimPrefix(c.proj.Config["_start_room"], "#"))
-	if startRoomName == "" {
-		startRoomName = defaultStart
-	}
+	startRoomName := c.proj.ResolveStartRoom(c.opts.MudMode)
 	startRoomID := c.roomIDMap[startRoomName]
 	if startRoomID == 0 && c.opts.MudMode {
 		startRoomID = c.roomIDMap["_main"]
@@ -1685,6 +1710,11 @@ func (c *compiler) buildProgram() *Program {
 	if startRoomID == 0 && len(c.rooms) > 0 {
 		startRoomID = 1
 	}
+
+	playerObjID := c.internObjName("_player")
+	playerStateID := c.internObjState(0, "_player")
+	c.objStates[playerStateID].InitLoc = startRoomID
+	c.sortObjStates()
 
 	promptStr := "> "
 	if p, ok := c.proj.Config["_prompt"]; ok {
@@ -1699,8 +1729,12 @@ func (c *compiler) buildProgram() *Program {
 	if val, ok := c.proj.Config["_describe_dropped_objects"]; ok {
 		describeDroppedObjects = strings.EqualFold(strings.TrimSpace(val), "true") || strings.TrimSpace(val) == "1"
 	}
+	describeRoomPlayers := true
+	if val, ok := c.proj.Config["_mud_describe_room_players"]; ok {
+		describeRoomPlayers = strings.EqualFold(strings.TrimSpace(val), "true") || strings.TrimSpace(val) == "1"
+	}
 	sharedDropOnLogout := false
-	if val, ok := c.proj.Config["_shared_drop_on_logout"]; ok {
+	if val, ok := c.proj.Config["_mud_shared_drop_on_logout"]; ok {
 		sharedDropOnLogout = strings.EqualFold(strings.TrimSpace(val), "true") || strings.TrimSpace(val) == "1"
 	}
 	statusEnabled := false
@@ -1824,12 +1858,15 @@ func (c *compiler) buildProgram() *Program {
 		ID:                     ir.EffectiveGameID(c.proj),
 		Language:               c.proj.Language,
 		StartRoomID:            startRoomID,
+		PlayerStateID:          playerStateID,
+		PlayerObjID:            playerObjID,
 		RoomCanonID:            roomCanonID,
 		ImplicitParentID:       implicitParentID,
 		HasEmptyCfg:            hasEmpty,
 		HasIgnore:              c.proj.HasIgnore,
 		DescribeRoomObjects:    describeRoomObjects,
 		DescribeDroppedObjects: describeDroppedObjects,
+		DescribeRoomPlayers:    describeRoomPlayers,
 		SharedDropOnLogout:     sharedDropOnLogout,
 		Prompt:                 promptStr,
 		StatusEnabled:          statusEnabled,

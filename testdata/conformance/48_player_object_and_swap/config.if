@@ -1,0 +1,6 @@
+$ _prompt "> "
+$ _language "EN"
+$ _describe_room_objects true
+$ _describe_dropped_objects false
+$ _message_inventory_empty "Inventory is empty."
+$ _message_inventory_header "Inventory:"

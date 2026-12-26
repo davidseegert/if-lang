@@ -1,5 +1,4 @@
 $ _prompt "> "
-$ _start_room "#alpha"
 $ _language "EN"
 $ _message_unknown_command "UNKNOWN"
 $ _message_current_room "ROOM: $_room .. ."

@@ -140,7 +140,7 @@ func TestNestedLocationScopeAndWords(t *testing.T) {
 
 	// Cycles are rejected: the backpack cannot go inside its own content.
 	e.interpret(": object_move @backpack @silver_key")
-	if got := e.effectiveParent(e.getObjectStateKey("@backpack"), e.loadLocationState()); got != "_inventory" {
+	if got := e.effectiveParent(e.getObjectStateKey("@backpack"), e.loadLocationState()); got != "@_player" {
 		t.Errorf("cyclic object_move should be rejected, backpack parent = %q", got)
 	}
 

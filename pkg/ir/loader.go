@@ -158,6 +158,12 @@ func isProtocolToken(s string) bool {
 	return strings.HasPrefix(s, "<#") && strings.HasSuffix(s, "#>")
 }
 
+// IsValidIdentifier reports whether name is a valid author-declared identifier.
+// Colons (':') are reserved for internal/future indexed keys and are disallowed.
+func IsValidIdentifier(name string) bool {
+	return isValidVariableIdentifier(name)
+}
+
 func isValidVariableIdentifier(name string) bool {
 	if name == "" {
 		return false
@@ -237,6 +243,31 @@ func readNormalizedFile(path string) (string, error) {
 // LoadOptions configures how LoadProjectWithOptions parses a .if project.
 type LoadOptions struct {
 	KeepProtocol bool
+}
+
+// ResolveStartRoom returns the canonical starting room name (without '#')
+// derived from @_player's declared `$ _location`, defaulting to "_login"
+// (in MUD mode when rooms/_login.if exists) or "_main".
+func (p *GameProject) ResolveStartRoom(mudMode bool) string {
+	if p != nil {
+		if pl, ok := p.GlobalObjects["_player"]; ok && pl != nil {
+			if raw, ok := pl.Variables["_location"]; ok {
+				raw = strings.TrimSpace(cleanConfigVal(raw))
+				if strings.HasPrefix(raw, "#") && !strings.Contains(raw, "@") {
+					name := NormalizeNFC(strings.TrimPrefix(raw, "#"))
+					if name != "" && !strings.EqualFold(name, "_hidden") {
+						return name
+					}
+				}
+			}
+		}
+		if mudMode {
+			if _, ok := p.Rooms["_login"]; ok {
+				return "_login"
+			}
+		}
+	}
+	return "_main"
 }
 
 // LoadProject loads and parses an entire .if game directory.
@@ -545,6 +576,15 @@ func LoadProjectWithOptions(gameDir string, opts LoadOptions) (*GameProject, err
 				}
 			}
 		}
+	}
+	if _, ok := proj.GlobalObjects["_player"]; !ok {
+		proj.GlobalObjects["_player"] = &ObjectDef{
+			Name:      "_player",
+			Names:     parseObjectWords("_player"),
+			Variables: map[string]string{},
+			IsGlobal:  true,
+		}
+		proj.GlobalObjOrder = append([]string{"_player"}, proj.GlobalObjOrder...)
 	}
 	applyImplicitObjectParent(proj)
 

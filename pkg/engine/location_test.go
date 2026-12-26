@@ -54,8 +54,8 @@ func TestTakeDropLocation(t *testing.T) {
 	}
 
 	locVal := readState(locKey)
-	if locVal != "_inventory" {
-		t.Errorf("Expected location %s to be '_inventory', got '%s'", locKey, locVal)
+	if locVal != "@_player" {
+		t.Errorf("Expected location %s to be '@_player', got '%s'", locKey, locVal)
 	}
 
 	// Verify playerHas
@@ -103,8 +103,8 @@ func TestTakeDropLocation(t *testing.T) {
 	globalAmtKey := "@key$_amount"
 
 	locVal = readState(globalLocKey)
-	if locVal != "_inventory" {
-		t.Errorf("Expected global location %s to be '_inventory', got '%s'", globalLocKey, locVal)
+	if locVal != "@_player" {
+		t.Errorf("Expected global location %s to be '@_player', got '%s'", globalLocKey, locVal)
 	}
 	amtVal = readState(globalAmtKey)
 	if amtVal != "1" {

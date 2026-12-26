@@ -219,7 +219,7 @@ $ picked ""
 
 func TestPHPGenMUDSharedWorldAndMultiPlayer(t *testing.T) {
 	gameDir := writeTestProject(t, map[string]string{
-		"config.if": "$ _prompt \"> \"\n$ _start_room \"#_login\"\n$ _shared_drop_on_logout true\n",
+		"config.if": "$ _prompt \"> \"\n$ _mud_shared_drop_on_logout true\n",
 		"variables.if": `$* lever_pulled false
 $ personal_note "none"
 `,
@@ -244,7 +244,7 @@ $* fountain_coins 3
         : player_drop @crown
         Dropped crown.
 ! flags
-    PHP= $_php MUD= $_mud PLAYER= $_player NAME= $_player_name
+    PHP= $_php MUD= $_mud PLAYER= $_player USER= $_mud_user NAME= $_player_name
 ! pull
     : set $$lever_pulled true
     Lever: $$lever_pulled
@@ -324,7 +324,7 @@ $* fountain_coins 3
 	if !strings.Contains(resps[4].Output, "Logged in as Alice.") || !strings.Contains(resps[4].Output, "Town Square.") {
 		t.Fatalf("Alice login failed: %q", resps[4].Output)
 	}
-	if !strings.Contains(resps[5].Output, "PHP= false MUD= true PLAYER= alice NAME= Alice") {
+	if !strings.Contains(resps[5].Output, "PHP= false MUD= true PLAYER= @_player USER= alice NAME= Alice") {
 		t.Fatalf("unexpected MUD flags: %q", resps[5].Output)
 	}
 	if !strings.Contains(resps[11].Output, "Alice") || !strings.Contains(resps[11].Output, "Bob") {

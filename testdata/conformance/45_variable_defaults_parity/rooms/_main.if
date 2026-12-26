@@ -15,7 +15,7 @@ $ room_str "rv"
         ObjRefs @box$_amount @box$_location chest @chest$_amount @chest$_location
 ! vars
     Vars g $g_num str $g_str bool $g_bool neg $g_neg dup $dup ddup $$dup room $room_def rstr $room_str temp &turn_temp custom $_custom_cfg
-    Cfg prompt $_prompt start $_start_room lang $_language desc $_describe_room_objects dropped $_describe_dropped_objects ai $_ai_mode debug $_debug msg $_message_unknown_command
+    Cfg prompt $_prompt lang $_language desc $_describe_room_objects dropped $_describe_dropped_objects ai $_ai_mode debug $_debug msg $_message_unknown_command
 ! refs
     Refs glob @@glob$_amount @@glob$_location hidden @@hidden$_amount @@hidden$_location
     Pref @box$_amount @box$_location #_main@box$_amount #_main@box$_location

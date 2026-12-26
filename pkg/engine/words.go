@@ -84,40 +84,10 @@ func (e *Engine) RegisterWords() {
 			return
 		}
 
-		e.flushActiveLookFrames()
-
-		oldRoom := e.CurrentRoomName()
-		if oldRoom != "" {
-			e.executeRoomLifecycle(oldRoom, "_exit")
-		}
-
-		// MUD: Broadcast leaving
-		if e.MudMode {
-			msg := e.getTranslation(MudUserLeftRoom, e.CurrentDisplayName())
-			e.Mud.Broadcast(oldRoom, msg)
-		}
-
-		// Focus is a conversation/interaction cue and does not follow the
-		// player between rooms.
-		e.deleteKeyValue(e.getCurrentFilePath(), "$_focus")
-
-		// Save reference format #roomName
-		e.writeKeyValue(e.getCurrentFilePath(), "$_room", roomRef)
-
-		// Set script context so room variables resolve correctly
-		e.SetScriptContext(roomRef, "")
-
-		e.executeRoomLifecycle(roomRef, "_enter")
-
-		e.renderCurrentRoomWithLook()
-
-		// MUD: Broadcast entering
-		if e.MudMode {
-			msg := e.getTranslation(MudUserEnteredRoom, e.CurrentDisplayName())
-			e.Mud.Broadcast(e.CurrentRoomName(), msg)
-		}
-
-		e.printUsersInRoom()
+		// Move active player object to target room and transition room context.
+		activeBase := e.activePlayerBase()
+		e.writeStateKey(activeBase+"$_location", roomRef)
+		e.transitionToRoom(roomRef)
 	})
 
 	e.registerWord("look", func(e *Engine) {
@@ -623,20 +593,21 @@ func (e *Engine) RegisterWords() {
 	// Inventory & Object placement words
 	e.registerWord("player_inventory_print", func(e *Engine) {
 		state := e.loadLocationState()
-		children := e.objectChildBases("_inventory", state)
-		if e.MudMode && e.sharedStore() != nil && e.CurrentUser() != "" {
-			sharedChildren := e.objectChildBases(inventoryHolderPrefix+e.CurrentUser(), state)
+		activeBase := e.activePlayerBase()
+		children := e.objectChildBases(activeBase, state)
+		if strings.EqualFold(activeBase, defaultPlayerBase) && e.MudMode && e.sharedStore() != nil && e.CurrentUser() != "" {
+			sharedChildren := e.objectChildBases(playerHolderPrefix+e.CurrentUser(), state)
 			children = mergeSortedObjectBases(e, children, sharedChildren)
 		}
 		foundItems := make([]string, 0, len(children))
 		for _, baseKey := range children {
-			amtStr, ok := baseSuffixLookup(state, baseKey, "$_amount")
-			if !ok {
-				continue
-			}
-			n, err := strconv.Atoi(amtStr)
-			if err != nil || n <= 0 {
-				continue
+			n := 1
+			if amtStr, ok := baseSuffixLookup(state, baseKey, "$_amount"); ok {
+				parsed, err := strconv.Atoi(amtStr)
+				if err != nil || parsed <= 0 {
+					continue
+				}
+				n = parsed
 			}
 			displayName := e.displayNameForObjectBaseKey(baseKey)
 			if n > 1 {
@@ -656,13 +627,33 @@ func (e *Engine) RegisterWords() {
 		}
 	})
 
+	e.registerWord("player_set", func(e *Engine) {
+		target := e.stackPopObject()
+		e.setActivePlayer(target)
+	})
+
 	e.registerWord("player_take", func(e *Engine) {
-		e.updateInventory(e.stackPopObject(), 1)
+		item := e.stackPopObject()
+		if item == "" {
+			return
+		}
+		if e.isActivePlayer(e.getObjectStateKey(item)) {
+			e.printfOut("ERROR: Cannot take the active player object [%s].\n", item)
+			return
+		}
+		e.updateInventory(item, 1)
 	})
 
 	e.registerWord("player_drop", func(e *Engine) {
 		item := e.stackPopObject()
+		if item == "" {
+			return
+		}
 		baseKey := e.getObjectStateKey(item)
+		if e.isActivePlayer(baseKey) {
+			e.printfOut("ERROR: Cannot drop the active player object [%s].\n", item)
+			return
+		}
 		if e.MudMode && e.sharedStore() != nil && e.isSharedObjectBase(baseKey) {
 			state := e.loadLocationState()
 			holder := e.objectHolderUser(baseKey, state)
@@ -684,7 +675,14 @@ func (e *Engine) RegisterWords() {
 
 	e.registerWord("player_use", func(e *Engine) {
 		item := e.stackPopObject()
+		if item == "" {
+			return
+		}
 		baseKey := e.getObjectStateKey(item)
+		if e.isActivePlayer(baseKey) {
+			e.printfOut("ERROR: Cannot consume the active player object [%s].\n", item)
+			return
+		}
 		if store := e.sharedStore(); store != nil && e.isSharedObjectBase(baseKey) {
 			state := e.loadLocationState()
 			holder := e.objectHolderUser(baseKey, state)
@@ -696,6 +694,11 @@ func (e *Engine) RegisterWords() {
 			return
 		}
 		e.updateInventory(item, -1)
+		if amtStr, ok := e.readKeyValue(e.getCurrentFilePath(), baseKey+"$_amount"); ok {
+			if amt, err := strconv.Atoi(amtStr); err == nil && amt <= 0 {
+				e.writeKeyValue(e.getCurrentFilePath(), baseKey+"$_location", "#_hidden")
+			}
+		}
 	})
 
 	e.registerWord("player_has", func(e *Engine) {
@@ -743,16 +746,16 @@ func (e *Engine) RegisterWords() {
 		if item == "" || target == "" {
 			return
 		}
-		// Target may be a room (#room / #_hidden), the inventory
-		// sentinel (_inventory), or any object (@parent or the
-		// fully-qualified #room@parent): $_location is a parent
-		// pointer, so nesting is just moving into an object.
-		if strings.EqualFold(target, "_inventory") {
-			e.updateInventory(item, 1)
-			return
-		}
+		itemBase := e.getObjectStateKey(item)
+		movingPlayer := e.isActivePlayer(itemBase)
+
 		if strings.HasPrefix(target, "#") && !strings.Contains(target, "@") {
-			if !strings.EqualFold(target, "#_hidden") {
+			if strings.EqualFold(target, "#_hidden") {
+				if movingPlayer {
+					e.printfOut("ERROR: Cannot move active player [%s] to #_hidden.\n", item)
+					return
+				}
+			} else {
 				roomPath := e.roomNameToRoomPath(target)
 				if _, err := e.readRoomFile(roomPath, isMainRoomRef(target)); err != nil {
 					e.i18nError(ErrorRoomDoesNotExist, target)
@@ -760,6 +763,9 @@ func (e *Engine) RegisterWords() {
 				}
 			}
 			e.moveObjectTo(item, target)
+			if movingPlayer && !sameRoomRef(e.CurrentRoomName(), target) {
+				e.transitionToRoom(target)
+			}
 			return
 		}
 		if strings.HasPrefix(target, "@") || (strings.Contains(target, "@") && strings.Contains(target, "#")) {
@@ -772,8 +778,15 @@ func (e *Engine) RegisterWords() {
 				e.i18nError(ErrorObjectDoesNotExist, target)
 				return
 			}
-			itemBase := e.getObjectStateKey(item)
 			parent := e.canonicalParentValue(target, itemBase)
+			if e.isActivePlayer(parent) {
+				if movingPlayer {
+					e.printfOut("ERROR: Cannot move [%s] into itself.\n", item)
+					return
+				}
+				e.updateInventory(item, 1)
+				return
+			}
 			if e.MudMode && e.sharedStore() != nil && e.isSharedObjectBase(itemBase) && !e.isSharedObjectBase(parent) {
 				e.printfOut("ERROR: Cannot move shared object [%s] inside personal object [%s].\n", item, target)
 				return
@@ -784,6 +797,11 @@ func (e *Engine) RegisterWords() {
 				return
 			}
 			e.moveObjectTo(item, parent)
+			if movingPlayer {
+				if newRoom := e.enclosingRoomForObject(itemBase, e.loadLocationState()); newRoom != "" && !sameRoomRef(e.CurrentRoomName(), newRoom) {
+					e.transitionToRoom(newRoom)
+				}
+			}
 			return
 		}
 		e.printfOut("ERROR: Expected Room or Object, got [%s].\n", target)
@@ -792,6 +810,10 @@ func (e *Engine) RegisterWords() {
 	e.registerWord("object_hide", func(e *Engine) {
 		item := e.stackPopObject()
 		if item == "" {
+			return
+		}
+		if e.isActivePlayer(e.getObjectStateKey(item)) {
+			e.printfOut("ERROR: Cannot hide the active player object [%s].\n", item)
 			return
 		}
 		e.moveObjectTo(item, "#_hidden")
@@ -814,7 +836,7 @@ func (e *Engine) RegisterWords() {
 	})
 
 	// object_parent: <@obj> → <parent>. Pushes the object's direct
-	// parent in author-facing form: @chest, #hall, _inventory, or
+	// parent in author-facing form: @chest, @_player, #hall, or
 	// #_hidden. State $_location wins over the authored
 	// $ _location default, which wins over the implicit home room.
 	e.registerWord("object_parent", func(e *Engine) {
@@ -826,7 +848,9 @@ func (e *Engine) RegisterWords() {
 		base := e.getObjectStateKey(item)
 		parent := e.effectiveParent(base, e.loadLocationState())
 		if e.isCurrentPlayerInventoryParent(parent) {
-			parent = "_inventory"
+			parent = e.activePlayerAuthorRef()
+		} else if isAnyPlayerHolderParent(parent) {
+			parent = defaultPlayerBase
 		}
 		if strings.Contains(parent, "@") && strings.HasPrefix(parent, "#") {
 			parent = "@" + parent[strings.LastIndex(parent, "@")+1:]
@@ -969,19 +993,18 @@ func (e *Engine) RegisterWords() {
 	// Bare name = stack (default); _print is the printing variant.
 	e.registerWord("player_inventory", func(e *Engine) {
 		state := e.loadLocationState()
-		children := e.objectChildBases("_inventory", state)
-		if e.MudMode && e.sharedStore() != nil && e.CurrentUser() != "" {
-			sharedChildren := e.objectChildBases(inventoryHolderPrefix+e.CurrentUser(), state)
+		activeBase := e.activePlayerBase()
+		children := e.objectChildBases(activeBase, state)
+		if strings.EqualFold(activeBase, defaultPlayerBase) && e.MudMode && e.sharedStore() != nil && e.CurrentUser() != "" {
+			sharedChildren := e.objectChildBases(playerHolderPrefix+e.CurrentUser(), state)
 			children = mergeSortedObjectBases(e, children, sharedChildren)
 		}
 		for i := len(children) - 1; i >= 0; i-- {
 			child := children[i]
-			amtStr, ok := baseSuffixLookup(state, child, "$_amount")
-			if !ok {
-				continue
-			}
-			if amt, err := strconv.Atoi(amtStr); err != nil || amt <= 0 {
-				continue
+			if amtStr, ok := baseSuffixLookup(state, child, "$_amount"); ok {
+				if amt, err := strconv.Atoi(amtStr); err != nil || amt <= 0 {
+					continue
+				}
 			}
 			ref := child
 			if strings.HasPrefix(ref, "#") && strings.Contains(ref, "@") {
@@ -993,7 +1016,7 @@ func (e *Engine) RegisterWords() {
 
 	// objects_here: (void) → <obj1>...<objN>. Pushes direct occupants of
 	// the current room (state-placed, authored default, and room-local
-	// children), first on top like object_children, for %var loops.
+	// children), excluding the active player object, first on top.
 	e.registerWord("objects_here", func(e *Engine) {
 		parent := e.currentRoomParentValue()
 		if parent == "" {
@@ -1002,6 +1025,9 @@ func (e *Engine) RegisterWords() {
 		children := e.objectChildBases(parent, e.loadLocationState())
 		for i := len(children) - 1; i >= 0; i-- {
 			child := children[i]
+			if e.isActivePlayer(child) || isAnyPlayerHolderParent(child) {
+				continue
+			}
 			if strings.HasPrefix(child, "#") && strings.Contains(child, "@") {
 				child = "@" + child[strings.LastIndex(child, "@")+1:]
 			}

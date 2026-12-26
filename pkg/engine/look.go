@@ -103,6 +103,9 @@ func (e *Engine) renderRoomObjectDescriptions(roomRef string) {
 	children := e.objectChildBases(parent, state)
 	candidates := make([]string, 0, len(children))
 	for _, child := range children {
+		if e.isActivePlayer(child) || isAnyPlayerHolderParent(child) {
+			continue
+		}
 		if describeRoom {
 			candidates = append(candidates, child)
 			continue

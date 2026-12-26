@@ -118,6 +118,9 @@ func (e *Engine) canonicalObjectName(clean string) string {
 
 func (e *Engine) objectDefinedAnywhere(ref string) bool {
 	clean := strings.TrimPrefix(ref, "@")
+	if strings.EqualFold(clean, "_player") {
+		return true
+	}
 	matches := func(o object) bool {
 		return objectMatchesRef(o, clean)
 	}
@@ -2006,6 +2009,20 @@ func (e *Engine) calculateObjectScoreWithPoolDetailed(obj object, inputWords []s
 func (e *Engine) scoreAlternativeDetailed(obj object, alt nameAlt, inputWords []string) (int, int, []string) {
 	tempInput := make([]string, len(inputWords))
 	copy(tempInput, inputWords)
+
+	// Internal objects (leading '_' or containing ':') cannot be matched
+	// directly by player input unless an explicit non-internal alias exists.
+	if len(alt.Names) == 0 {
+		if strings.HasPrefix(obj.Name, "_") || strings.Contains(obj.Name, ":") {
+			return 0, 0, tempInput
+		}
+	} else {
+		for _, n := range alt.Names {
+			if strings.HasPrefix(n, "_") || strings.Contains(n, ":") {
+				return 0, 0, tempInput
+			}
+		}
+	}
 
 	exactCount := 0
 	var score int

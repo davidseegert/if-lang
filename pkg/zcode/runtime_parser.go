@@ -1,9 +1,6 @@
 package zcode
 
-import (
-	"github.com/davidseegert/if-lang/pkg/ir"
-	"strings"
-)
+import "github.com/davidseegert/if-lang/pkg/ir"
 
 func (c *compiler) emitRtInputAndMatcher() {
 	// rt_resolve_dict_word(dictAddr, tokPos, tokLen) -> surfaceWordID or 0
@@ -939,6 +936,7 @@ func (c *compiler) emitRtInputAndMatcher() {
 		rb.Jz(Var(LocalVar(3)), false, hasMand)
 		rb.Add(Var(LocalVar(1)), Imm(1), GlobalVar(gScratch1))
 		rb.LoadW(SymAddr("OBJ_TABLE"), Var(GlobalVar(gScratch1)), LocalVar(5))
+		rb.Jz(Var(LocalVar(5)), true, fail)
 		rb.LoadW(SymAddr("WORD_CANON"), Var(LocalVar(5)), LocalVar(7))
 		rb.Store(LocalVar(6), Imm(0))
 		fbExTop := rb.NewLabel("fbext")
@@ -2279,10 +2277,7 @@ func (c *compiler) emitRtInputAndMatcher() {
 }
 
 func (c *compiler) emitRtMain() {
-	startRoomName := ir.NormalizeNFC(strings.TrimPrefix(c.proj.Config["_start_room"], "#"))
-	if startRoomName == "" {
-		startRoomName = "_main"
-	}
+	startRoomName := c.proj.ResolveStartRoom(false)
 	startRoomID := c.roomIDMap[startRoomName]
 	if startRoomID == 0 && len(c.rooms) > 0 {
 		startRoomID = 1
@@ -2330,6 +2325,7 @@ func (c *compiler) emitRtMain() {
 		rb.Store(GlobalVar(gRoomCanonID), Imm(int(roomCanonID)))
 		rb.Store(GlobalVar(gStartRoomID), Imm(int(startRoomID)))
 		rb.Store(GlobalVar(gCurRoom), Imm(int(startRoomID)))
+		rb.Store(GlobalVar(gCurPlayer), Imm(int(c.playerStateID)))
 		rb.Store(GlobalVar(gLastInputSlot), Imm(-1))
 		rb.Store(GlobalVar(gFocusObj), Imm(-1))
 		rb.Store(GlobalVar(gLookDepth), Imm(0))

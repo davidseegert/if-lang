@@ -965,6 +965,7 @@ func (c *compiler) emitParserHelpers() {
 
 	// Fallback: check name_word_id (exact first, then canonical)
 	fb.ALoad(Sym("obj_name_word_id"), Local(0), Local(11))
+	fb.JZ(Local(11), soZero)
 	fb.ALoad(Sym("word_canon"), Local(11), Local(5))
 	fb.Copy(Zero(), Local(6))
 	nmExLp := fb.NewLabel("so_nmelp")

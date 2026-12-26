@@ -26,20 +26,20 @@ func printUsage() {
 	fmt.Printf("Interactive Fiction Engine (%s)\n", version.Current())
 	fmt.Println()
 	fmt.Println("Usage:")
-	fmt.Println("  if [options]                 Run single-player CLI adventure (default)")
-	fmt.Println("  if --server [options]        Start single-player Web server")
-	fmt.Println("  if --mud-server [options]    Start multiplayer MUD server")
-	fmt.Println("  if --mud-client [options]    Start terminal MUD client")
-	fmt.Println("  if --encrypt [options]       Encrypt game data directory into an asset blob")
-	fmt.Println("  if --new [name]              Scaffold a new project (defaults to 'data')")
-	fmt.Println("  if --check [dir]             Run static story linter and validator")
-	fmt.Println("  if --test [options]          Run .iftest files from the test folder next to data")
-	fmt.Println("  if --lsp [options]           Start Language Server Protocol (LSP) over stdio")
-	fmt.Println("  if --zcode [options]         Compile .if project to Z-machine (.z5/.z8)")
-	fmt.Println("  if --glulx [options]         Compile .if project to Glulx 3.1.2 (.ulx)")
-	fmt.Println("  if --c [options]             Transpile .if project to portable ANSI C89 (.c)")
-	fmt.Println("  if --js [options]            Compile .if project to ES5 JavaScript (.js / HTML)")
-	fmt.Println("  if --php [options]           Compile .if project to PHP web backend (.php / HTML, solo or --mud)")
+	fmt.Println("  if-lang [options]                 Run single-player CLI adventure (default)")
+	fmt.Println("  if-lang --server [options]        Start single-player Web server")
+	fmt.Println("  if-lang --mud-server [options]    Start multiplayer MUD server")
+	fmt.Println("  if-lang --mud-client [options]    Start terminal MUD client")
+	fmt.Println("  if-lang --encrypt [options]       Encrypt game data directory into an asset blob")
+	fmt.Println("  if-lang --new [name]              Scaffold a new project (defaults to 'data')")
+	fmt.Println("  if-lang --check [dir]             Run static story linter and validator")
+	fmt.Println("  if-lang --test [options]          Run .iftest files from the test folder next to data")
+	fmt.Println("  if-lang --lsp [options]           Start Language Server Protocol (LSP) over stdio")
+	fmt.Println("  if-lang --zcode [options]         Compile .if project to Z-machine (.z5/.z8)")
+	fmt.Println("  if-lang --glulx [options]         Compile .if project to Glulx 3.1.2 (.ulx)")
+	fmt.Println("  if-lang --c [options]             Transpile .if project to portable ANSI C89 (.c)")
+	fmt.Println("  if-lang --js [options]            Compile .if project to ES5 JavaScript (.js / HTML)")
+	fmt.Println("  if-lang --php [options]           Compile .if project to PHP web backend (.php / HTML, solo or --mud)")
 	fmt.Println()
 	fmt.Println("General Options:")
 	fmt.Println("  --session, -session <name>   Stateless turn-by-turn session (save/<game>/<name>.if; exits after each turn)")
@@ -115,7 +115,7 @@ func main() {
 
 	if !hasMode {
 		if version.HasFlag(args) {
-			fmt.Println(version.Format("if"))
+			fmt.Println(version.Format("if-lang"))
 			return
 		}
 		for _, arg := range args {

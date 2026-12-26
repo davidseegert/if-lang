@@ -397,7 +397,7 @@ $ _message_inventory_header "Your Possessions:"`), 0644); err != nil {
 	// 2. Inventory with items
 	currentSave := e.getCurrentFilePath()
 	defer os.Remove(currentSave)
-	e.writeKeyValue(currentSave, "@key$_location", "_inventory")
+	e.writeKeyValue(currentSave, "@key$_location", "@_player")
 	e.writeKeyValue(currentSave, "@key$_amount", "1")
 
 	mockIO.Output = []string{}
@@ -443,8 +443,12 @@ func TestConfigStartRoom(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(roomsDir, "intro.if"), []byte("Welcome to the custom start room!\n"), 0644); err != nil {
 		t.Fatalf("Failed to write intro.if: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(tmpDir, "config.if"), []byte(`$ _start_room "#intro"`), 0644); err != nil {
-		t.Fatalf("Failed to write config.if: %v", err)
+	objectsDir := filepath.Join(tmpDir, "objects")
+	if err := os.MkdirAll(objectsDir, 0755); err != nil {
+		t.Fatalf("Failed to create objects dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(objectsDir, "_player.if"), []byte("@ _player\n    $ _location #intro\n"), 0644); err != nil {
+		t.Fatalf("Failed to write _player.if: %v", err)
 	}
 
 	mockIO := NewTestMockIO("")

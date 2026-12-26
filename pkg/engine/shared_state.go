@@ -5,40 +5,40 @@ import (
 	"strings"
 )
 
-const inventoryHolderPrefix = "_inventory:"
-
 // reservedSharedSystemVars lists system variables that are session/player-only,
 // read-only metadata, or governed by @* object ownership and therefore cannot
 // be declared with $*.
 var reservedSharedSystemVars = map[string]bool{
-	"_room":                     true,
-	"_focus":                    true,
-	"_input":                    true,
-	"_object":                   true,
-	"_player":                   true,
-	"_player_name":              true,
-	"_mud":                      true,
-	"_go":                       true,
-	"_js":                       true,
-	"_c":                        true,
-	"_z":                        true,
-	"_glulx":                    true,
-	"_php":                      true,
-	"_ai_mode":                  true,
-	"_name":                     true,
-	"_room_name":                true,
-	"_object_name":              true,
-	"_location":                 true,
-	"_amount":                   true,
-	"_id":                       true,
-	"_language":                 true,
-	"_start_room":               true,
-	"_prompt":                   true,
-	"_tags":                     true,
-	"_debug":                    true,
-	"_describe_room_objects":    true,
-	"_describe_dropped_objects": true,
-	"_shared_drop_on_logout":    true,
+	"_room":                      true,
+	"_focus":                     true,
+	"_input":                     true,
+	"_object":                    true,
+	"_player":                    true,
+	"_player_name":               true,
+	"_mud":                       true,
+	"_mud_user":                  true,
+	"_mud_describe_room_players": true,
+	"_mud_shared_drop_on_logout": true,
+	"_controller":                true,
+	"_go":                        true,
+	"_js":                        true,
+	"_c":                         true,
+	"_z":                         true,
+	"_glulx":                     true,
+	"_php":                       true,
+	"_ai_mode":                   true,
+	"_name":                      true,
+	"_room_name":                 true,
+	"_object_name":               true,
+	"_location":                  true,
+	"_amount":                    true,
+	"_id":                        true,
+	"_language":                  true,
+	"_prompt":                    true,
+	"_tags":                      true,
+	"_debug":                     true,
+	"_describe_room_objects":     true,
+	"_describe_dropped_objects":  true,
 }
 
 // IsReservedSharedVarName reports whether name is a system variable that
@@ -309,45 +309,30 @@ func (e *Engine) deleteStateKey(key string) bool {
 }
 
 // playerInventorySentinel returns the canonical inventory parent string for an
-// object held by the current player. Personal objects (and single-player mode)
-// use "_inventory"; shared @* objects in MUD mode use "_inventory:<user>".
+// object held by the current player.
 func (e *Engine) playerInventorySentinel(isShared bool) string {
-	if isShared && e.MudMode && e.sharedStore() != nil {
-		if u := e.CurrentUser(); u != "" {
-			return inventoryHolderPrefix + u
-		}
-	}
-	return "_inventory"
+	return e.activePlayerInventoryKey(isShared)
 }
 
 // parseInventoryHolder extracts the canonical lowercase username from a
-// qualified "_inventory:<user>" parent pointer.
+// qualified "@_player:<user>" parent pointer.
 func parseInventoryHolder(parent string) (string, bool) {
-	if len(parent) <= len(inventoryHolderPrefix) {
-		return "", false
-	}
-	if !strings.EqualFold(parent[:len(inventoryHolderPrefix)], inventoryHolderPrefix) {
-		return "", false
-	}
-	return strings.ToLower(parent[len(inventoryHolderPrefix):]), true
+	return parsePlayerHolder(parent)
 }
 
-// isAnyInventoryParent reports whether parent is "_inventory" or "_inventory:<user>".
+// isAnyInventoryParent reports whether parent is a qualified "@_player:<user>" holder.
 func isAnyInventoryParent(parent string) bool {
-	if strings.EqualFold(parent, "_inventory") {
-		return true
-	}
-	_, ok := parseInventoryHolder(parent)
-	return ok
+	return isAnyPlayerHolderParent(parent)
 }
 
 // currentPlayerInventoryTargets returns the set of lowercase inventory parent
 // strings belonging to the current player.
 func (e *Engine) currentPlayerInventoryTargets() map[string]bool {
-	targets := map[string]bool{"_inventory": true}
-	if e.MudMode && e.sharedStore() != nil {
+	active := strings.ToLower(e.activePlayerBase())
+	targets := map[string]bool{active: true}
+	if active == defaultPlayerBase && e.MudMode && e.sharedStore() != nil {
 		if u := e.CurrentUser(); u != "" {
-			targets[inventoryHolderPrefix+strings.ToLower(u)] = true
+			targets[playerHolderPrefix+strings.ToLower(u)] = true
 		}
 	}
 	return targets
@@ -364,10 +349,15 @@ func (e *Engine) objectHolderUser(baseKey string, state map[string]string) strin
 	cur := normalizeObjectBaseKey(baseKey)
 	for depth := 0; depth < maxLocationChainDepth; depth++ {
 		parent := e.effectiveParent(cur, state)
-		if user, ok := parseInventoryHolder(parent); ok {
+		if user, ok := parsePlayerHolder(parent); ok {
 			return user
 		}
-		if parent == "" || strings.EqualFold(parent, "#_hidden") || strings.EqualFold(parent, "_inventory") || isRoomParentRef(parent) {
+		if e.isSharedObjectBase(parent) {
+			if ctrl := e.sharedActorController(parent); ctrl != "" {
+				return ctrl
+			}
+		}
+		if parent == "" || strings.EqualFold(parent, "#_hidden") || isRoomParentRef(parent) {
 			return ""
 		}
 		key := strings.ToLower(parent)
@@ -381,25 +371,26 @@ func (e *Engine) objectHolderUser(baseKey string, state map[string]string) strin
 }
 
 // isCurrentPlayerInventoryParent reports whether parent directly names the
-// active player's inventory ("_inventory" or "_inventory:<currentUser>").
+// active player's inventory ("@_player", active swapped actor, or "@_player:<currentUser>").
 func (e *Engine) isCurrentPlayerInventoryParent(parent string) bool {
-	if strings.EqualFold(parent, "_inventory") {
+	if strings.EqualFold(parent, e.activePlayerBase()) {
 		return true
 	}
-	if user, ok := parseInventoryHolder(parent); ok && e.MudMode && e.sharedStore() != nil {
-		return e.CurrentUser() != "" && strings.EqualFold(user, e.CurrentUser())
+	if user, ok := parsePlayerHolder(parent); ok && e.MudMode && e.sharedStore() != nil {
+		return strings.EqualFold(e.activePlayerBase(), defaultPlayerBase) &&
+			e.CurrentUser() != "" && strings.EqualFold(user, e.CurrentUser())
 	}
 	return false
 }
 
-// ReleaseSharedOnDisconnect releases held shared @* items when a session ends
-// if _shared_drop_on_logout is enabled.
+// ReleaseSharedOnDisconnect releases held shared @* items (if enabled) and
+// any possessed @* actor controller locks when a session ends.
 func (e *Engine) ReleaseSharedOnDisconnect() {
 	e.onPlayerReleaseShared(e.CurrentUser())
 }
 
-// onPlayerReleaseShared drops/unsets shared @* items held by username if
-// _shared_drop_on_logout is enabled in game config.
+// onPlayerReleaseShared releases possessed @* actor locks and (if
+// _mud_shared_drop_on_logout is enabled) drops/unsets shared @* items held by username.
 func (e *Engine) onPlayerReleaseShared(username string) {
 	if username == "" {
 		return
@@ -408,9 +399,10 @@ func (e *Engine) onPlayerReleaseShared(username string) {
 	if store == nil {
 		return
 	}
-	if !e.GetConfigBool("_shared_drop_on_logout", false) {
+	e.releaseSharedActorControl(username)
+	if !e.GetConfigBool("_mud_shared_drop_on_logout", false) {
 		return
 	}
-	store.UnsetSharedByValue(inventoryHolderPrefix + strings.ToLower(username))
+	store.UnsetSharedByValue(playerHolderPrefix + strings.ToLower(username))
 	_ = store.FlushSharedState()
 }

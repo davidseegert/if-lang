@@ -10,13 +10,14 @@ type ConfigDefault struct {
 // documented defaults. These are exposed to scripts as $<name> when the key is
 // not set in config.if/variables.if.
 var ScriptConfigDefaults = []ConfigDefault{
-	{Name: "_start_room", Value: "#_main"},
 	{Name: "_language", Value: "EN"},
 	{Name: "_prompt", Value: "> "},
 	{Name: "_tags", Value: "true"},
 	{Name: "_debug", Value: "false"},
 	{Name: "_describe_room_objects", Value: "true"},
 	{Name: "_describe_dropped_objects", Value: "false"},
+	{Name: "_mud_describe_room_players", Value: "true"},
+	{Name: "_mud_shared_drop_on_logout", Value: "false"},
 	{Name: "_ai_mode", Value: "off"},
 	{Name: "_message_unknown_command", Value: ""},
 	{Name: "_message_empty_input", Value: ""},

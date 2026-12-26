@@ -114,7 +114,7 @@ func (e *Engine) RegisterMudCommands() {
 				e.printfOut("You can only give 1 of a unique shared object.\n")
 				return
 			}
-			store.WriteSharedKeyValue(baseKey+"$_location", inventoryHolderPrefix+targetCanonical)
+			store.WriteSharedKeyValue(baseKey+"$_location", playerHolderPrefix+targetCanonical)
 			store.WriteSharedKeyValue(baseKey+"$_amount", "1")
 		} else {
 			e.updateInventory(item, -amount)
@@ -144,16 +144,26 @@ func (e *Engine) RegisterMudCommands() {
 			e.i18nError(ErrorMudModeRequired)
 			return
 		}
-		// List all online users
 		players := e.Mud.GetAllOnlineUsers()
-		// e.i18nTranslate(MudUsersOnline, strings.Join(players, ", "))
-		// Need i18n support in words.go or similar print helper
-		// Since i18nTranslate isn't readily exposed yet as a direct print, using printf with key msg
-		// But I registered MudUsersOnline.
-		// Let's check how to use it.
-		// e.i18nError uses IO.Print.
-		// Maybe I can assume standard output for now.
 		e.printfOut("Online users: %s\n", strings.Join(players, ", "))
+	})
+
+	e.registerWord("mud_players_here", func(e *Engine) {
+		if !e.MudMode || e.Mud == nil {
+			e.i18nError(ErrorMudModeRequired)
+			return
+		}
+		players := e.Mud.GetPlayersInRoom(e.CurrentRoomName())
+		var others []string
+		for _, p := range players {
+			if strings.EqualFold(p, e.CurrentUser()) || strings.EqualFold(p, e.CurrentDisplayName()) {
+				continue
+			}
+			others = append(others, p)
+		}
+		for i := len(others) - 1; i >= 0; i-- {
+			e.stackPushString(others[i])
+		}
 	})
 
 	e.registerWord("mud_whisper", func(e *Engine) {
@@ -219,7 +229,7 @@ func (e *Engine) updateFileInventory(filePath, itemName string, change int) erro
 
 	e.writeKeyValue(filePath, amountKey, strconv.Itoa(newVal))
 	if change > 0 {
-		e.writeKeyValue(filePath, locationKey, "_inventory")
+		e.writeKeyValue(filePath, locationKey, defaultPlayerBase)
 	}
 	return nil
 }

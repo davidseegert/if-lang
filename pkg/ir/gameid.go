@@ -58,5 +58,5 @@ func EffectiveGameID(proj *GameProject) string {
 	if title == "" && proj.GameDir != "" {
 		title = filepath.Base(filepath.Clean(proj.GameDir))
 	}
-	return FallbackGameID(title, proj.Config["_language"], proj.Config["_start_room"])
+	return FallbackGameID(title, proj.Config["_language"], "#"+proj.ResolveStartRoom(false))
 }

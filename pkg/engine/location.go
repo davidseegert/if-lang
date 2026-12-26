@@ -66,8 +66,11 @@ func isRoomParentRef(s string) bool {
 // without changing case, so state lookups use it verbatim.
 func normalizeObjectBaseKey(base string) string {
 	base = strings.TrimSpace(base)
-	if base == "" || base == "_inventory" {
+	if base == "" {
 		return base
+	}
+	if user, ok := parsePlayerHolder(base); ok {
+		return playerHolderPrefix + user
 	}
 	if strings.HasPrefix(base, "#") {
 		at := strings.LastIndex(base, "@")
@@ -118,11 +121,8 @@ func (e *Engine) canonicalParentValue(raw, contextBase string) string {
 	if unq, err := strconv.Unquote(raw); err == nil {
 		raw = unq
 	}
-	if strings.EqualFold(raw, "_inventory") {
-		return "_inventory"
-	}
-	if user, ok := parseInventoryHolder(raw); ok {
-		return inventoryHolderPrefix + user
+	if user, ok := parsePlayerHolder(raw); ok {
+		return playerHolderPrefix + user
 	}
 	if strings.EqualFold(raw, "#_hidden") {
 		return "#_hidden"
@@ -134,6 +134,9 @@ func (e *Engine) canonicalParentValue(raw, contextBase string) string {
 		return "#" + strings.TrimSuffix(extractRoomName(raw), ".if")
 	}
 	clean := strings.TrimLeft(raw, "@")
+	if strings.EqualFold(clean, "_player") {
+		return defaultPlayerBase
+	}
 	if strings.HasPrefix(contextBase, "#") && strings.Contains(contextBase, "@") {
 		at := strings.LastIndex(contextBase, "@")
 		roomRef := contextBase[:at]
@@ -176,6 +179,9 @@ func (e *Engine) effectiveParentImplicit(baseKey string, state map[string]string
 	}
 	if v, ok := e.definitionLocation(baseKey); ok {
 		return e.canonicalParentValue(v, baseKey)
+	}
+	if strings.EqualFold(baseKey, defaultPlayerBase) {
+		return e.resolveStartRoom()
 	}
 	if strings.HasPrefix(baseKey, "#") && strings.Contains(baseKey, "@") {
 		return baseKey[:strings.LastIndex(baseKey, "@")]
@@ -220,7 +226,7 @@ func (e *Engine) chainReaches(baseKey string, state map[string]string, implicitF
 			return false
 		}
 		visited[key] = true
-		if respectClosed && e.isClosedContainer(parent) {
+		if respectClosed && (e.isClosedContainer(parent) || e.isOtherMudPlayerParent(parent)) {
 			return false
 		}
 		cur = parent
@@ -393,6 +399,9 @@ func (e *Engine) authoredParent(baseKey string) string {
 	baseKey = normalizeObjectBaseKey(baseKey)
 	if v, ok := e.definitionLocation(baseKey); ok {
 		return e.canonicalParentValue(v, baseKey)
+	}
+	if strings.EqualFold(baseKey, defaultPlayerBase) {
+		return e.resolveStartRoom()
 	}
 	if strings.HasPrefix(baseKey, "#") && strings.Contains(baseKey, "@") {
 		return baseKey[:strings.LastIndex(baseKey, "@")]
